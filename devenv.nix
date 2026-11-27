@@ -99,6 +99,9 @@ in
     cargo-tauri
     pkg-config
     shellcheck
+    # Dead-code and dependency analyzer. Neither pinned nixpkgs provides
+    # it, so nix/deadwood.nix pins the release binary and checksum.
+    (pkgs.callPackage ./nix/deadwood.nix { })
     # Agent-facing development CLI (verbs encode the correct procedure);
     # see gate.toml and docs/collaboration-workflow.md.
     inputs.gate.packages.${pkgs.stdenv.system}.default
@@ -189,6 +192,17 @@ in
     nixpkgs-fmt.enable = true;
     commitizen.enable = true;
 
+    # Dead-code gate: findings are baselined, so only new deny-level
+    # findings fail. The tool reads sources without compiling and takes
+    # about two seconds on this workspace.
+    deadwood = {
+      enable = true;
+      name = "deadwood";
+      entry = "deadwood check .";
+      files = "^(crates/|Cargo\\.toml|Cargo\\.lock|deadwood\\.toml|deadwood-baseline\\.json|nix/deadwood\\.nix)$";
+      pass_filenames = false;
+    };
+
     # Dependency-policy gates run on push, not on commit: `cargo audit`
     # fetches the advisory database over the network, and both checks scan
     # the whole lockfile. Policy itself lives in deny.toml; CI enforces the
@@ -265,6 +279,14 @@ in
   # detection). Input is pinned to the release tag in a detached
   # worktree, never the working copy.
   scripts.build.exec = "${./.ngit/scripts/build.sh} \"$@\"";
+
+  # Workspace dead-code check. Run from the repo root whatever the
+  # caller's directory, so the config and baseline are always found.
+  # Extra arguments reach `deadwood check` (for example
+  # `--write-baseline` after an intentional cleanup).
+  scripts.deadwood-check.exec = ''
+    cd "$DEVENV_ROOT" && exec deadwood check "$@"
+  '';
 
   # Desktop development: `wyrd-desktop` runs the Tauri app in dev
   # mode. The Tauri project lives in `crates/wyrd-desktop`

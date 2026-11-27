@@ -1,0 +1,93 @@
+{
+  "findings": [
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-contracts/Cargo.toml",
+      "name": "wyrd-core",
+      "message": "dependency `wyrd-core` is referenced only by the test, example and bench code of package `wyrd-contracts`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-contracts/Cargo.toml",
+      "name": "wyrd-view",
+      "message": "dependency `wyrd-view` is referenced only by the test, example and bench code of package `wyrd-contracts`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "unused_pub_item",
+      "severity": "warn",
+      "file": "crates/wyrd-core/src/key_surface.rs",
+      "line": 63,
+      "name": "UNLOCK_WORKING",
+      "module": "crate::key_surface",
+      "namespace": "value",
+      "message": "pub const `UNLOCK_WORKING` is never referenced by any resolved path in this workspace"
+    },
+    {
+      "kind": "unused_pub_item",
+      "severity": "warn",
+      "file": "crates/wyrd-core/src/lifecycle_surface.rs",
+      "line": 73,
+      "name": "QUIT_ORDER",
+      "module": "crate::lifecycle_surface",
+      "namespace": "value",
+      "message": "pub const `QUIT_ORDER` is never referenced by any resolved path in this workspace"
+    },
+    {
+      "kind": "unused_pub_item",
+      "severity": "warn",
+      "file": "crates/wyrd-core/src/lifecycle_surface.rs",
+      "line": 79,
+      "name": "EXPORT_NEEDS_UNMOUNTED",
+      "module": "crate::lifecycle_surface",
+      "namespace": "value",
+      "message": "pub const `EXPORT_NEEDS_UNMOUNTED` is never referenced by any resolved path in this workspace"
+    },
+    {
+      "kind": "unused_pub_item",
+      "severity": "warn",
+      "file": "crates/wyrd-desktop/src/settings_apply.rs",
+      "line": 269,
+      "name": "resolve_settings_cli",
+      "module": "crate::settings_apply",
+      "namespace": "value",
+      "message": "pub fn `resolve_settings_cli` is never referenced by any resolved path in this workspace"
+    },
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-embed/Cargo.toml",
+      "name": "wyrd-core",
+      "message": "dependency `wyrd-core` is referenced only by the test, example and bench code of package `wyrd-embed`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-embed/Cargo.toml",
+      "name": "wyrd-format",
+      "message": "dependency `wyrd-format` is referenced only by the test, example and bench code of package `wyrd-embed`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-embed/Cargo.toml",
+      "name": "wyrd-sync",
+      "message": "dependency `wyrd-sync` is referenced only by the test, example and bench code of package `wyrd-embed`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "misplaced_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-embed/Cargo.toml",
+      "name": "wyrd-view",
+      "message": "dependency `wyrd-view` is referenced only by the test, example and bench code of package `wyrd-embed`, so it belongs in `[dev-dependencies]` rather than `[dependencies]`"
+    },
+    {
+      "kind": "unused_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-host/Cargo.toml",
+      "name": "libc",
+      "message": "dependency `libc` is never referenced by any target of package `wyrd-host`"
+    }
+  ]
+}

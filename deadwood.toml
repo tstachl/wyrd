@@ -1,0 +1,13 @@
+# Deadwood posture for the Wyrd workspace.
+#
+# Existing findings live in deadwood-baseline.json. Only new findings
+# count, so this file sets policy for what a new finding costs.
+#
+# `pub` items and re-exports are advisory: Deadwood cannot see consumers
+# outside the workspace, and it does not expand `format!`, so a constant
+# used only in a rendered string can look dead. Keep these visible but
+# non-blocking until a finding is triaged.
+[severity]
+unused_pub_item = "warn"
+unused_reexport = "warn"
+test_only_item = "warn"

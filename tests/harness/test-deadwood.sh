@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# tests/harness/test-deadwood.sh — pin the Deadwood dev-cycle wiring:
+# a pinned binary derivation, an advisory config, a committed baseline,
+# a dev shell package/hook/script, and a CI gate. Static assertions only.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+PASS=0
+pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
+die() { echo "  FAIL: $1" >&2; exit 1; }
+match() { grep -F >/dev/null -- "$1" <<<"$2"; }
+nomatch() { ! grep -F >/dev/null -- "$1" <<<"$2"; }
+code() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*//' "$1"; }
+
+NIX="$ROOT/nix/deadwood.nix"
+CONFIG="$ROOT/deadwood.toml"
+BASELINE="$ROOT/deadwood-baseline.json"
+DEVENV="$ROOT/devenv.nix"
+WORKFLOWS="$ROOT/.ngit/nix/workflows/default.nix"
+RUST_YAML="$ROOT/.ngit/nix/workflows/rust.yaml"
+SUITE="$ROOT/.ngit/nix/workflows/default.nix"
+
+for file in "$NIX" "$CONFIG" "$BASELINE"; do
+    [[ -f "$file" ]] || die "missing file: $file"
+done
+pass "tool pin, config and baseline exist"
+
+NIX_CODE="$(code "$NIX")"
+match 'version = "1.0.1"' "$NIX_CODE" \
+  || die "the Deadwood version must be pinned"
+for system in aarch64-darwin x86_64-darwin x86_64-linux aarch64-linux; do
+    match "\"$system\"" "$NIX_CODE" || die "missing release pin for $system"
+done
+match 'sha256 = ' "$NIX_CODE" \
+  || die "release checksums must be pinned"
+match 'releases/download/v${version}' "$NIX_CODE" \
+  || die "the derivation must fetch a release tarball"
+nomatch 'cargo install' "$NIX_CODE" \
+  || die "the shell must not float on a cargo install"
+pass "release binaries are pinned with checksums"
+
+CONFIG_CODE="$(code "$CONFIG")"
+match 'unused_pub_item = "warn"' "$CONFIG_CODE" \
+  || die "unused pub items must be advisory"
+match 'unused_reexport = "warn"' "$CONFIG_CODE" \
+  || die "unused re-exports must be advisory"
+match 'test_only_item = "warn"' "$CONFIG_CODE" \
+  || die "test-only items must be advisory"
+pass "noisy finding kinds are advisory"
+
+count=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["findings"]))' "$BASELINE") \
+  || die "the baseline is not valid JSON"
+[ "$count" -gt 0 ] || die "the baseline records no findings"
+pass "baseline parses and records $count findings"
+
+DEVENV_CODE="$(code "$DEVENV")"
+match 'pkgs.callPackage ./nix/deadwood.nix' "$DEVENV_CODE" \
+  || die "Deadwood must be a dev shell package"
+match 'deadwood = {' "$DEVENV_CODE" \
+  || die "the git hook must be defined"
+match 'entry = "deadwood check ."' "$DEVENV_CODE" \
+  || die "the hook must run the workspace check"
+match 'scripts.deadwood-check.exec' "$DEVENV_CODE" \
+  || die "the developer command must be defined"
+nomatch 'scripts.deadwood.exec' "$DEVENV_CODE" \
+  || die "the command must not shadow the deadwood binary"
+pass "dev shell package, hook and script are wired"
+
+WORKFLOW_CODE="$(code "$WORKFLOWS")"
+match 'rust.deadwood = pkgs.writeShellApplication' "$WORKFLOW_CODE" \
+  || die "the CI run command must be defined"
+match 'runtimeInputs = [ toolchain deadwood ]' "$WORKFLOW_CODE" \
+  || die "the CI command must carry both tools"
+match 'deadwood check .' "$WORKFLOW_CODE" \
+  || die "the CI command must run the workspace check"
+match 'bash tests/harness/test-deadwood.sh' "$WORKFLOW_CODE" \
+  || die "this test must be in the shell suite"
+pass "CI run command and shell suite entry are wired"
+
+YAML_CODE="$(code "$RUST_YAML")"
+match 'gates-deadwood' "$YAML_CODE" \
+  || die "the CI job must be declared"
+match 'run: rust.deadwood' "$YAML_CODE" \
+  || die "the job must call the run command"
+match '"deadwood.toml"' "$YAML_CODE" \
+  || die "config changes must trigger the gate"
+match '"deadwood-baseline.json"' "$YAML_CODE" \
+  || die "baseline changes must trigger the gate"
+pass "CI job and path filters are wired"
+
+[[ ! -d "$ROOT/.github" ]] \
+  || die "Wyrd uses Gate/ngit CI, not GitHub Actions"
+pass "no GitHub Actions workflow was added"
+
+echo "test-deadwood: $PASS checks passed"
