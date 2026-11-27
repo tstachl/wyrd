@@ -40,6 +40,7 @@
     reconnect,
     revealInFolder,
   } from "$lib/ipc/operations.js";
+  import { observeAfterCreate } from "$lib/ipc/provision-advance.js";
   import { buildReconfigureArgs } from "$lib/ipc/provisioning-args.js";
   import type {
     OnboardingAdoptArgs,
@@ -758,7 +759,7 @@
     driveDir: string,
     call: () => Promise<ProvisionReport>,
   ): Promise<ProvisionReport | null> {
-    const report = await runProvision(call);
+    const report = await observeAfterCreate(await runProvision(call), driveDir);
     if (!shouldAdvanceAfterProvision(report, driveDir)) return report;
     await refreshLifecycle();
     allDrives();

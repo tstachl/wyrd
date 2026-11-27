@@ -606,6 +606,17 @@ export function shouldAdvanceAfterProvision(report: ProvisionReport, driveDir: s
 }
 
 /**
+ * A completed operation whose post-run observation has not caught up yet.
+ * The registry is read again once before the form keeps the report: a
+ * create can be committed when the immediate read still shows `nofile`.
+ * Refused, held or unknown outcomes never get a second read — they stay
+ * on the form with their reason.
+ */
+export function shouldRereadAfterProvision(report: ProvisionReport, driveDir: string): boolean {
+  return report.result.result === "completed" && !shouldAdvanceAfterProvision(report, driveDir);
+}
+
+/**
  * Whether one removal has been confirmed by its post-run observation.
  * The inverse of the add rule: a clean exit alone never advances; the
  * observed state has the last word. A full delete is confirmed only
