@@ -958,6 +958,14 @@ version-checks the bundled CLI (`__build_info`) before every
 lifecycle run and refuses skew as `VersionMismatch`, so the bundle
 is the matched pair the provisioning adapter requires.
 
+The CLI is signed with `packaging/macos/WyrdCLI.entitlements`, which
+carries only the rendered App Group. The owner needs that grant to
+bind `<group>/Sockets/...` for File Provider; without it macOS TCC
+requires Full Disk Access and the app reports an opaque
+`owner.sock never appeared` failure. The CLI stays unsandboxed and
+without the hardened runtime, so a mount-enabled build can still
+load macFUSE. No user-facing FDA grant is required for the product.
+
 Rejected: beside the app (a standalone appex next to `Wyrd.app`,
 or anywhere outside `Contents/PlugIns`). `fileproviderd` loads the
 extension through its containing app, domains register from the app,

@@ -44,7 +44,9 @@ fresh instance, install it once in System Settings → Profiles, then grant the
 two Apple Event permissions by allowing the prompts when the driver first
 calls `osascript` (Finder and Terminal), and grant Accessibility / Device
 Control and Data Access to `sshd-keygen-wrapper`. A snapshot with these
-already in place removes all prompts from later runs.
+already in place removes all prompts from later runs. The profile is
+for the Lima shell and test driver only: the product CLI carries its
+own App Group entitlement and needs no user-facing FDA grant.
 
 Pass the App Group explicitly with `WYRD_APP_GROUP` when building the RC and
 `--group` when running the scenario. Use a short, team-prefixed group: a long

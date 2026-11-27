@@ -11,8 +11,11 @@
 # mapping, never this script.
 #
 # Exits 0 on non-macOS platforms so Linux bundles are unaffected.
-# No app entitlements, no profile here — the CLI signs with the
-# shared SIGN_IDENTITY used for the app reseal (default ad-hoc `-`).
+# The CLI carries only the App Group entitlement, so the owner can
+# bind the group socket without a Full Disk Access grant. It is not
+# sandboxed and takes no hardened runtime (see the sign block below).
+# No provisioning profile here — the CLI signs with the shared
+# SIGN_IDENTITY used for the app reseal (default ad-hoc `-`).
 # The appex normally uses the same identity, but the stable-identity
 # dev mode pins the appex to ad-hoc with an explicit opt-out in
 # stage-appex.sh; the CLI stays stable as the keychain client.
@@ -29,6 +32,7 @@ set -o pipefail 2>/dev/null || true
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+. "$HERE/app-group.sh"
 . "$HERE/sign-identity.sh"
 
 # macOS only: the CLI ships inside the .app bundle, which never
@@ -150,6 +154,15 @@ STAGED="$STAGE_DIR/wyrd"
 cp "$CLI_BIN" "$STAGED"
 chmod +x "$STAGED"
 
+# Render the one App Group into the CLI entitlements. The owner needs
+# this to reach <group>/Sockets without a Full Disk Access grant;
+# the helper refuses a malformed override rather than baking a group
+# no process can agree on.
+GROUP=$(wyrd_app_group) || exit 1
+CLI_ENTITLEMENTS="$STAGE_DIR/wyrd.entitlements"
+wyrd_render_app_group "$HERE/WyrdCLI.entitlements" '@WYRD_APP_GROUP@' "$CLI_ENTITLEMENTS" \
+    || exit 1
+
 # Fail closed on linkage before signing: the shipped CLI must link
 # no /nix/store path (same rule the wrapper guards for the bundle).
 # Capture once and match without a pipe: under `pipefail` a
@@ -192,7 +205,22 @@ fi
 # The bundler seals the outer app over the staged tree, and the
 # install guard verifies the sealed copy deep-strict.
 SIGN_IDENTITY=${SIGN_IDENTITY:-$WYRD_ADHOC_IDENTITY}
-codesign --force --sign "$SIGN_IDENTITY" "$STAGED"
+codesign --force --sign "$SIGN_IDENTITY" --entitlements "$CLI_ENTITLEMENTS" "$STAGED"
+
+# Fail closed if the entitlement did not survive signing: a CLI that
+# cannot resolve the group would send the owner back to an opaque
+# "owner.sock never appeared" failure.
+SIGNED_INFO=$(codesign -dv --entitlements - "$STAGED" 2>&1) || {
+    echo "error: cannot read the staged CLI signature." >&2
+    exit 1
+}
+case "$SIGNED_INFO" in
+    *"$GROUP"*) ;;
+    *)
+        echo "error: staged CLI does not carry App Group $GROUP." >&2
+        exit 1
+        ;;
+esac
 
 echo "staged $STAGED"
 codesign -dv "$STAGED" 2>&1 | sed -n '1,4p'

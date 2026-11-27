@@ -187,6 +187,10 @@ for marker in '--sign-identity' '--provisioning-profile' '--app-provisioning-pro
   match "$marker" "$INSTALL_CODE" \
     || die "install: Finder-capable marker '$marker' missing"
 done
+match 'CLI_INFO=$(codesign -dv --entitlements - "$APP/Contents/Resources/wyrd" 2>&1)' "$INSTALL_CODE" \
+  || die "install: bundled CLI entitlement is not inspected"
+match 'the bundled CLI does not carry the App Group entitlement' "$INSTALL_CODE" \
+  || die "install: bundled CLI missing group is not refused"
 for marker in 'stage-registrar.sh' 'PlugIns/WyrdFileProvider.appex' 'MacOS/WyrdDomainRegistrar'; do
   match "$marker" "$CONF_CODE" \
     || die "config: native artifact mapping '$marker' missing"
@@ -383,6 +387,14 @@ match 'WYRD_NO_MOUNT' "$STAGE_CODE" \
   || die "stage-cli: ad-hoc mount drop missing"
 match 'WYRD_NO_MOUNT' "$INSTALL_CODE" \
   || die "install: ad-hoc mount drop missing"
+for marker in 'wyrd_render_app_group "$HERE/WyrdCLI.entitlements"' \
+    '--entitlements "$CLI_ENTITLEMENTS"' \
+    'WyrdCLI.entitlements' \
+    'staged CLI does not carry App Group'
+do
+  match "$marker" "$STAGE_CODE" \
+    || die "stage-cli: App Group entitlement marker missing: $marker"
+done
 match '--no-default-features' "$STAGE_CODE" \
   || die "stage-cli: no-FUSE build flag missing"
 # N15: the B2 repair is mechanical — with WYRD_NO_MOUNT=1 the

@@ -83,4 +83,31 @@ swiftc_line=$(grep -n '"\$SWIFTC"' "$SCRIPT" | head -1 | cut -d: -f1)
   || die "build-appex.sh: profile refusal must precede swiftc"
 pass "appex profile embed precedes signing"
 
+# 5. The bundled CLI carries the App Group entitlement so the owner can
+# bind the group socket without Full Disk Access. It stays unsandboxed
+# and without the hardened runtime, which would reject macFUSE.
+CLI="$ROOT/packaging/macos/WyrdCLI.entitlements"
+python3 - "$CLI" <<EOF
+import plistlib, sys
+with open(sys.argv[1], 'rb') as f:
+    cli = plistlib.load(f)
+assert set(cli) == {'com.apple.security.application-groups'}, cli
+assert cli['com.apple.security.application-groups'] == ['$TOKEN'], cli
+EOF
+pass "CLI plist holds only the App Group render token"
+grep -F >/dev/null 'wyrd_render_app_group "$HERE/WyrdCLI.entitlements"' \
+  "$ROOT/packaging/macos/stage-cli.sh" \
+  || die "stage-cli.sh: CLI entitlements are not rendered"
+grep -F >/dev/null 'codesign --force --sign "$SIGN_IDENTITY" --entitlements "$CLI_ENTITLEMENTS" "$STAGED"' \
+  "$ROOT/packaging/macos/stage-cli.sh" \
+  || die "stage-cli.sh: CLI is not signed with its entitlements"
+grep -F >/dev/null 'staged CLI does not carry App Group' \
+  "$ROOT/packaging/macos/stage-cli.sh" \
+  || die "stage-cli.sh: missing post-sign entitlement check"
+stage_code="$(grep -v '^[[:space:]]*#' "$ROOT/packaging/macos/stage-cli.sh")"
+if grep -F >/dev/null -- '--options runtime' <<<"$stage_code"; then
+  die "stage-cli.sh: hardened runtime would reject macFUSE"
+fi
+pass "CLI renders and signs with the group, without hardened runtime"
+
 echo "entitlements: $PASS checks passed"

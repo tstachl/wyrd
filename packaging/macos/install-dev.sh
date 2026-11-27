@@ -578,6 +578,14 @@ if [ "$FINDER_CAPABLE" -eq 1 ]; then
         *"$GROUP"*) ;;
         *) echo "error: the app does not carry the App Group entitlement." >&2; exit 1 ;;
     esac
+    CLI_INFO=$(codesign -dv --entitlements - "$APP/Contents/Resources/wyrd" 2>&1) || {
+        echo "error: cannot read the bundled CLI signature." >&2
+        exit 1
+    }
+    case "$CLI_INFO" in
+        *"$GROUP"*) ;;
+        *) echo "error: the bundled CLI does not carry the App Group entitlement." >&2; exit 1 ;;
+    esac
 fi
 
 # Stable-identity modes: the keychain client is the bundled CLI the
