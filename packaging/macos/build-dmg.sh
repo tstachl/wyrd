@@ -188,26 +188,33 @@ if [ -f "$APPEX/Contents/embedded.provisionprofile" ] \
 fi
 
 # The decided layout is one .app in the image, one drag to /Applications.
-# The record goes beside the image, never inside it.
+# The record goes beside the image, never inside it. The image itself is
+# written to a sibling directory: putting the output inside -srcfolder
+# makes hdiutil include the growing file in its own source and fail with
+# a misleading "No space left on device" on a large bundle.
 STAGE=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg.XXXXXX") \
     || die "cannot create a staging directory."
-trap 'rm -rf "$STAGE"' EXIT HUP INT TERM
+IMAGE_DIR=""
+trap 'rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
+IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX") \
+    || die "cannot create an image directory."
+IMAGE="$IMAGE_DIR/Wyrd.dmg"
 /usr/bin/ditto "$APP" "$STAGE/Wyrd.app"
 /usr/bin/hdiutil create -volname Wyrd -srcfolder "$STAGE" \
-    -format UDZO -ov "$STAGE/Wyrd.dmg" \
+    -format UDZO -ov "$IMAGE" \
     || die "hdiutil could not create the image."
 # Signing the image gives a verifiable signature on the artifact. It is
 # not a notarization ticket and does not change Gatekeeper's verdict.
-/usr/bin/codesign --force --sign "$IDENTITY" "$STAGE/Wyrd.dmg" \
+/usr/bin/codesign --force --sign "$IDENTITY" "$IMAGE" \
     || die "could not sign the image with $IDENTITY."
-/usr/bin/codesign --verify --strict "$STAGE/Wyrd.dmg" \
+/usr/bin/codesign --verify --strict "$IMAGE" \
     || die "image signature fails verification."
-/usr/bin/hdiutil verify "$STAGE/Wyrd.dmg" \
+/usr/bin/hdiutil verify "$IMAGE" \
     || die "disk image fails verification."
 
 OUT_PARENT=$(dirname -- "$OUT")
 mkdir -p -- "$OUT_PARENT"
-mv -f -- "$STAGE/Wyrd.dmg" "$OUT"
+mv -f -- "$IMAGE" "$OUT"
 /usr/bin/codesign --verify --strict "$OUT" \
     || die "image signature fails verification at $OUT."
 /usr/bin/hdiutil verify "$OUT" \
