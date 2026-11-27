@@ -36,6 +36,7 @@ pub mod external_drives;
 pub mod finder_integration;
 pub mod onboarding;
 pub mod provision;
+pub mod registrar;
 pub mod registry;
 pub mod service;
 pub mod session;
