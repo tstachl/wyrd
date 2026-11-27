@@ -254,6 +254,14 @@ fn encode_stored_value(
         account: account.to_owned(),
     };
     if let Some(text) = passphrase {
+        if text.trim().is_empty() {
+            return Err(CredentialError::Invalid {
+                subject: subject(),
+                detail: format!(
+                    "passphrase for account {account} is empty: a drive needs a passphrase"
+                ),
+            });
+        }
         if text.len() > MAX_PASSPHRASE_BYTES {
             return Err(CredentialError::Invalid {
                 subject: subject(),
@@ -548,6 +556,11 @@ fn decode_stored_value(account: &str, blob: &str) -> Result<LoadedCredential, Cr
         // `drop` would leave in memory.
         None => None,
         Some(text) => {
+            if text.trim().is_empty() {
+                return Err(invalid(&format!(
+                    "stored credential for account {account} names an empty passphrase"
+                )));
+            }
             if text.len() > MAX_PASSPHRASE_BYTES {
                 return Err(invalid(&format!(
                     "stored credential for account {account} exceeds the {MAX_PASSPHRASE_BYTES}-byte passphrase limit"
@@ -832,6 +845,8 @@ mod tests {
             encode_for_tests("too short", Some("x")),
             encode_for_tests(&"zz".repeat(32), Some("x")),
             encode_for_tests(&"ff".repeat(32), Some("x")),
+            encode_for_tests(&fixture_hex(), Some("")),
+            encode_for_tests(&fixture_hex(), Some("\n")),
             encode_for_tests(&fixture_hex(), Some(&"x".repeat(MAX_PASSPHRASE_BYTES + 1))),
         ] {
             assert!(
@@ -968,6 +983,37 @@ mod tests {
             }
             other => panic!("an over-long passphrase is Invalid: {other:?}"),
         }
+    }
+
+    /// The writer refuses an empty passphrase for the same reason
+    /// the pipe and file readers do: Argon2 would derive a real key
+    /// from a value everyone knows. Session posture (no item at all)
+    /// stays valid.
+    #[test]
+    fn encoder_refuses_an_empty_passphrase() {
+        let account = "wyrd-drive-alpha";
+        let identity = DeviceIdentitySecret::from_bytes(
+            hex::decode(fixture_hex())
+                .expect("fixture hex decodes")
+                .try_into()
+                .expect("32 bytes"),
+        )
+        .expect("fixture scalar");
+        let empty = Zeroizing::new(String::new());
+        match encode_stored_value(account, &identity, Some(&empty)) {
+            Err(CredentialError::Invalid { subject, detail }) => {
+                assert_eq!(
+                    subject,
+                    CredentialSubject::Account {
+                        account: account.to_string()
+                    }
+                );
+                assert!(detail.contains("empty"), "names the refusal: {detail}");
+            }
+            other => panic!("an empty passphrase is Invalid: {other:?}"),
+        }
+        // No passphrase item is a session posture, not an empty one.
+        assert!(encode_stored_value(account, &identity, None).is_ok());
     }
 
     /// The production writer pins its own escape branches: a

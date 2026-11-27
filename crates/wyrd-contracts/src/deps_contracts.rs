@@ -782,6 +782,7 @@ fn check_unsafe_sites(holders: &[(String, usize)]) -> Vec<String> {
     const ALLOWED: &[(&str, usize)] = &[
         ("crates/wyrd-cli/src/credentials.rs", 2),
         ("crates/wyrd-cli/src/tests_cli.rs", 2),
+        ("crates/wyrd-cli/src/tests_credentials.rs", 1),
         ("crates/wyrd-cli/src/update/supervise.rs", 1),
         ("crates/wyrd-contracts/src/support/view.rs", 1),
         ("crates/wyrd-daemon/src/bootstrap/service.rs", 1),

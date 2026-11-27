@@ -63,7 +63,9 @@ whitespace trim); `passphrase`, where present, is bounded at 4096
 bytes and returned verbatim — the trailing-newline strip is the
 file reader's line discipline, applied once when material is
 stored, never on load, so both backends open the same keystore.
-Unknown fields are refused. The wire form is bounded at 24576 +
+An empty or whitespace-only passphrase item is shape-broken
+(`invalid`); omitting the item stays the session posture, never an
+empty secret. Unknown fields are refused. The wire form is bounded at 24576 +
 256 bytes: the worst case is a legal 4096-byte passphrase whose
 every byte escapes to 6 (`"` and `\` escape to 2, control
 characters to 6), plus framing; a larger item is shape-broken.
