@@ -199,7 +199,7 @@ in
       enable = true;
       name = "deadwood";
       entry = "deadwood check .";
-      files = "^(crates/|Cargo\\.toml|Cargo\\.lock|deadwood\\.toml|deadwood-baseline\\.json|nix/deadwood\\.nix)$";
+      files = "^(crates/.*|Cargo\\.toml|Cargo\\.lock|deadwood\\.toml|deadwood-baseline\\.json|nix/deadwood\\.nix)$";
       pass_filenames = false;
     };
 

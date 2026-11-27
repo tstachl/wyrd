@@ -11,3 +11,21 @@
 unused_pub_item = "warn"
 unused_reexport = "warn"
 test_only_item = "warn"
+
+# The seven deny-level findings in deadwood-baseline.json are kept for
+# this change with these reasons. Each needs its own follow-up edit and
+# a baseline prune; none is a reason to disable the check.
+#
+# - crates/wyrd-host/Cargo.toml `libc` (unused): the shutdown handler
+#   lives in wyrd-daemon, so the direct edge may be redundant. Keep it
+#   until a host signal refactor proves whether removing it changes the
+#   feature graph or the process contract.
+# - crates/wyrd-contracts/Cargo.toml `wyrd-core`, `wyrd-view` (misplaced):
+#   the contract modules are `#[cfg(test)]`, but both crates are also
+#   declared as dev-dependencies with different feature sets. Moving
+#   the regular entries needs the layer-contract checks re-run, so it
+#   is a separate change.
+# - crates/wyrd-embed/Cargo.toml `wyrd-core`, `wyrd-format`, `wyrd-sync`,
+#   `wyrd-view` (misplaced): same shape. The embedder's dependency set
+#   is pinned by contract 34, so a table move is a contract change, not
+#   a tidy-up.

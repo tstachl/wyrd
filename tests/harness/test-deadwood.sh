@@ -33,8 +33,13 @@ match 'version = "1.0.1"' "$NIX_CODE" \
 for system in aarch64-darwin x86_64-darwin x86_64-linux aarch64-linux; do
     match "\"$system\"" "$NIX_CODE" || die "missing release pin for $system"
 done
-match 'sha256 = ' "$NIX_CODE" \
-  || die "release checksums must be pinned"
+for hash in \
+    b28a326685ecd38746fbbdf7a6a21fe603a7b6cc72003bc672227ec340899058 \
+    66debc166d6aeb3486668f82baa037d8530858c1520bd8a6541bd0193bdbedf1 \
+    d7a7244bff23c0d0834fdacf9ebaa146523e4799a0ca951afd0377083cd05bab \
+    3d7f887a2484d7c6b32d16f94914d1125f133103245550b9459d0587af33d838; do
+    match "$hash" "$NIX_CODE" || die "missing release checksum $hash"
+done
 match 'releases/download/v${version}' "$NIX_CODE" \
   || die "the derivation must fetch a release tarball"
 nomatch 'cargo install' "$NIX_CODE" \
@@ -62,6 +67,8 @@ match 'deadwood = {' "$DEVENV_CODE" \
   || die "the git hook must be defined"
 match 'entry = "deadwood check ."' "$DEVENV_CODE" \
   || die "the hook must run the workspace check"
+match 'crates/\.\*' "$DEVENV_CODE" \
+  || die "the hook must match files inside crates"
 match 'scripts.deadwood-check.exec' "$DEVENV_CODE" \
   || die "the developer command must be defined"
 nomatch 'scripts.deadwood.exec' "$DEVENV_CODE" \
