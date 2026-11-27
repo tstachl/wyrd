@@ -403,7 +403,10 @@ export as `finder-state`, distinct from an extension record's
 `store-error = temporary` (an unreachable owner socket). With the
 signing pair above the app is Finder-capable: the embedded domain
 registrar (`domain-registrar/main.swift`) is run by a per-user launch
-agent (`md.enesis.wyrd.domain-registrar`, installed by `install-dev.sh`)
+agent (`md.enesis.wyrd.domain-registrar`). `install-dev.sh` installs
+it, and an app installed by dragging `Wyrd.app` out of a `.dmg`
+installs the same agent on first launch, so no terminal is needed for
+Finder domains. It runs
 as one resident process that reconciles every 5 seconds. A fresh process
 per tick would make macOS re-ask the "access data from other apps"
 permission on every launch, so the agent keeps one helper alive and

@@ -231,6 +231,16 @@ if match 'NSFileProviderManager.remove(' "$REGISTRAR_SOURCE"; then
 fi
 match 'Domains are only added' "$REGISTRAR_SOURCE" \
   || die "registrar: add-only reconciliation is not documented"
+# A dmg drag-install has no installer script, so the app must install
+# the same agent on first launch from the bundle it is running in.
+DESKTOP_MAIN="$(cat "$ROOT/crates/wyrd-desktop/src/main.rs")"
+match 'registrar::ensure_agent()' "$DESKTOP_MAIN" \
+  || die "desktop: first launch does not install the registrar agent"
+REGISTRAR_RS="$(cat "$ROOT/crates/wyrd-desktop/src/registrar.rs")"
+for marker in 'include_str!' 'md.enesis.wyrd.domain-registrar.plist' 'app_group_identifier()' 'needs_reload' '["load", "-w"' '["unload", "-w"' '["list", LABEL]' 'is not loaded after install'; do
+  match "$marker" "$REGISTRAR_RS" \
+    || die "desktop registrar: marker '$marker' missing"
+done
 for marker in 'REGISTRAR_AGENT_TEMPLATE' 'LaunchAgents' 'launchctl unload -w' 'launchctl load -w'; do
   match "$marker" "$INSTALL_CODE" \
     || die "install: registrar agent marker '$marker' missing"

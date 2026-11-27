@@ -179,6 +179,14 @@ fn main() {
             Err(error) => eprintln!("wyrd-desktop: pre-connect {dir:?} failed: {error}"),
         }
     }
+    // A dmg drag-install has no installer script, so the app installs
+    // the per-user registrar itself before any drive can ask for a
+    // Finder domain. A failure is reported and the app continues: the
+    // drive still works in Wyrd, just without a Locations entry.
+    #[cfg(target_os = "macos")]
+    if let Err(reason) = wyrd_desktop::registrar::ensure_agent() {
+        eprintln!("wyrd-desktop: registrar install failed: {reason}");
+    }
     // One drain per process lives in `drain_and_exit` above.
     let app = tauri::Builder::default()
         .manage(state)
