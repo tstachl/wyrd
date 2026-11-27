@@ -42,6 +42,8 @@ for hash in \
 done
 match 'releases/download/v${version}' "$NIX_CODE" \
   || die "the derivation must fetch a release tarball"
+match 'autoPatchelfHook' "$NIX_CODE" \
+  || die "the Linux binary needs a Nix interpreter patch"
 nomatch 'cargo install' "$NIX_CODE" \
   || die "the shell must not float on a cargo install"
 pass "release binaries are pinned with checksums"

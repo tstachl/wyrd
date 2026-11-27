@@ -39,6 +39,12 @@ pkgs.stdenv.mkDerivation {
     sha256 = release.sha256;
   };
 
+  # The Linux release is linked against /lib64/ld-linux, which does not
+  # exist in a Nix closure. Patch it to the store interpreter and give
+  # it the compiler runtime libraries. Darwin binaries need no patch.
+  nativeBuildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.autoPatchelfHook ];
+  buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.stdenv.cc.cc.lib ];
+
   installPhase = ''
     runHook preInstall
     mkdir -p "$out/bin"
