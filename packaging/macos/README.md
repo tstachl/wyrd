@@ -317,6 +317,40 @@ ACLs. The shell's Finder note keys off profile presence, so it can still
 appear in this mode; it is advisory, not a claim that the extension
 cannot work.
 
+### Rehearsal image (identity-signed, not notarized)
+
+`packaging/macos/build-dmg.sh` builds the image used for the
+terminal-free human-path rehearsal:
+
+```sh
+packaging/macos/build-dmg.sh --out /path/to/Wyrd.dmg
+```
+
+It reads `APPLE_IDENTITY` from SecretSpec (or `--identity`), refuses
+an ad-hoc identity, and signs the app, bundled CLI, registrar, appex
+and the image itself with that one free-team Apple Development
+identity. Set `APPLE_TEAM_ID` too when your free team is not the
+baked `JU2RFHWQPH` default: the App Group is team-prefixed, so a
+different signing team otherwise fails closed. `WYRD_APP_GROUP`
+overrides the derived value. It builds through `build-bundle.sh` in
+the same profile-free posture as `--stable-identity --sign-appex`,
+stages one `Wyrd.app` (one drag to /Applications), creates a UDZO
+image with
+`hdiutil`, signs and verifies the image, and writes
+`<out>.info.txt` beside it with the tested revision, bundle version,
+macOS version, identity and the deviations below.
+
+This is **not** a release asset. There is no Developer ID, no
+`notarytool` submission and no stapled ticket; the release `.dmg`
+keeps that path in `.ngit/release.yaml`. A quarantined copy on a
+fresh Mac is still blocked by Gatekeeper, so the rehearsal stays on
+the build machine. Record the exact artifact, OS version and every
+manual step — including any quarantine override — in the PR cover.
+The Finder leg is best-effort under the free-team identity, and the
+owner may need a terminal start until the startup story lands.
+Gaps found during the rehearsal are filed as follow-up issues, not
+hidden in the record.
+
 After the bundle swap the installer stops every running Wyrd
 process — `wyrd supervise` parents first, then owner children,
 then the app, registrar and extension — so no process keeps the
