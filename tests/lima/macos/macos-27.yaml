@@ -12,6 +12,12 @@
 # longer supports `profiles install`, so the profile must be installed once
 # through System Settings → Profiles; the script refuses to pretend it can do
 # that silently.
+#
+# Use `limactl create --name macos27 <template>`, `limactl start macos27`,
+# then `limactl stop macos27` and `limactl start macos27`. The first boot
+# configures automatic login but still shows the login window; the second
+# boot logs in without a password. A one-shot `limactl start <template>` is
+# deprecated.
 
 minimumLimaVersion: 2.1.0
 vmType: vz
@@ -49,7 +55,12 @@ containerd:
     digest: sha256:2322f29f451189dd790b5d7c599b4600c210ff0f2c10244308a8e6a024274066
 guestInstallPrefix: /usr/local
 message: |
+  Use `limactl create --name macos27 <template>`, `limactl start macos27`,
+  then `limactl stop macos27` and `limactl start macos27`. The first boot
+  configures automatic login but still shows the login window; the second
+  boot logs in without a password.
   The user password for the GUI session is stored in `~/password` in the guest.
+  Automatic login is regenerated from that file on every provisioning pass.
   After first boot, install /etc/wyrd/lima-fda.mobileconfig once in
   System Settings → Profiles; the provisioning script only stages it.
 hostResolver:
@@ -59,7 +70,7 @@ propagateProxyEnv: true
 caCerts:
   removeDefaults: false
 plain: false
-timezone: UTC
+timezone: Etc/UTC
 nestedVirtualization: false
 # Let Lima supply the host user's name, comment and uid. Only the guest home
 # is pinned, because the AF_UNIX socket path budget depends on its length.
@@ -93,30 +104,34 @@ provision:
     # -autologin set` rejects this account, so use the classic mechanism.
     LOGIN_USER="{{.User}}"
     PASSWORD_FILE="{{.Home}}/password"
-    if [[ ! -f /etc/kcpassword ]] || \
-       [[ "$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || true)" != "$LOGIN_USER" ]]; then
-      echo "provision: configuring automatic login for $LOGIN_USER"
-      PW="$(cat "$PASSWORD_FILE")"
-      defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string "$LOGIN_USER"
-      STAGED="$(mktemp)"
-      # kcpassword = password (+ random padding to a multiple of 8) XOR "7h49w4a6".
-      /usr/bin/perl -e '
-        open(my $fh, "<", $ARGV[0]) or die $!; local $/; my $pw = <$fh>;
-        $pw =~ s/[\r\n]+\z//; my $key = "7h49w4a6";
-        my $total = int(length($pw)/8 + 1) * 8;
-        open(my $r, "<:raw", "/dev/urandom") or die $!;
-        read($r, my $pad, $total - length($pw));
-        my $data = $pw . $pad; my $enc = "";
-        for my $i (0 .. length($data)-1) {
-          $enc .= chr(ord(substr($data,$i,1)) ^ ord(substr($key,$i % 8,1)));
-        }
-        open(my $o, ">:raw", $ARGV[1]) or die $!; print $o $enc;
-      ' "$PASSWORD_FILE" "$STAGED"
-      cp "$STAGED" /etc/kcpassword
-      chown root:wheel /etc/kcpassword
-      chmod 600 /etc/kcpassword
-      rm -f "$STAGED"
+    if [[ ! -f "$PASSWORD_FILE" ]]; then
+      echo "provision: no password file at $PASSWORD_FILE; automatic login not configured" >&2
+      exit 1
     fi
+    # Regenerate from the current password on every provisioning pass. A
+    # stale kcpassword from the base image can block auto-login even when
+    # autoLoginUser already names this account.
+    echo "provision: configuring automatic login for $LOGIN_USER"
+    defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser -string "$LOGIN_USER"
+    STAGED="$(mktemp)"
+    # kcpassword = password (+ random padding to a multiple of 8) XOR "7h49w4a6".
+    /usr/bin/perl -e '
+      open(my $fh, "<", $ARGV[0]) or die $!; local $/; my $pw = <$fh>;
+      $pw =~ s/[\r\n]+\z//; my $key = "7h49w4a6";
+      my $total = int(length($pw)/8 + 1) * 8;
+      open(my $r, "<:raw", "/dev/urandom") or die $!;
+      read($r, my $pad, $total - length($pw));
+      my $data = $pw . $pad; my $enc = "";
+      for my $i (0 .. length($data)-1) {
+        $enc .= chr(ord(substr($data,$i,1)) ^ ord(substr($key,$i % 8,1)));
+      }
+      open(my $o, ">:raw", $ARGV[1]) or die $!; print $o $enc;
+    ' "$PASSWORD_FILE" "$STAGED"
+    cp "$STAGED" /etc/kcpassword
+    chown root:wheel /etc/kcpassword
+    chmod 600 /etc/kcpassword
+    rm -f "$STAGED"
+    echo "provision: autoLoginUser=$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || true); kcpassword=$(test -f /etc/kcpassword && echo present || echo missing)"
 
     # --- PPPC profile for Full Disk Access -------------------------------
     # TCC attributes `limactl shell` commands to sshd-keygen-wrapper, not to

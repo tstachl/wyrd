@@ -332,11 +332,14 @@ and the image itself with that one free-team Apple Development
 identity. Set `APPLE_TEAM_ID` too when your free team is not the
 baked `JU2RFHWQPH` default: the App Group is team-prefixed, so a
 different signing team otherwise fails closed. `WYRD_APP_GROUP`
-overrides the derived value. It builds through `build-bundle.sh` in
-the same profile-free posture as `--stable-identity --sign-appex`,
-stages one `Wyrd.app` (one drag to /Applications), creates a UDZO
-image with
-`hdiutil`, signs and verifies the image, and writes
+overrides the derived value. Use a short team-prefixed group such as
+`JU2RFHWQPH.g` in a macOS Lima guest: its `/Users/<user>.guest` home
+plus the default long group pushes the owner's AF_UNIX socket path
+past the platform limit. The image carries an `Applications` symlink
+to `/Applications`, so the install is one drag. It builds through
+`build-bundle.sh` in the same profile-free posture as
+`--stable-identity --sign-appex`, stages one `Wyrd.app`, creates a
+UDZO image with `hdiutil`, signs and verifies the image, and writes
 `<out>.info.txt` beside it with the tested revision, bundle version,
 macOS version, identity and the deviations below.
 

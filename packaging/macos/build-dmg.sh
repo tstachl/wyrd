@@ -200,6 +200,10 @@ IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX") \
     || die "cannot create an image directory."
 IMAGE="$IMAGE_DIR/Wyrd.dmg"
 /usr/bin/ditto "$APP" "$STAGE/Wyrd.app"
+# The drag target, so the install needs no second Finder window. The
+# decided bundle layout stays one app; this symlink is just the drop
+# point beside it.
+/bin/ln -s /Applications "$STAGE/Applications"
 /usr/bin/hdiutil create -volname Wyrd -srcfolder "$STAGE" \
     -format UDZO -ov "$IMAGE" \
     || die "hdiutil could not create the image."

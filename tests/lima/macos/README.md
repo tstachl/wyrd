@@ -9,8 +9,10 @@ mount cannot be exercised by the Linux FUSE path.
 
 - `macos-27.yaml` — Lima template pinned to macOS 27.2.1 (26B131). Its system
   provisioning is idempotent: it configures automatic login (needed for an
-  Aqua session and the App Group container) and stages a PPPC profile granting
-  Full Disk Access to the responsible processes.
+  Aqua session and the App Group container) from the guest's own
+  `~/password` file, and stages a PPPC profile granting Full Disk Access to
+  the responsible processes. `kcpassword` is regenerated on every pass, so a
+  stale copy cannot silently block auto-login.
 - `run-acceptance.sh` — host half: stage an RC bundle, register the appex and
   domain registrar, create a fresh drive, start the owner, run the guest
   driver, and copy evidence back to the host. `--create-mode app` (default)
@@ -25,6 +27,14 @@ mount cannot be exercised by the Linux FUSE path.
 - `filesystem-acceptance.sh` — guest half: Finder AppleScript navigation and
   filesystem operations with per-step assertions, owner-view verification via
   the Wyrd CLI, and an app+owner restart subset.
+
+## Creating the instance
+
+Create it with `limactl create --name macos27 macos-27.yaml`, start it with
+`limactl start macos27`, then restart once with `limactl stop macos27` and
+`limactl start macos27`. The first boot configures automatic login but still
+shows the login window; the second boot logs in without a password. A one-shot
+`limactl start macos-27.yaml` is deprecated for the same reason.
 
 ## One-time manual prerequisites
 
