@@ -75,6 +75,14 @@ count=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d
 [ "$count" -gt 0 ] || die "the baseline records no findings"
 match 'crates/wyrd-view/Cargo.toml' "$(cat "$BASELINE")" \
   || die "the Linux-only baseline entry must stay"
+python3 - "$BASELINE" <<'PY'
+import json, sys
+entries = [f for f in json.load(open(sys.argv[1]))["findings"]
+           if f["file"] == "crates/wyrd-view/Cargo.toml"]
+assert len(entries) == 1, entries
+assert entries[0]["name"] == "thiserror", entries
+assert entries[0]["severity"] == "deny", entries
+PY
 pass "baseline parses and records $count findings"
 
 DEVENV_CODE="$(code "$DEVENV")"
