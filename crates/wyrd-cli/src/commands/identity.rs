@@ -5,7 +5,8 @@
 //! - `generate` mints a fresh identity secret (CSPRNG, scalar-validated)
 //!   plus a generated passphrase (120-bit, chunked unambiguous
 //!   alphabet), writes both files (new parent dirs 0700, existing
-//!   parents untouched and never symlinked, 0600 files, O_NOFOLLOW,
+//!   parents untouched, no user-planted symlink parent, 0600 files,
+//!   O_NOFOLLOW,
 //!   never overwrite), and prints the passphrase on stdout — the single
 //!   line the desktop displays for write-down. Nothing else goes to
 //!   stdout, so the adapter captures verbatim.

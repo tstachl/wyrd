@@ -254,7 +254,7 @@ fn encode_stored_value(
         account: account.to_owned(),
     };
     if let Some(text) = passphrase {
-        if text.is_empty() {
+        if text.trim().is_empty() {
             return Err(CredentialError::Invalid {
                 subject: subject(),
                 detail: format!(
@@ -556,7 +556,7 @@ fn decode_stored_value(account: &str, blob: &str) -> Result<LoadedCredential, Cr
         // `drop` would leave in memory.
         None => None,
         Some(text) => {
-            if text.is_empty() {
+            if text.trim().is_empty() {
                 return Err(invalid(&format!(
                     "stored credential for account {account} names an empty passphrase"
                 )));
@@ -846,6 +846,7 @@ mod tests {
             encode_for_tests(&"zz".repeat(32), Some("x")),
             encode_for_tests(&"ff".repeat(32), Some("x")),
             encode_for_tests(&fixture_hex(), Some("")),
+            encode_for_tests(&fixture_hex(), Some("\n")),
             encode_for_tests(&fixture_hex(), Some(&"x".repeat(MAX_PASSPHRASE_BYTES + 1))),
         ] {
             assert!(

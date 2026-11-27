@@ -309,7 +309,7 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>, CliError> {
         .map_err(|_| CliError::Usage("passphrase file must contain UTF-8 text".into()))?;
     let passphrase = Zeroizing::new(passphrase_text.to_owned());
     let stripped = strip_trailing_newline(&passphrase);
-    if stripped.is_empty() {
+    if stripped.trim().is_empty() {
         return Err(CliError::Usage(
             format!("No passphrase provided in file. {NO_PASSPHRASE_TAIL}").to_string(),
         ));
@@ -665,7 +665,7 @@ pub(crate) fn read_passphrase_stdin(
         .map_err(|_| CliError::Usage("passphrase on stdin must contain UTF-8 text".into()))?;
     let text = Zeroizing::new(text.to_owned());
     let stripped = strip_trailing_newline(&text);
-    if stripped.is_empty() {
+    if stripped.trim().is_empty() {
         return Err(CliError::Usage(
             format!("No passphrase provided on stdin. {NO_PASSPHRASE_TAIL}").to_string(),
         ));

@@ -32,6 +32,7 @@ fn stdin_strips_one_trailing_newline_like_the_file() {
 fn empty_stdin_fails_closed() {
     assert!(read_passphrase_stdin(Cursor::new(b"")).is_err());
     assert!(read_passphrase_stdin(Cursor::new(b"\n")).is_err());
+    assert!(read_passphrase_stdin(Cursor::new(b"\n\n")).is_err());
 }
 
 /// A passphrase file holds the same material as the pipe, so an
@@ -41,7 +42,11 @@ fn empty_stdin_fails_closed() {
 fn empty_passphrase_file_fails_closed() {
     use crate::tests_harness::{write_secret, TempDir};
     let temp = TempDir::new();
-    for (name, bytes) in [("empty", b"" as &[u8]), ("newline", b"\n" as &[u8])] {
+    for (name, bytes) in [
+        ("empty", b"" as &[u8]),
+        ("newline", b"\n" as &[u8]),
+        ("blank", b"\n\n" as &[u8]),
+    ] {
         let path = temp.0.join(name);
         write_secret(&path, bytes);
         let error = read_passphrase_file(&path).expect_err("an empty passphrase file must refuse");
