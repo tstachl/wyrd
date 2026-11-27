@@ -178,11 +178,15 @@ extension LiveStore {
 
     /// Create a file with `contents` (`nil` means empty, which is
     /// supported) through capture-parent + CreateFile + CommitFile.
-    /// The parent token is recaptured once on `StaleParent`; an
-    /// unconfirmed `CreateFile` reconciles before any retry (absence
-    /// retries, ambiguity reports temporary — a serving entry never
-    /// proves our create landed), and an unconfirmed `CommitFile`
-    /// reconciles against the full pre-submit base.
+    /// A single-attempt parent token is recaptured for every try, so a
+    /// namespace replacement between a torn submit and its retry never
+    /// uses a stale token; a capture refused as `StaleParent` before a
+    /// projection exists is retried, never reported as a sync verdict.
+    /// An unconfirmed `CreateFile` reconciles
+    /// before any retry (absence retries, ambiguity reports temporary —
+    /// a serving entry never proves our create landed), and an
+    /// unconfirmed `CommitFile` reconciles against the full pre-submit
+    /// base.
     func createFile(
         parent: NSFileProviderItemIdentifier, name: String, contents: Data?,
         cancel: MutationCancel? = nil
@@ -198,29 +202,36 @@ extension LiveStore {
         let parentPath = try containerPath(for: parent, client: client)
         let path = parentPath.isEmpty ? child : "\(parentPath)/\(child)"
         let contentHex = HexCodec.encode(bytes)
-        // Step 1: the empty file, with one StaleParent recapture.
-        // Every owner call on this path maps transport breaks to
-        // temporary, never to a deterministic failure.
-        var parentToken: OwnerParentToken
-        do {
-            parentToken = try client.captureParent(path: parentPath)
-        } catch let error as OwnerClientError {
-            throw mapMutationError(error, what: "capture-parent \(parentPath)")
-        }
+        // Step 1: the empty file. A parent token is valid for one
+        // attempt only: a peer pass can replace the namespace between
+        // a torn submit and the retry, so each attempt captures its
+        // own token. Every owner call on this path maps transport
+        // breaks to temporary, never to a deterministic failure.
         var created = false
-        for attempt in 0 ... 1 {
+        for _ in 0 ... 2 {
             try checkCancel(cancel, what: "create \(path)")
+            let parentToken: OwnerParentToken
+            do {
+                parentToken = try client.captureParent(path: parentPath)
+            } catch let error as OwnerClientError {
+                // After invalidation the owner has no projection yet and
+                // refuses the capture with StaleParent. That is a race,
+                // not a verdict about this create: try the next
+                // iteration. If no attempt captures, the guard below
+                // reports temporary and Finder re-drives the callback.
+                if case .refused(let refusal) = error, refusal.code == "StaleParent" {
+                    continue
+                }
+                throw mapMutationError(error, what: "capture-parent \(parentPath)")
+            }
             do {
                 _ = try client.submit(kind: .createFile(path: path, parent: parentToken))
                 created = true
                 break
             } catch let error as OwnerClientError {
-                if case .refused(let refusal) = error, refusal.code == "StaleParent", attempt == 0 {
-                    do {
-                        parentToken = try client.captureParent(path: parentPath)
-                    } catch let recapture as OwnerClientError {
-                        throw mapMutationError(recapture, what: "capture-parent \(parentPath)")
-                    }
+                // An invalidated token is never a verdict about the
+                // create. The next iteration captures a fresh one.
+                if case .refused(let refusal) = error, refusal.code == "StaleParent" {
                     continue
                 }
                 if case .unconfirmed = error {
