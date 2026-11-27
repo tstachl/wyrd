@@ -226,8 +226,7 @@ packaging/macos/install-dev.sh \
 ```
 
 `STABLE_SIGN_IDENTITY` in the environment is equivalent. The mode signs
-the app, the bundled `wyrd` CLI, the `wyrd-supervise` wrapper and the
-domain registrar with that identity. The File Provider appex stays
+the app, the bundled `wyrd` CLI and the domain registrar with that identity. The File Provider appex stays
 ad-hoc and no provisioning profile is embedded. Finder stays inert
 (`no-group-container`), as with the ad-hoc default; use
 `--sign-identity` with both profiles when a Finder-capable build is
@@ -319,11 +318,12 @@ appear in this mode; it is advisory, not a claim that the extension
 cannot work.
 
 After the bundle swap the installer stops every running Wyrd
-process — supervisors first, then owners, then the app, registrar
-and extension — so no process keeps the previous binary mapped.
-The per-drive launch agents keep alive only on exit 0, so a SIGTERM'd
-supervisor is not restarted by launchd: the installer explicitly
-kickstarts each loaded `md.enesis.wyrd.drive-*` job afterwards.
+process — `wyrd supervise` parents first, then owner children,
+then the app, registrar and extension — so no process keeps the
+previous binary mapped. The per-drive launch agents keep alive only
+on exit 0, so a SIGTERM'd supervisor is not restarted by launchd:
+the installer explicitly kickstarts each loaded
+`md.enesis.wyrd.drive-*` job afterwards.
 Drives with login-start disabled are not loaded and stay stopped.
 This avoids the stale-binary dispatch the diagnostics rollout hit
 without leaving the machine without owners. `--no-stop` opts out
@@ -339,15 +339,15 @@ writable else `~/Applications/Wyrd.app` (`--dest`/`DEST`
 overrides, `--no-open` skips launch, `--` forwards e.g.
 `-- --target` to the wrapper), re-verifies the installed copy, and
 launches the app. The bundler hook stages the appex plus the
-version-matched `wyrd` CLI and its `wyrd-supervise` sibling into
+version-matched `wyrd` CLI into
 `Contents/Resources` before
 the outer sign — the desktop resolves the bundled copy first (the
 `MacOS` sibling is the devenv fallback only) and version-checks it
 before every lifecycle run — so the UI, owner, registry, and service
 work ad-hoc: create/join/leave, status, settings, and managed
-service reinstall (the daemon resolves the wrapper as the CLI's
-sibling; a bundle without it fails managed operations at
-validate). No macFUSE is
+service reinstall. The CLI hosts both the `supervise` verb and the
+owner child, so no wrapper sibling is needed and a managed service
+needs no Python on the target Mac. No macFUSE is
 needed: the ad-hoc CLI builds vault-only (`WYRD_NO_MOUNT=1`
 drops the mount stack, whose macFUSE load dependency a clean Mac
 has no copy of); `mount` mode and Finder stay with the
@@ -894,7 +894,6 @@ Wyrd.app/
         MacOS/WyrdFileProvider
         Info.plist
     Resources/wyrd
-    Resources/wyrd-supervise
 ```
 
 The version-matched `wyrd` CLI rides in `Contents/Resources`
@@ -908,16 +907,13 @@ built by `domain-registrar/build-registrar.sh` and staged by
 `md.enesis.wyrd` (the containing app) and calls
 `NSFileProviderManager.add`/`remove` against the drive aliases.
 
-Beside it rides `wyrd-supervise`, the supervised-owner wrapper
-from `nix/drive/supervise.py` (also the flake's `wyrd-supervise`
-package): the daemon resolves it as the CLI's sibling unless
-`--supervise-bin` is explicit, so managed bootstrap and
-reconfigure fail at validate without it. The staged copy is the
-script with a `python3` shebang prepended (a managed service on
-the target Mac needs a working `python3`, already required for
-the install); it carries no Mach-O linkage, so the no-Nix-links
-guard covers it by content (no `/nix/store`), not by `otool`.
-`packaging/macos/stage-cli.sh` builds the release CLI with the SDK
+The CLI hosts the `supervise` verb that the launchd and systemd
+service definitions call: it spawns the owner child and maps its
+wait status onto the manager's restart policy (78 terminal,
+everything else restart-worthy). The supervisor and the child are
+the same binary, so they cannot drift to different versions and no
+second executable ships in the bundle. `packaging/macos/stage-cli.sh`
+builds the release CLI with the SDK
 link-order pin, stages it at `packaging/macos/stage/wyrd`, and
 signs it with the paired identity; `bundle.macOS.files` copies it
 before the outer sign, never as a post-sign copy. The desktop
@@ -1151,27 +1147,13 @@ systemctl --user daemon-reload
 systemctl --user enable wyrd-desktop.service
 ```
 
-Non-Nix Linux needs the supervise wrapper too: Nix systems get it
-from the drive module, but a hand-installed `wyrd` has no
-`wyrd-supervise` sibling, and managed bootstrap/reconfigure fail
-at validate without it — the same gate as the macOS bundle above.
-Place an executable `wyrd-supervise` beside the `wyrd` binary
-itself (the daemon's sibling lookup checks the CLI's own
-directory, not `PATH`, so `~/.local/bin` only works when `wyrd`
-lives there too): either `nix build .#wyrd-supervise` and copy the
-output `bin/wyrd-supervise` next to `wyrd`, or shim the repo
-script —
-
-```sh
-BIN_DIR="$(dirname "$(realpath "$(command -v wyrd)" 2>/dev/null || command -v wyrd)")"
-printf '#!/bin/sh\nexec python3 /path/to/repo/nix/drive/supervise.py "$@"\n' \
-  > "$BIN_DIR/wyrd-supervise"
-chmod +x "$BIN_DIR/wyrd-supervise"
-```
-
-(An explicit `--supervise-bin` on the reconfigure/bootstrap
-invocation overrides the sibling lookup wherever the layout
-differs.)
+A hand-installed `wyrd` needs no supervise wrapper: the CLI itself
+provides the `wyrd supervise` verb that both the Nix drive module
+and the generated service definitions call. Nix and hand-installed
+layouts therefore use the same supervisor, and the daemon resolves
+only one binary beside the running command — the `wyrd` that hosts
+both roles (the sibling lookup checks that binary's own directory,
+not `PATH`, so `~/.local/bin` works when `wyrd` lives there).
 
 Stop, start, disable — per drive on macOS, then the Linux twin:
 

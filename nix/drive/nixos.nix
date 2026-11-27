@@ -7,9 +7,6 @@
 let
   enabled = lib.filterAttrs (_: drive: drive.enable) config.services.wyrd.drives;
 
-  supervise = pkgs.writers.writePython3Bin "wyrd-supervise" { } (
-    builtins.readFile ./supervise.py
-  );
   probe = pkgs.writers.writePython3Bin "wyrd-drive-probe" { } (
     builtins.readFile ./probe.py
   );
@@ -42,12 +39,13 @@ let
       ]
       ++ [ "start" ];
 
-  # The wrapper's exit statuses are the supervisor contract (OD-34-C):
-  # 78 is terminal (never restarted), everything else restarts
-  # rate-limited. systemd restarts non-zero but not clean exits, so
-  # the restart-worthy status is 1.
-  wrapperArgv = drive:
-    [ "${supervise}/bin/wyrd-supervise" "--restart-status=1" "--posture-path=${posturePath drive}" "--" ]
+  # The `wyrd supervise` verb's exit statuses are the supervisor
+  # contract (OD-34-C): 78 is terminal (never restarted), everything
+  # else restarts rate-limited. systemd restarts non-zero but not
+  # clean exits, so the restart-worthy status is 1. The same binary
+  # supervises and serves the drive, so no wrapper ships beside it.
+  superviseArgv = drive:
+    [ "${drive.package}/bin/wyrd" "supervise" "--restart-status=1" "--posture-path=${posturePath drive}" "--" ]
     ++ wyrdArgs drive;
 in
 {
@@ -65,7 +63,7 @@ in
           startLimitBurst = 3;
           serviceConfig = {
             Type = "simple";
-            ExecStart = lib.concatStringsSep " " (wrapperArgv drive);
+            ExecStart = lib.concatStringsSep " " (superviseArgv drive);
             # Recover from unexpected termination, never from a
             # configuration error: 78 is the wrapper's terminal status,
             # excluded here; everything else restarts rate-limited by the

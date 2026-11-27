@@ -6,8 +6,8 @@
 #
 # Normally the outer app and every staged artifact share one identity:
 # SIGN_IDENTITY, defaulting to ad-hoc `-`. A narrow developer mode
-# deliberately splits them: the app, bundled CLI, supervise wrapper and
-# domain registrar take a stable identity so macOS keeps recognising the
+# deliberately splits them: the app, bundled CLI and domain registrar
+# take a stable identity so macOS keeps recognising the
 # same keychain client across rebuilds, while the File Provider appex
 # stays ad-hoc and Finder stays inert. That mode needs no provisioning
 # profile. The all-or-nothing `--sign-identity` path is the separate,

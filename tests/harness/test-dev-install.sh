@@ -34,6 +34,7 @@ STAGE_CODE="$(grep -v '^[[:space:]]*#' "$STAGE_CLI")"
 CONF_CODE="$(cat "$CONF")"
 PROVISION_CODE="$(cat "$PROVISION")"
 match() { grep -F >/dev/null -- "$1" <<<"$2"; }
+no_match() { ! grep -F >/dev/null -- "$1" <<<"$2"; }
 
 # 1. The scripts exist and are executable.
 [[ -x "$INSTALL" ]] \
@@ -251,7 +252,7 @@ pass "install renders one WYRD_APP_GROUP into every native artifact"
 # install so none keeps an old binary mapped. The stop runs after the
 # swap and registrar load; supervise precedes owner, and escalation is
 # bounded to the PIDs that ignored SIGTERM. --no-stop is the opt-out.
-for marker in '--no-stop' 'STOP_RUNNING=1' 'stop_running_wyrd()' 'pgrep -f' "'/wyrd-supervise '" "'/wyrd owner '" 'kill -TERM' 'kill -KILL'; do
+for marker in '--no-stop' 'STOP_RUNNING=1' 'stop_running_wyrd()' 'pgrep -f' "'/wyrd supervise '" "'/wyrd owner '" 'kill -TERM' 'kill -KILL'; do
   match "$marker" "$INSTALL_CODE" \
     || die "install: clean-slate marker '$marker' missing"
 done
@@ -448,19 +449,40 @@ grep -F >/dev/null 'test-dev-install.sh' "$ROOT/.ngit/nix/workflows/default.nix"
   || die "CI: dev-install suite not wired into shell.suites"
 pass "CI wires the dev-install suite"
 
-# 12. The supervised-owner wrapper ships as the CLI's sibling: the
-# daemon resolves `wyrd-supervise` beside the running `wyrd`, so a
-# bundle without it fails every managed operation at validate.
-# The stage script owns the staged copy (shebang + script source,
-# executable bit, content check instead of otool — a script has no
-# Mach-O), the bundler maps it, and the installer refuses a bundle
-# missing it or carrying it non-executable.
-for marker in 'wyrd-supervise' 'nix/drive/supervise.py' 'chmod +x'; do
-  match "$marker" "$STAGE_CODE" \
-    || die "stage-cli: supervise marker '$marker' missing"
+# 12. Supervision lives in the CLI verb, not a staged Python
+# wrapper: both Nix modules call `wyrd supervise`, the CLI owns the
+# wait-status mapping, and no wrapper is staged, mapped, guarded, or
+# documented in the bundle. The shipped bundle stays Swift/Rust only.
+SUPERVISE_CODE="$(cat "$ROOT/crates/wyrd-cli/src/commands/supervise.rs")"
+NIXOS_CODE="$(cat "$ROOT/nix/drive/nixos.nix")"
+DARWIN_CODE="$(cat "$ROOT/nix/drive/darwin.nix")"
+README_CODE="$(cat "$ROOT/packaging/macos/README.md")"
+for marker in 'EXIT_DRIVE_LOCKED' 'mapped_status' 'POSTURE_FRESHNESS'; do
+  match "$marker" "$SUPERVISE_CODE" \
+    || die "supervise: wait-status mapping marker '$marker' missing"
 done
-match "Resources/wyrd-supervise" "$CONF_CODE" \
-  || die "config: bundled supervise mapping missing"
+for marker in '"supervise"' '--restart-status=1' '--posture-path='; do
+  match "$marker" "$NIXOS_CODE" \
+    || die "nixos: supervise verb marker '$marker' missing"
+done
+for marker in '"supervise"' '--restart-status=0' '--posture-path='; do
+  match "$marker" "$DARWIN_CODE" \
+    || die "darwin: supervise verb marker '$marker' missing"
+done
+[[ ! -e "$ROOT/nix/drive/supervise.py" ]] \
+  || die "supervise: the superseded Python wrapper is still in the repo"
+for label in stage config install readme; do
+  case "$label" in
+    stage) code="$STAGE_CODE" ;;
+    config) code="$CONF_CODE" ;;
+    install) code="$INSTALL_CODE" ;;
+    readme) code="$README_CODE" ;;
+  esac
+  no_match 'wyrd-supervise' "$code" \
+    || die "$label: wyrd-supervise is still named"
+done
+no_match 'python3' "$STAGE_CODE" \
+  || die "stage-cli: a Python launcher is still staged"
 match "Resources/wyrd-finder-capability.txt" "$CONF_CODE" \
   || die "config: Finder capability marker is not bundled"
 # The wrapper writes the marker on every build path; an absent value
@@ -469,13 +491,11 @@ match 'finder-capability.txt' "$WRAPPER_CODE" \
   || die "wrapper: Finder capability marker is not staged"
 match 'CAPABILITY=$(wyrd_finder_capability)' "$WRAPPER_CODE" \
   || die "wrapper: Finder capability does not use the shared inference"
-for marker in 'for BUNDLED in wyrd wyrd-supervise' 'Contents/Resources/$BUNDLED' 'is not executable'; do
+for marker in 'for BUNDLED in wyrd' 'Contents/Resources/$BUNDLED' 'is not executable'; do
   match "$marker" "$INSTALL_CODE" \
-    || die "install: supervise guard '$marker' missing"
+    || die "install: bundled-CLI guard '$marker' missing"
 done
-grep -F >/dev/null 'wyrd-supervise' "$ROOT/packaging/macos/README.md" \
-  || die "README: wyrd-supervise not recorded"
-pass "supervise wrapper is staged, mapped, guarded, and recorded"
+pass "supervision is the CLI verb; no Python wrapper ships"
 
 # 13. Finder binds a domain to the appex bundle id, not to a path. A
 # stale plugin with the same id can serve the domains with a different

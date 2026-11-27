@@ -226,7 +226,6 @@ pub(crate) fn drive(
             relay,
             registry,
             owner_bin,
-            supervise_bin,
             no_service,
         } => reconfigure_drive(
             drive_dir,
@@ -235,7 +234,6 @@ pub(crate) fn drive(
             relay,
             registry,
             owner_bin,
-            supervise_bin,
             no_service,
             credentials,
             config,
@@ -670,7 +668,6 @@ fn reconfigure_drive(
     relay: Vec<String>,
     registry: Option<PathBuf>,
     owner_bin: Option<PathBuf>,
-    supervise_bin: Option<PathBuf>,
     no_service: bool,
     credentials: &Credentials,
     config: Option<&LoadedConfig>,
@@ -702,7 +699,6 @@ fn reconfigure_drive(
         store => store,
     };
     let owner_bin = owner_bin.map(absolutize);
-    let supervise_bin = supervise_bin.map(absolutize);
     // Flags replace the registered set; no flags keep it, so a
     // credential-path-only reconfigure never clears relays by
     // accident.
@@ -722,7 +718,6 @@ fn reconfigure_drive(
         passphrase: passphrase.to_string(),
         registry_path,
         wyrd_bin: owner_bin,
-        supervise_bin,
         credential,
         service_definition: None,
         manage_service: !no_service,

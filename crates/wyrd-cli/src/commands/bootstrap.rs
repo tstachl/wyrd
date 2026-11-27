@@ -37,7 +37,6 @@ pub(crate) struct BootstrapArgs {
     pub(crate) expected_genesis: Option<String>,
     pub(crate) registry: Option<PathBuf>,
     pub(crate) owner_bin: Option<PathBuf>,
-    pub(crate) supervise_bin: Option<PathBuf>,
     pub(crate) no_service: bool,
 }
 
@@ -166,7 +165,6 @@ pub(crate) fn bootstrap_store(
     let relays = resolve_relays(args.relays.relay.clone(), config.as_ref()).relays;
     let manage_service = !args.no_service;
     let owner_bin = args.owner_bin.clone().map(absolutize);
-    let supervise_bin = args.supervise_bin.clone().map(absolutize);
     let init = match &args.invitation_file {
         None => Init::Create,
         Some(path) => {
@@ -197,7 +195,6 @@ pub(crate) fn bootstrap_store(
         init,
         registry_path,
         wyrd_bin: owner_bin,
-        supervise_bin,
         credential: ServiceCredential::OsStore {
             account: account.clone(),
         },
@@ -339,7 +336,6 @@ pub(crate) fn bootstrap(
         store => store,
     };
     let owner_bin = args.owner_bin.map(absolutize);
-    let supervise_bin = args.supervise_bin.map(absolutize);
     let init = match &args.invitation_file {
         None => Init::Create,
         Some(path) => {
@@ -370,7 +366,6 @@ pub(crate) fn bootstrap(
         init,
         registry_path,
         wyrd_bin: owner_bin,
-        supervise_bin,
         credential,
         manage_service,
         verify_timeout: Duration::from_secs(30),

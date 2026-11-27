@@ -65,13 +65,6 @@ pub struct ProvisionConfig {
     /// service runs. Defaults to the `wyrd` beside the provisioning
     /// command; the installer ships both together.
     pub wyrd_bin: Option<PathBuf>,
-    /// `wyrd-supervise` (`nix/drive/supervise.py`): the wait-status
-    /// mapper the restart policy rests on. Defaults to the sibling
-    /// of the `wyrd` binary. Managing a service without it is
-    /// refused — a bare owner binary cannot express the terminal
-    /// distinction — so pass an explicit path wherever the layout
-    /// differs instead of running unmanaged.
-    pub supervise_bin: Option<PathBuf>,
     /// How one provisioning run starts the supervised owner:
     /// exactly one credential backend, as a reference (paths or the
     /// store account) — never secrets. A managed file run names both
@@ -167,8 +160,6 @@ pub enum ProvisionFailureKind {
     WriteRegistry,
     /// No `wyrd` binary for the service definition.
     NoWyrdBinary,
-    /// No `wyrd-supervise` wrapper for the restart policy.
-    NoSuperviseBinary,
     /// Service definition installation failed.
     InstallService,
     /// Service enablement failed.
@@ -195,9 +186,7 @@ impl ProvisionFailureKind {
     #[cfg(test)]
     pub(super) fn stage(&self) -> Option<&'static str> {
         match self {
-            ProvisionFailureKind::Validate
-            | ProvisionFailureKind::NoWyrdBinary
-            | ProvisionFailureKind::NoSuperviseBinary => Some("validate"),
+            ProvisionFailureKind::Validate | ProvisionFailureKind::NoWyrdBinary => Some("validate"),
             ProvisionFailureKind::DecodeInvitation => Some("initialize"),
             ProvisionFailureKind::Initialize => Some("initialize"),
             ProvisionFailureKind::VerifyOpen | ProvisionFailureKind::StoreLocked => {
@@ -368,23 +357,6 @@ pub fn provision(config: ProvisionConfig) -> ProvisionState {
                 }
             },
         };
-        let supervise_bin = match &config.supervise_bin {
-            Some(path) => path.clone(),
-            None => match sibling_bin("wyrd-supervise") {
-                Some(path) => path,
-                None => {
-                    return ProvisionState::RegisteredButUnavailable {
-                        entry,
-                        skipped: skipped.clone(),
-                        kind: ProvisionFailureKind::NoSuperviseBinary,
-                        reason: "no wyrd-supervise: pass --supervise-bin \
-                            (the restart policy needs the wrapper; \
-                            a bare owner binary cannot express it)"
-                            .to_string(),
-                    };
-                }
-            },
-        };
         let credential = match managed_credential(&config.credential) {
             Ok(credential) => credential,
             Err((kind, reason)) => {
@@ -397,7 +369,6 @@ pub fn provision(config: ProvisionConfig) -> ProvisionState {
             }
         };
         let owner = SupervisedOwner {
-            supervise_bin,
             wyrd_bin,
             credential,
         };
@@ -471,11 +442,6 @@ pub struct ReconfigureConfig {
     /// Defaults to the `wyrd` beside the reconfiguring command; the
     /// installer ships both together.
     pub wyrd_bin: Option<PathBuf>,
-    /// `wyrd-supervise`: the wait-status mapper the restart policy
-    /// rests on. Managing a service without it is refused — a bare
-    /// owner binary cannot express the terminal distinction — so an
-    /// explicit path is required wherever the layout differs.
-    pub supervise_bin: Option<PathBuf>,
     /// How one reconfiguration starts the supervised owner:
     /// exactly one credential backend, as a reference (paths or the
     /// store account) — never secrets. See `ProvisionConfig::credential`.
@@ -760,20 +726,13 @@ fn reconfigure_phases(config: &ReconfigureConfig) -> Result<ProvisionState, Box<
     validate_reconfigure(config)?;
     let stored = resolve_reconfigure_entry(config)?;
     let (relays, working) = reconfigure_relays_and_working(config, stored)?;
-    let (wyrd_bin, supervise_bin) = resolve_reconfigure_bins(config)?;
+    let wyrd_bin = resolve_reconfigure_bin(config)?;
     prove_keystore_unlockable(config, &working)?;
     stop_reconfigure_service(config, &working)?;
-    let definition = install_reconfigure_definition(config, &working, &wyrd_bin, &supervise_bin)?;
+    let definition = install_reconfigure_definition(config, &working, &wyrd_bin)?;
     let (written, skipped) = rewrite_reconfigure_entry(config, relays)?;
-    let (definition, skipped, effective) = reconcile_reconfigure_definition(
-        config,
-        &working,
-        wyrd_bin,
-        supervise_bin,
-        definition,
-        written,
-        skipped,
-    )?;
+    let (definition, skipped, effective) =
+        reconcile_reconfigure_definition(config, &working, wyrd_bin, definition, written, skipped)?;
     Ok(finish_reconfigure(config, effective, skipped, definition))
 }
 
@@ -943,50 +902,28 @@ fn reconfigure_relays_and_working(
     Ok((relays, working))
 }
 
-fn resolve_reconfigure_bins(
+fn resolve_reconfigure_bin(
     config: &ReconfigureConfig,
-) -> Result<(Option<PathBuf>, Option<PathBuf>), Box<ProvisionState>> {
-    // 3. Resolve the service binaries before stopping: a missing
+) -> Result<Option<PathBuf>, Box<ProvisionState>> {
+    // 3. Resolve the service binary before stopping: a missing
     // binary refuses with the service still up, never with the drive
-    // down. Same reason text as provisioning; the kind marks the
-    // pre-stop validation site.
-    let (wyrd_bin, supervise_bin) = if config.manage_service {
-        let wyrd_bin = match &config.wyrd_bin {
-            Some(path) => path.clone(),
-            None => match sibling_bin("wyrd") {
-                Some(path) => path,
-                None => {
-                    return Err(Box::new(ProvisionState::ProvisioningIncomplete {
-                        stage: "validate",
-                        kind: ProvisionFailureKind::NoWyrdBinary,
-                        reason: "no wyrd binary: pass --owner-bin (no wyrd beside this command)"
-                            .to_string(),
-                    }));
-                }
-            },
-        };
-        let supervise_bin = match &config.supervise_bin {
-            Some(path) => path.clone(),
-            None => match sibling_bin("wyrd-supervise") {
-                Some(path) => path,
-                None => {
-                    return Err(Box::new(ProvisionState::ProvisioningIncomplete {
-                        stage: "validate",
-                        kind: ProvisionFailureKind::NoSuperviseBinary,
-                        reason: "no wyrd-supervise: pass --supervise-bin \
-                            (the restart policy needs the wrapper; \
-                            a bare owner binary cannot express it)"
-                            .to_string(),
-                    }));
-                }
-            },
-        };
-        (Some(wyrd_bin), Some(supervise_bin))
-    } else {
-        (None, None)
-    };
-
-    Ok((wyrd_bin, supervise_bin))
+    // down. The same binary hosts the supervise verb and the child,
+    // so there is one path and no wrapper to look up.
+    if !config.manage_service {
+        return Ok(None);
+    }
+    match &config.wyrd_bin {
+        Some(path) => Ok(Some(path.clone())),
+        None => match sibling_bin("wyrd") {
+            Some(path) => Ok(Some(path)),
+            None => Err(Box::new(ProvisionState::ProvisioningIncomplete {
+                stage: "validate",
+                kind: ProvisionFailureKind::NoWyrdBinary,
+                reason: "no wyrd binary: pass --owner-bin (no wyrd beside this command)"
+                    .to_string(),
+            })),
+        },
+    }
 }
 
 fn prove_keystore_unlockable(
@@ -1072,7 +1009,6 @@ fn install_reconfigure_definition(
     config: &ReconfigureConfig,
     working: &RegistryEntry,
     wyrd_bin: &Option<PathBuf>,
-    supervise_bin: &Option<PathBuf>,
 ) -> Result<Option<PathBuf>, Box<ProvisionState>> {
     // 6. Install the new definition when managed — from the working
     // entry, before the registry rewrite, so a crash between them
@@ -1092,7 +1028,6 @@ fn install_reconfigure_definition(
             }
         };
         let owner = SupervisedOwner {
-            supervise_bin: supervise_bin.clone().expect("resolved when managed"),
             wyrd_bin: wyrd_bin.clone().expect("resolved when managed"),
             credential,
         };
@@ -1210,7 +1145,6 @@ fn reconcile_reconfigure_definition(
     config: &ReconfigureConfig,
     working: &RegistryEntry,
     wyrd_bin: Option<PathBuf>,
-    supervise_bin: Option<PathBuf>,
     definition: Option<PathBuf>,
     written: RegistryEntry,
     skipped: Vec<String>,
@@ -1237,7 +1171,6 @@ fn reconcile_reconfigure_definition(
             }
         };
         let owner = SupervisedOwner {
-            supervise_bin: supervise_bin.expect("resolved when managed"),
             wyrd_bin: wyrd_bin.expect("resolved when managed"),
             credential,
         };

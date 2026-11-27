@@ -13,4 +13,5 @@ pub(crate) mod mount;
 pub(crate) mod owner;
 pub(crate) mod settings;
 pub(crate) mod snapshot;
+pub(crate) mod supervise;
 pub(crate) mod sync;

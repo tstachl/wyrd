@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/harness/test-wyrd-module.sh — the declarative drive module evaluates
-# to the supervisor contract on both platforms: the wrapper with the
-# per-supervisor restart status, the terminal lock code excluded from
+# to the supervisor contract on both platforms: the `wyrd supervise`
+# verb with the per-supervisor restart status, the terminal lock code excluded from
 # restarts, the switch-time conflict probe, and the posture path.
 # Pure evaluation only (`nix eval`, no builds, no guests, no
 # supervisor), so it runs anywhere nix runs. Fetches whole config
@@ -84,16 +84,16 @@ assert $predicate, '''$label'''
     fi
 }
 
-# --- NixOS: vault unit supervises the wrapper -----------------------
-check "the vault-mode owner unit supervises the wrapper with the systemd restart status" \
+# --- NixOS: vault unit calls the supervise verb --------------------
+check "the vault-mode owner unit calls the CLI supervise verb with the systemd restart status" \
     "$NIXOS.config.systemd.services.wyrd-vault-demo.serviceConfig" \
-    "'--restart-status=1' in v['ExecStart'] and ' owner /var/lib/wyrd/demo ' in v['ExecStart']"
+    "' supervise --restart-status=1' in v['ExecStart'] and ' owner /var/lib/wyrd/demo ' in v['ExecStart']"
 check "the vault unit wires the posture path and the declared log" \
     "$NIXOS.config.systemd.services.wyrd-vault-demo.serviceConfig" \
     "'--posture-path=/var/lib/wyrd/demo/vault.posture' in v['ExecStart'] and '--log-file /var/log/wyrd-demo.log' in v['ExecStart']"
 
-# --- NixOS: mount unit supervises the wrapper -----------------------
-check "the mount unit supervises the wrapper with mount mode and mountpoint" \
+# --- NixOS: mount unit calls the supervise verb --------------------
+check "the mount unit calls the CLI supervise verb with mount mode and mountpoint" \
     "$NIXOS.config.systemd.services.wyrd-mount-demo.serviceConfig" \
     "'--restart-status=1' in v['ExecStart'] and ' mount /var/lib/wyrd/laptop /mnt/wyrd' in v['ExecStart'] and '--posture-path=/var/lib/wyrd/laptop/mount.posture' in v['ExecStart']"
 
@@ -110,10 +110,10 @@ check "activation probes the holder with the unit PID as reference" \
     "$NIXOS.config.system.activationScripts.wyrdDrives" \
     "\"wyrd-drive-probe '/var/lib/wyrd/demo'\" in v['text'] and 'systemctl show -p MainPID' in v['text']"
 
-# --- nix-darwin: daemon plist carries the wrapper contract ----------
-check "the launchd daemon restarts on zero with the posture path wired" \
+# --- nix-darwin: daemon plist carries the supervise contract -------
+check "the launchd daemon calls the CLI supervise verb and restarts on zero with the posture path wired" \
     "$DARWIN.config.launchd.daemons" \
-    "'--restart-status=0' in ' '.join(v['md.enesis.wyrd.vault-demo']['serviceConfig']['ProgramArguments']) and '--posture-path=/var/lib/wyrd/demo/vault.posture' in ' '.join(v['md.enesis.wyrd.vault-demo']['serviceConfig']['ProgramArguments']) and v['md.enesis.wyrd.vault-demo']['serviceConfig']['KeepAlive'].get('SuccessfulExit') is True and v['md.enesis.wyrd.vault-demo']['serviceConfig']['ThrottleInterval'] == 30"
+    "'supervise --restart-status=0' in ' '.join(v['md.enesis.wyrd.vault-demo']['serviceConfig']['ProgramArguments']) and '--posture-path=/var/lib/wyrd/demo/vault.posture' in ' '.join(v['md.enesis.wyrd.vault-demo']['serviceConfig']['ProgramArguments']) and v['md.enesis.wyrd.vault-demo']['serviceConfig']['KeepAlive'].get('SuccessfulExit') is True and v['md.enesis.wyrd.vault-demo']['serviceConfig']['ThrottleInterval'] == 30"
 check "the darwin mount daemon wraps mount mode with its posture path" \
     "$DARWIN.config.launchd.daemons" \
     "' mount /var/lib/wyrd/laptop /Volumes/Wyrd' in ' '.join(v['md.enesis.wyrd.mount-demo']['serviceConfig']['ProgramArguments']) and '--posture-path=/var/lib/wyrd/laptop/mount.posture' in ' '.join(v['md.enesis.wyrd.mount-demo']['serviceConfig']['ProgramArguments'])"
