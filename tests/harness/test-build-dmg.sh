@@ -77,10 +77,32 @@ match 'ditto "$APP" "$STAGE/Wyrd.app"' "$DMG_CODE" \
   || die "the image must stage one Wyrd.app"
 match 'hdiutil create -volname Wyrd -srcfolder "$STAGE"' "$DMG_CODE" \
   || die "hdiutil must create the image from the staged .app only"
-match '-format UDZO -ov "$STAGE/Wyrd.dmg"' "$DMG_CODE" \
-  || die "the image format is not pinned"
-match 'codesign --force --sign "$IDENTITY" "$STAGE/Wyrd.dmg"' "$DMG_CODE" \
+match 'IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX")' "$DMG_CODE" \
+  || die "the image needs a directory outside -srcfolder"
+match 'IMAGE="$IMAGE_DIR/Wyrd.dmg"' "$DMG_CODE" \
+  || die "the image path is not outside the source folder"
+match '-format UDZO -ov "$IMAGE"' "$DMG_CODE" \
+  || die "the image format is not pinned to the sibling path"
+nomatch '-ov "$STAGE/Wyrd.dmg"' "$DMG_CODE" \
+  || die "an output inside -srcfolder fails with a misleading ENOSPC"
+match 'trap '\''rm -rf "$STAGE" "$IMAGE_DIR"'\''' "$DMG_CODE" \
+  || die "both temporary directories must be cleaned up"
+INIT_LINE=$(grep -n -F -- 'IMAGE_DIR=""' <<<"$DMG_CODE" | cut -d: -f1)
+TRAP_LINE=$(grep -n -F -- "trap 'rm -rf \"\$STAGE\" \"\$IMAGE_DIR\"'" <<<"$DMG_CODE" | cut -d: -f1)
+IMAGE_MKDIR_LINE=$(grep -n -F -- 'wyrd-dmg-image.XXXXXX' <<<"$DMG_CODE" | cut -d: -f1)
+[ -n "$INIT_LINE" ] && [ -n "$TRAP_LINE" ] && [ -n "$IMAGE_MKDIR_LINE" ] \
+  || die "cannot locate the image-dir init, trap or mktemp lines"
+[ "$INIT_LINE" -lt "$TRAP_LINE" ] && [ "$TRAP_LINE" -lt "$IMAGE_MKDIR_LINE" ] \
+  || die "the trap must be installed before the second mktemp"
+pass "cleanup trap precedes the second allocation"
+match 'mv -f -- "$IMAGE" "$OUT"' "$DMG_CODE" \
+  || die "the verified image must be moved to the output"
+match 'codesign --force --sign "$IDENTITY" "$IMAGE"' "$DMG_CODE" \
   || die "the image is not signed with the rehearsal identity"
+match 'codesign --verify --strict "$IMAGE"' "$DMG_CODE" \
+  || die "the staged image signature is not verified"
+match 'hdiutil verify "$IMAGE"' "$DMG_CODE" \
+  || die "the staged image is not verified by hdiutil"
 match 'codesign --verify --strict "$OUT"' "$DMG_CODE" \
   || die "the written image is not verified"
 match 'hdiutil verify "$OUT"' "$DMG_CODE" \
