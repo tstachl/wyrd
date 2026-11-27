@@ -1346,6 +1346,29 @@ do {
 }
 
 do {
+    // A torn create followed by a namespace replacement: the stub
+    // drops the first CreateFile reply and moves the parent instance,
+    // so reusing the captured token would get StaleParent on the
+    // retry. A fresh capture per attempt creates the file.
+    _ = try store.createDirectory(parent: .rootContainer, name: "stale-retry")
+    let retryParentID = try store.enumerate(container: .rootContainer).items
+        .first(where: { $0.filename == "stale-retry" })!.itemIdentifier
+    let created = try store.createFile(
+        parent: retryParentID, name: "retry.txt", contents: Data("ok".utf8))
+    checkEqual(created.filename, "retry.txt", "torn create retries with a fresh parent token")
+    let client = OwnerClient(socketPath: socketPath)
+    let (node, _, _) = try client.lookup(path: "stale-retry/retry.txt")
+    guard case .file(_, _, _, _) = node else {
+        print("FAIL: the torn create did not commit a file")
+        failures += 1
+        throw HarnessError.socket("no retry file")
+    }
+} catch {
+    print("FAIL: torn create after a namespace change: \(error)")
+    failures += 1
+}
+
+do {
     // The full content base is checked, not just the size: a
     // same-size edit with different chunks is still stale, and a
     // tampered chunk list is stale too.

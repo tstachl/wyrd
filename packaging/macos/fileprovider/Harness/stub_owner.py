@@ -128,6 +128,14 @@ MINT = [0]
 STALE_DIR = "stale-dir"
 STALE_DIR_TOKEN = "ed" * 32
 
+# A torn-create fixture: the first CreateFile under `stale-retry`
+# drops its reply and replaces the namespace, so a caller that reuses
+# the captured parent token gets StaleParent on its retry. A caller
+# that captures a fresh token per attempt converges.
+STALE_RETRY_DIR = "stale-retry"
+STALE_RETRY_ARMED = {"value": True}
+NAMESPACE_INSTANCE = {"value": 9}
+
 
 def mint_token():
     MINT[0] += 1
@@ -423,7 +431,8 @@ def answer(op, params):
             )
         return result_err("NotFound", "no such path")
     if op == "capture-parent":
-        return result_ok({"ParentToken": {"token": {"instance": 9, "counter": 3}}})
+        return result_ok({"ParentToken": {"token": {
+            "instance": NAMESPACE_INSTANCE["value"], "counter": 3}}})
     if op == "submit":
         return answer_submit(params or {})
     return result_err("UnsupportedOperation", "unknown op %s" % op)
@@ -490,7 +499,8 @@ def answer_mkdir(body):
 def answer_create(body):
     path = body.get("path", "")
     parent = body.get("parent", {})
-    if not isinstance(parent, dict) or parent.get("instance") != 9:
+    if (not isinstance(parent, dict)
+            or parent.get("instance") != NAMESPACE_INSTANCE["value"]):
         return result_err("StaleParent", "previous owner instance")
     if parent_of(path) == STALE_DIR and STALE_ONCE.get(STALE_DIR):
         STALE_ONCE[STALE_DIR] = False
@@ -563,6 +573,13 @@ def answer_submit(params):
     if name == "Fold":
         return result_err("UnsupportedOperation", "the stub answers no folds")
     path = body.get("from", body.get("path", ""))
+    if (name == "CreateFile" and path.split("/")[0] == STALE_RETRY_DIR
+            and STALE_RETRY_ARMED["value"]):
+        # A peer pass replaces the namespace after the first, torn
+        # attempt. Nothing landed; the retry needs a fresh token.
+        STALE_RETRY_ARMED["value"] = False
+        NAMESPACE_INSTANCE["value"] += 1
+        raise DropConnection()
     drop = claim_drop(name, path)
     if drop == "drop-before":
         raise DropConnection()
