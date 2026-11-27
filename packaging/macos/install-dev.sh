@@ -51,9 +51,8 @@
 #
 # What it does: ensures the frontend dependencies, builds Wyrd.app
 # ad-hoc through build-bundle.sh (the
-# bundler hook stages the appex plus the version-matched `wyrd` CLI
-# and its `wyrd-supervise` sibling, pairs identities, and pins
-# versions), verifies the signature, and
+# bundler hook stages the appex plus the version-matched `wyrd` CLI,
+# pairs identities, and pins versions), verifies the signature, and
 # installs the bundle to /Applications (or ~/Applications) ready to
 # launch. No signing assets required: Xcode/CLT plus the Rust and web
 # toolchains only.
@@ -284,8 +283,8 @@ fi
 
 # Signing posture: three modes, decided here and exported to every
 # staging hook. Default ad-hoc needs no signing assets.
-# --stable-identity signs the app, bundled CLI, supervise wrapper and
-# domain registrar with one stable Apple Development identity while
+# --stable-identity signs the app, bundled CLI and domain registrar
+# with one stable Apple Development identity while
 # leaving the appex ad-hoc: macOS keeps recognising the keychain client
 # across rebuilds, and no profile is involved.
 # --sign-appex adds the appex to that stable identity set. Still no
@@ -587,10 +586,7 @@ fi
 # bring the repeat prompt back, so confirm these three Mach-O artifacts
 # carry the requested identity. The appex either stays ad-hoc or takes
 # that same identity under --sign-appex; either way no profile is
-# embedded. The supervise wrapper is staged-signed, but Tauri's file
-# copy drops its signature; it is a Python launcher, not a keychain
-# client, so it is excluded here and covered by the presence checks
-# below. The deep-strict verify above still covers every artifact.
+# embedded. The deep-strict verify above still covers every artifact.
 if [ "$STABLE_MODE" -eq 1 ]; then
     assert_stable_signed() {
         LABEL=$1
@@ -646,17 +642,15 @@ if [ "$STABLE_MODE" -eq 1 ]; then
     fi
 fi
 
-# The co-installed CLI the desktop resolves first, plus the
-# supervised-owner wrapper the daemon resolves as its sibling:
-# the fixed pair the acceptance case (create a drive, show it
-# Available) depends on, and without the wrapper every managed
-# bootstrap and reconfigure fails at validate. Both ride the
-# bundler mapping from packaging/macos/stage, so a missing staged
-# file fails here, never in the installed app.
-for BUNDLED in wyrd wyrd-supervise; do
+# The co-installed CLI the desktop resolves first: the single
+# binary that hosts both the `supervise` verb and the owner child.
+# The acceptance case (create a drive, show it Available) depends
+# on it. It rides the bundler mapping from packaging/macos/stage,
+# so a missing staged file fails here, never in the installed app.
+for BUNDLED in wyrd; do
     if [ ! -f "$APP/Contents/Resources/$BUNDLED" ]; then
         echo "error: built bundle has no Contents/Resources/$BUNDLED." >&2
-        echo "The desktop resolves the bundled CLI first and the daemon its supervise sibling; reinstall the matched set." >&2
+        echo "The desktop resolves the bundled CLI first; reinstall the matched set." >&2
         exit 1
     fi
     if [ ! -x "$APP/Contents/Resources/$BUNDLED" ]; then
@@ -729,7 +723,7 @@ stop_running_wyrd() {
     is_wyrd_pid() {
         cmdline=$(ps -p "$1" -o command= 2>/dev/null) || return 1
         case "$cmdline" in
-            *"/wyrd-supervise "*|*"/wyrd owner "*|*"Wyrd.app/Contents/"*|*"WyrdDomainRegistrar"*|*"WyrdFileProvider.appex"*)
+            *"/wyrd supervise "*|*"/wyrd owner "*|*"Wyrd.app/Contents/"*|*"WyrdDomainRegistrar"*|*"WyrdFileProvider.appex"*)
                 return 0
                 ;;
             *)
@@ -754,7 +748,7 @@ stop_running_wyrd() {
     }
 
     echo "note: stopping running Wyrd processes for a clean slate"
-    stop_matching '/wyrd-supervise '
+    stop_matching '/wyrd supervise '
     stop_matching '/wyrd owner '
     stop_matching 'Wyrd\.app/Contents/|WyrdDomainRegistrar|WyrdFileProvider\.appex'
 

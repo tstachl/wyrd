@@ -53,14 +53,6 @@ fn systemd_quote(arg: &str) -> String {
     quoted
 }
 
-/// The supervised owner command: the `wyrd-supervise` wrapper from
-/// `nix/drive` (OD-34-C) around `wyrd owner start` or `wyrd mount` with
-/// file credentials. Managers cannot distinguish the binary's
-/// collapsed exit codes on their own — every CLI failure is 2 except
-/// the terminal held-drive 78 — so the wrapper maps the wait status
-/// onto the exit the supervisor's policy wants (restart-worthy per
-/// manager, 78 never). Routing through the wrapper is what makes the
-/// restart policy below truthful; a bare owner binary cannot express
 /// What credential the supervised owner starts with: exactly one
 /// backend per drive, carried as a reference (paths or the store
 /// account label) — never secret bytes. The service definition
@@ -96,18 +88,22 @@ pub enum ServiceCredential {
 }
 
 /// The supervised owner (or mount) command the service manager
-/// runs: wrapper, restart policy, posture path, then the owner or
-/// mount command. Owner and mount share the credential and relay
-/// flags; mount adds its mountpoint and serves the mount posture
-/// sidecar — the restart contract is identical, since a held mount
-/// is terminal the same way a held vault is.
+/// runs: the `wyrd supervise` verb (OD-34-C), restart policy, posture
+/// path, then the owner or mount command as the child. Managers
+/// cannot distinguish the binary's collapsed exit codes on their
+/// own — every CLI failure is 2 except the terminal held-drive 78 —
+/// so the verb maps the wait status onto the exit the policy wants
+/// (restart-worthy per manager, 78 never). A bare owner binary
+/// cannot express that distinction. Owner and mount share the
+/// credential and relay flags; mount adds its mountpoint and serves
+/// the mount posture sidecar — the restart contract is identical,
+/// since a held mount is terminal the same way a held vault is.
 #[derive(Debug, Clone)]
 pub struct SupervisedOwner {
-    /// `wyrd-supervise` (`nix/drive/supervise.py`): same installer
-    /// layout as the `wyrd` binary, overridable per command.
-    pub supervise_bin: PathBuf,
-    /// The `wyrd` binary whose `vault` or `mount` subcommand serves
-    /// the drive and binds the interface socket.
+    /// The `wyrd` binary: it hosts both the supervise verb and the
+    /// child's `vault` or `mount` subcommand, so the supervisor and
+    /// the drive cannot drift to different versions. Overridable per
+    /// command (tests and alternate layouts).
     pub wyrd_bin: PathBuf,
     /// Which credential the supervised command starts with: file
     /// paths or the store reference. Paths here name the same files
@@ -146,23 +142,27 @@ impl SupervisedOwner {
         }
     }
 
-    /// The full supervised argv: wrapper, per-manager restart
-    /// status, posture path, `--` separator, then the owner or mount
-    /// command. Owner and mount share the credential and relay flags;
-    /// mount adds its mountpoint and serves the mount posture sidecar.
+    /// The full supervised argv: the same `wyrd` binary in its
+    /// supervise role with the per-manager restart status and posture
+    /// path, a `--` separator, then that binary's owner or mount
+    /// command as the child. Owner and mount share the credential and
+    /// relay flags; mount adds its mountpoint and serves the mount
+    /// posture sidecar.
     pub fn argv(&self, entry: &RegistryEntry, restart_status: &str) -> Vec<String> {
         let posture = match entry.mode {
             ServiceMode::Mount => "mount.posture",
             _ => "vault.posture",
         };
+        let wyrd = self.wyrd_bin.to_string_lossy().into_owned();
         let mut argv = vec![
-            self.supervise_bin.to_string_lossy().into_owned(),
+            wyrd.clone(),
+            "supervise".to_string(),
             "--restart-status".to_string(),
             restart_status.to_string(),
             "--posture-path".to_string(),
             entry.drive_dir.join(posture).to_string_lossy().into_owned(),
             "--".to_string(),
-            self.wyrd_bin.to_string_lossy().into_owned(),
+            wyrd,
         ];
         match entry.mode {
             ServiceMode::Mount => {
@@ -200,10 +200,11 @@ impl SupervisedOwner {
 }
 
 /// Render the per-drive launchd agent property list. `KeepAlive`
-/// with `SuccessfulExit` restarts the wrapper's exit 0 (unexpected
-/// death mapped restart-worthy) and never its 78 (terminal held
-/// drive) — the `nix/drive` semantics, which only hold because the
-/// wrapper normalizes the child's collapsed codes first.
+/// with `SuccessfulExit` restarts the supervise verb's exit 0
+/// (unexpected death mapped restart-worthy) and never its 78
+/// (terminal held drive) — the `nix/drive` semantics, which only
+/// hold because the verb normalizes the child's collapsed codes
+/// first.
 pub fn render_launchd_plist(label: &str, owner: &SupervisedOwner, entry: &RegistryEntry) -> String {
     let mut argv = String::new();
     for arg in owner.argv(entry, "0") {
@@ -247,7 +248,7 @@ pub fn render_launchd_plist(label: &str, owner: &SupervisedOwner, entry: &Regist
 
 /// Render the per-drive systemd user unit. `Restart=on-failure`
 /// with `RestartPreventExitStatus=78` mirrors the `nix/drive`
-/// contract against the wrapper's normalized statuses: unexpected
+/// contract against the verb's normalized statuses: unexpected
 /// death restarts rate-limited, the terminal held drive stands down.
 pub fn render_systemd_unit(
     description: &str,

@@ -38,12 +38,13 @@ fn flake_builds_the_binary_from_wyrd_cli() {
 /// Service supervision (34): one declaration names exactly one
 /// owner per drive, and the supervisor contract distinguishes the
 /// terminal lock code from restart-worthy ends on both platforms.
-/// A structural pin over the module sources, the wrapper, and the
-/// probe — the evaluation tests in `tests/harness/test-wyrd-module.sh`
-/// prove the generated units; this proves the sources keep the
-/// load-bearing clauses. Most load-bearing: the wrapper's terminal
-/// code and the CLI's drive-locked code are the same number, read
-/// from both files, so neither side can drift alone.
+/// A structural pin over the module sources, the CLI's supervise
+/// verb, and the probe — the evaluation tests in
+/// `tests/harness/test-wyrd-module.sh` prove the generated units;
+/// this proves the sources keep the load-bearing clauses. Most
+/// load-bearing: the verb names the CLI's drive-locked constant
+/// directly instead of duplicating its number, so neither side can
+/// drift alone.
 #[test]
 fn the_nix_module_declares_exactly_one_owner_per_drive() {
     let root = workspace_root();
@@ -52,8 +53,8 @@ fn the_nix_module_declares_exactly_one_owner_per_drive() {
         fs::read_to_string(root.join("nix/drive/nixos.nix")).expect("nixos module readable");
     let darwin =
         fs::read_to_string(root.join("nix/drive/darwin.nix")).expect("darwin module readable");
-    let wrapper =
-        fs::read_to_string(root.join("nix/drive/supervise.py")).expect("wrapper readable");
+    let supervise = fs::read_to_string(root.join("crates/wyrd-cli/src/commands/supervise.rs"))
+        .expect("supervise verb readable");
     let probe = fs::read_to_string(root.join("nix/drive/probe.py")).expect("probe readable");
     let cli = fs::read_to_string(root.join("crates/wyrd-cli/src/lib.rs")).expect("cli readable");
 
@@ -83,17 +84,28 @@ fn the_nix_module_declares_exactly_one_owner_per_drive() {
             rest.strip_suffix(';')
         })
         .expect("the CLI names its drive-locked code");
-    let wrap_code = wrapper
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("DRIVE_LOCKED_CODE = "))
-        .expect("the wrapper names its terminal code");
     assert_eq!(
-        cli_code, wrap_code,
-        "the wrapper's terminal code must be the CLI's drive-locked code"
+        cli_code, "78",
+        "the CLI's drive-locked code stays the terminal supervisor status"
     );
+    // The verb names the same constant in Rust: no second literal to
+    // drift, and the wait status — not the collapsed exit code — is
+    // what it classifies.
+    for marker in [
+        "use crate::{CliError, EXIT_DRIVE_LOCKED}",
+        "mapped_status",
+        "status.code()",
+        "Some(_) | None => i32::from(restart_status)",
+        "try_wait",
+    ] {
+        assert!(
+            supervise.contains(marker),
+            "the supervise verb lost {marker:?}"
+        );
+    }
     assert!(
-        wrapper.contains("WIFEXITED") && wrapper.contains("WIFSIGNALED"),
-        "the wrapper maps the wait status, not the exit code alone"
+        !supervise.contains("DRIVE_LOCKED_CODE ="),
+        "the verb must not duplicate the terminal code as a literal"
     );
     // systemd restarts failures rate-limited, never the lock code;
     // the probe refuses the switch on a foreign holder.
@@ -103,6 +115,7 @@ fn the_nix_module_declares_exactly_one_owner_per_drive() {
         "Restart = \"on-failure\"",
         "startLimitBurst",
         "wyrd-drive-probe",
+        "\"supervise\"",
         "--restart-status=1",
         "MainPID",
     ] {
@@ -114,6 +127,7 @@ fn the_nix_module_declares_exactly_one_owner_per_drive() {
     for marker in [
         "SuccessfulExit",
         "ThrottleInterval",
+        "\"supervise\"",
         "--restart-status=0",
         "launchctl list",
         "--posture-path=",
@@ -137,29 +151,28 @@ fn the_nix_module_declares_exactly_one_owner_per_drive() {
         "the probe rolls the service's own previous generation"
     );
 
-    // The freshness bound is one number in three spellings (finding
-    // 1): the two Python mirrors must agree with each other, and the
-    // Rust side must keep the three-interval relationship the
-    // mirrors document. A Python script cannot name a Rust
-    // constant, so the test pins the literals instead of sharing
-    // them.
-    let wrap_fresh = wrapper
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("POSTURE_FRESH_SECS = "))
-        .expect("the wrapper names its freshness bound");
+    // The supervisor now imports the daemon's bound instead of
+    // mirroring its number: the Rust side keeps the three-interval
+    // relationship and the verb names that constant directly. The
+    // probe is still Python and cannot name a Rust constant, so its
+    // literal stays pinned here against the documented 180s.
     let probe_fresh = probe
         .lines()
         .find_map(|line| line.trim().strip_prefix("POSTURE_FRESH_SECS = "))
         .expect("the probe names its freshness bound");
     assert_eq!(
-        wrap_fresh, probe_fresh,
-        "supervisor and probe must share one freshness bound"
+        probe_fresh, "180",
+        "the probe must share the daemon's freshness bound"
     );
     let daemon = fs::read_to_string(root.join("crates/wyrd-daemon/src/posture.rs"))
         .expect("posture readable");
     assert!(
         daemon.contains("POSTURE_INTERVAL.as_secs() * 3"),
         "the Rust threshold stays three posture intervals"
+    );
+    assert!(
+        supervise.contains("use wyrd_daemon::posture::POSTURE_FRESHNESS"),
+        "the verb reads the daemon's bound, not a second literal"
     );
 
     // The sidecar filenames are one vocabulary across the boundary

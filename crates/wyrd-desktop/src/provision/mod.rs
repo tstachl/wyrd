@@ -95,11 +95,10 @@ pub struct ProvisionRequest {
     pub expected_genesis: Option<String>,
     /// Explicit registry path (tests); `None` = platform default.
     pub registry_path: Option<PathBuf>,
-    /// Explicit owner/supervise binaries (tests / non-standard layout);
-    /// `None` = sibling-of-CLI default the CLI applies.
+    /// Explicit owner binary (tests / non-standard layout);
+    /// `None` = sibling-of-CLI default the CLI applies. The same
+    /// binary hosts the supervise verb, so no second path exists.
     pub owner_bin: Option<PathBuf>,
-    /// Explicit supervise binary (tests / non-standard layout); `None` = CLI default.
-    pub supervise_bin: Option<PathBuf>,
     /// `false` (default) installs, enables, and starts the per-drive
     /// service; `true` registers only.
     pub no_service: bool,
@@ -169,11 +168,10 @@ pub struct ReconfigureRequest {
     pub credentials: CredentialSource,
     /// Explicit registry path (tests); `None` = platform default.
     pub registry_path: Option<PathBuf>,
-    /// Explicit owner/supervise binaries (tests / non-standard layout);
-    /// `None` = sibling-of-CLI default the CLI applies.
+    /// Explicit owner binary (tests / non-standard layout);
+    /// `None` = sibling-of-CLI default the CLI applies. The same
+    /// binary hosts the supervise verb, so no second path exists.
     pub owner_bin: Option<PathBuf>,
-    /// Explicit supervise binary (tests / non-standard layout); `None` = CLI default.
-    pub supervise_bin: Option<PathBuf>,
     /// `false` (default) disables the old service, rewrites the
     /// entry, and reinstalls, enables, and restarts; `true`
     /// rewrites without installing any OS service.

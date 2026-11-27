@@ -166,17 +166,19 @@ plane. Three pieces, all precedented in-tree:
   never a bare env-keyed binary: the supervised owner must load
   secrets in service context through the loader boundary, never
   from the environment or a pipe),
-  routed through the `wyrd-supervise` wrapper from `nix/drive`
-  (OD-34-C). Managers cannot distinguish the binary's collapsed
+  routed through the CLI's `wyrd supervise` verb (OD-34-C) in the
+  same binary. Managers cannot distinguish the binary's collapsed
   exit codes on their own — every CLI failure is 2 except the
-  terminal held-drive 78 — so the wrapper maps the wait status
-  onto the exit the supervisor's policy wants, exactly as the Nix
-  services already do: launchd `KeepAlive` restarts the wrapper's
+  terminal held-drive 78 — so the verb maps the wait status onto
+  the exit the supervisor's policy wants, exactly as the Nix
+  services already do: launchd `KeepAlive` restarts the verb's
   exit 0 and never its 78; systemd `Restart=on-failure` with
   `RestartPreventExitStatus=78`, backoff, and start limits. A bare
   owner binary cannot express this distinction, so a managed
-  service without the wrapper beside the `wyrd` binary is refused
-  with that pointer instead of installed. A stale socket entry
+  service renders the verb rather than a bare command. Readiness
+  is a log line from the posture sidecar, never an exit code; a
+  fresh sidecar logs ready, a missing one warns after the bound
+  and supervision continues. A stale socket entry
   from an unclean shutdown is reclaimed at bind while the store
   lock is held, so a restarted owner never wedges on its
   predecessor's socket. The UI distinguishes the lifecycle states
@@ -274,7 +276,8 @@ owner … start` owns and serves, a non-owner `OwnerClient` gets a terminal
 `observe` answer out of the drive socket, and SIGTERM shuts the
 owner down clean — pinned as the `bootstrap_then_owner` CLI
 integration test, with the supervise wait-status mapping pinned by
-the existing `test-supervise.sh` harness leg. What stays manual,
+the CLI's supervise tests and the `test-supervise.sh` harness leg.
+What stays manual,
 documented on the bootstrap issue: enablement and restart under a
 real launchd agent / systemd user unit, which no CI sandbox
 provides. The installer mechanics (template, enablement UX,

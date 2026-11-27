@@ -144,7 +144,7 @@ preserved; only spelling and hierarchy move.
 
 ```
 wyrd [--config <path>] drive [--identity-file <path>] [--passphrase-file <path>] [--passphrase-stdin] [--credential-backend <backend>] [--credential-account <account>] <drive_dir>
-    (init | bootstrap --name <name> [--mode <mode>] [--mountpoint <path>] [--relay <url>...] [--invitation-file <path>] [--registry <path>] [--owner-bin <path>] [--supervise-bin <path>] [--no-service] | delete [--yes] | reconfigure --mode <mode> [--mountpoint <path>] [--relay <url>...] [--registry <path>] [--owner-bin <path>] [--supervise-bin <path>] [--no-service] | service-start [--registry <path>] | service-enable [--registry <path>] | service-disable [--registry <path>] | unlock [--relay <url>...] [--retained-quota <bytes>] | migrate-credentials --account <account>)
+    (init | bootstrap --name <name> [--mode <mode>] [--mountpoint <path>] [--relay <url>...] [--invitation-file <path>] [--registry <path>] [--owner-bin <path>] [--no-service] | delete [--yes] | reconfigure --mode <mode> [--mountpoint <path>] [--relay <url>...] [--registry <path>] [--owner-bin <path>] [--no-service] | service-start [--registry <path>] | service-enable [--registry <path>] | service-disable [--registry <path>] | unlock [--relay <url>...] [--retained-quota <bytes>] | migrate-credentials --account <account>)
 wyrd [--config <path>] mount [--relay <url>...] [--verbose] [--interval <secs>] \
     [--identity-file <path>] [--passphrase-file <path>] [--credential-backend <backend>] [--credential-account <account>] <drive_dir> <mountpoint>
 wyrd [--config <path>] export [--identity-file <path>] [--passphrase-file <path>] <drive_dir> <out_dir>
@@ -157,6 +157,7 @@ wyrd [--config <path>] materialization <drive_dir> \
 wyrd [--config <path>] snapshot [--identity-file <path>] [--passphrase-file <path>] <drive_dir> \
     (heads | diverged [--budget <N>] | merge [--head <id>...] [--default @N] [--take path=@N]... [--drop path]... [--dry-run] | recover --from <id> [--take path]... [--all] [--content <id>]... [--dry-run])
 wyrd [--config <path>] update [--expect-blake3 <hex>] [--relay <url>...] [--restart] [--identity-file <path>] [--passphrase-file <path>] <drive_dir> <archive>
+wyrd supervise --restart-status 0|1 --posture-path <path> [--readiness-timeout <secs>] -- <command> ...
 wyrd [--config <path>] credential-reference <drive_dir>
   where creds = [--identity-file <path>] [--passphrase-file <path>]: credential flags ride each
   materialization action, never the parent — `materialization role set` alone takes neither
@@ -168,6 +169,16 @@ paths. It never opens a keystore, loads credentials, or reads secret
 contents. A missing, malformed, or incomplete configuration answers
 `{"backend":"unknown","reason":…}` rather than failing, so a caller
 keeps its explicit selector and can name why.
+
+`supervise` is the service-facing verb: it runs the command after
+`--` as a child and maps its wait status onto the manager's restart
+policy. Exit 78 stays 78 (terminal, never restarted); a signal death
+or any other exit becomes `--restart-status` (1 for systemd, 0 for
+launchd). A fresh posture sidecar logs the readiness line, a missing
+one warns after `--readiness-timeout` and keeps supervising. The
+verb owns the mapping the retired Python wrapper used to own, so a
+managed drive needs no Python and the supervisor and child are the
+same binary — they cannot drift to different versions.
 
 `--identity-file` and `--passphrase-file` are optional when the
 drive's configuration file names them (see "Drive configuration

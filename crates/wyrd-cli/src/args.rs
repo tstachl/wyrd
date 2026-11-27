@@ -5,6 +5,8 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+use crate::commands::supervise::DEFAULT_READINESS_TIMEOUT_SECS;
+
 /// The `wyrd` binary: create a drive, mount its live projection,
 /// export its namespace to a plain directory tree, administer its
 /// membership, pair a new device, or sync headless. Every
@@ -289,6 +291,37 @@ pub(crate) enum Command {
         /// Drive directory whose deployment configuration is read.
         /// Absolute only, never resolved against the current directory.
         drive_dir: PathBuf,
+    },
+    /// Supervise one drive process for a service manager: run the
+    /// command after `--` as a child and map its wait status onto
+    /// the manager's restart policy. Exit 78 (the held-drive code)
+    /// stays 78 and is never restarted; a signal death or any other
+    /// exit becomes `--restart-status` (1 for systemd's
+    /// `Restart=on-failure`, 0 for launchd's `KeepAlive` with
+    /// `SuccessfulExit`). A fresh posture sidecar logs readiness;
+    /// a missing one warns after `--readiness-timeout` and keeps
+    /// supervising. This is the service-facing verb the drive
+    /// modules call — no wrapper binary and no Python on the target.
+    Supervise {
+        /// Exit status for restart-worthy ends: 1 for systemd
+        /// (`Restart=on-failure`), 0 for launchd (`KeepAlive` with
+        /// `SuccessfulExit`). Only 0 and 1 are accepted.
+        #[arg(long, value_name = "0|1", value_parser = clap::value_parser!(u8).range(0..=1))]
+        restart_status: u8,
+        /// Posture sidecar to watch for readiness. Its mtime alone
+        /// decides freshness, against the daemon's freshness bound;
+        /// the JSON body is never parsed here.
+        #[arg(long, value_name = "PATH")]
+        posture_path: PathBuf,
+        /// Seconds to wait for a fresh sidecar before warning and
+        /// supervising without a readiness line. The warning never
+        /// kills a live child.
+        #[arg(long, value_name = "SECS", default_value_t = DEFAULT_READINESS_TIMEOUT_SECS)]
+        readiness_timeout: u64,
+        /// Command to supervise, after a `--` separator. Every word
+        /// is one argv element; flags for the child need no escaping.
+        #[arg(last = true, required = true, num_args = 1.., value_name = "COMMAND")]
+        command: Vec<String>,
     },
     /// Upgrade this installation from a local release archive:
     /// quiesce, flush, stop, swap the binary atomically, verify the
@@ -691,10 +724,6 @@ pub(crate) enum DriveAction {
         /// the `wyrd` beside this command.
         #[arg(long, value_name = "PATH")]
         owner_bin: Option<PathBuf>,
-        /// `wyrd-supervise` wrapper for the service definition
-        /// elsewhere than beside the `wyrd` binary.
-        #[arg(long, value_name = "PATH")]
-        supervise_bin: Option<PathBuf>,
         /// Register without installing or enabling any OS service:
         /// the owner stays supervised by whoever starts it.
         #[arg(long)]
@@ -754,12 +783,6 @@ pub(crate) enum DriveAction {
         /// `wyrd owner start` or `wyrd mount` with the same credential files.
         #[arg(long, value_name = "PATH")]
         owner_bin: Option<PathBuf>,
-        /// `wyrd-supervise` wrapper for the service definition
-        /// elsewhere than beside the `wyrd` binary. The restart
-        /// policy rests on the wrapper's wait-status mapping, so a
-        /// managed service without it is refused.
-        #[arg(long, value_name = "PATH")]
-        supervise_bin: Option<PathBuf>,
         /// Rewrite the entry without installing or enabling any OS
         /// service: the old definition is disabled and cleared, and
         /// the owner stays supervised by whoever starts it.

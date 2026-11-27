@@ -25,9 +25,6 @@ let
     else
       { };
 
-  supervise = pkgs.writers.writePython3Bin "wyrd-supervise" { } (
-    builtins.readFile ./supervise.py
-  );
   probe = pkgs.writers.writePython3Bin "wyrd-drive-probe" { } (
     builtins.readFile ./probe.py
   );
@@ -60,12 +57,13 @@ let
       ]
       ++ [ "start" ];
 
-  # The wrapper's exit statuses are the supervisor contract (OD-34-C):
-  # 78 is terminal (never restarted); launchd's KeepAlive with
-  # SuccessfulExit restarts on zero and not otherwise, so the
-  # restart-worthy status is 0.
-  wrapperArgv = drive:
-    [ "${supervise}/bin/wyrd-supervise" "--restart-status=0" "--posture-path=${posturePath drive}" "--" ]
+  # The `wyrd supervise` verb's exit statuses are the supervisor
+  # contract (OD-34-C): 78 is terminal (never restarted); launchd's
+  # KeepAlive with SuccessfulExit restarts on zero and not
+  # otherwise, so the restart-worthy status is 0. The same binary
+  # supervises and serves the drive, so no wrapper ships beside it.
+  superviseArgv = drive:
+    [ "${drive.package}/bin/wyrd" "supervise" "--restart-status=0" "--posture-path=${posturePath drive}" "--" ]
     ++ wyrdArgs drive;
 in
 {
@@ -77,10 +75,10 @@ in
         lib.nameValuePair "md.enesis.wyrd.${name}" {
           serviceConfig = {
             Label = "md.enesis.wyrd.${name}";
-            ProgramArguments = wrapperArgv drive;
+            ProgramArguments = superviseArgv drive;
             EnvironmentVariables = appGroupEnv;
             RunAtLoad = true;
-            # Restart on the wrapper's exit 0 (signal death, runtime
+            # Restart on the verb's exit 0 (signal death, runtime
             # error), never on its exit 78 (terminal: held drive).
             KeepAlive = {
               SuccessfulExit = true;

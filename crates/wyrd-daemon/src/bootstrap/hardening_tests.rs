@@ -44,7 +44,6 @@ fn service_files_write_atomically_and_owner_only() {
     let dir = scratch("svcfile");
     let path = dir.join("wyrd-drive-demo.service");
     let owner = SupervisedOwner {
-        supervise_bin: PathBuf::from("/opt/wyrd/bin/wyrd-supervise"),
         wyrd_bin: PathBuf::from("/opt/wyrd/bin/wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
@@ -80,8 +79,7 @@ fn templates_escape_operator_input() {
     let mut owned = entry("demo", &dir);
     owned.relays = vec!["relay://exa mple".to_string(), "relay://%i".to_string()];
     let owner = SupervisedOwner {
-        supervise_bin: PathBuf::from("/opt/wyrd/bin/with space/wyrd-supervise"),
-        wyrd_bin: PathBuf::from("/opt/wyrd/bin/wyrd"),
+        wyrd_bin: PathBuf::from("/opt/wyrd/bin/with space/wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
             passphrase_file: Some(dir.join("passphrase")),
@@ -91,7 +89,7 @@ fn templates_escape_operator_input() {
     assert!(plist.contains("with space"), "paths survive escaped");
     let unit = render_systemd_unit("Wyrd drive demo", &owner, &owned);
     assert!(
-        unit.contains("\"/opt/wyrd/bin/with space/wyrd-supervise\""),
+        unit.contains("\"/opt/wyrd/bin/with space/wyrd\""),
         "spaces are quoted, got:\n{unit}"
     );
     assert!(

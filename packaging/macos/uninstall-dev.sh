@@ -171,7 +171,7 @@ stop_running() {
         osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1 || true
     fi
     pids=""
-    for pattern in '/wyrd-supervise ' '/wyrd owner ' 'Wyrd\.app/Contents/|WyrdDomainRegistrar|WyrdFileProvider\.appex'; do
+    for pattern in '/wyrd supervise ' '/wyrd owner ' 'Wyrd\.app/Contents/|WyrdDomainRegistrar|WyrdFileProvider\.appex'; do
         matched=$(pgrep -f "$pattern" 2>/dev/null | tr '\n' ' ') || matched=""
         for pid in $matched; do
             [ "$pid" = "$$" ] && continue

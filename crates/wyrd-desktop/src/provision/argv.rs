@@ -189,10 +189,6 @@ pub fn bootstrap_argv(request: &ProvisionRequest) -> Result<Vec<OsString>, Strin
         argv.push("--owner-bin".into());
         argv.push(owner.as_os_str().to_owned());
     }
-    if let Some(supervise) = &request.supervise_bin {
-        argv.push("--supervise-bin".into());
-        argv.push(supervise.as_os_str().to_owned());
-    }
     if request.no_service {
         argv.push("--no-service".into());
     }
@@ -283,10 +279,6 @@ pub fn reconfigure_argv(request: &ReconfigureRequest) -> Result<Vec<OsString>, S
     if let Some(owner) = &request.owner_bin {
         argv.push("--owner-bin".into());
         argv.push(owner.as_os_str().to_owned());
-    }
-    if let Some(supervise) = &request.supervise_bin {
-        argv.push("--supervise-bin".into());
-        argv.push(supervise.as_os_str().to_owned());
     }
     if request.no_service {
         argv.push("--no-service".into());

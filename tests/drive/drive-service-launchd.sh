@@ -66,9 +66,6 @@ SYS="$(nix eval --impure --raw --expr 'builtins.currentSystem')"
 WYRD_BIN="$(nix build --print-out-paths --no-link "$ROOT#packages.$SYS.wyrd" | tail -n 1)/bin/wyrd"
 [[ -x "$WYRD_BIN" ]] || die "no wyrd binary built"
 say "wyrd: $WYRD_BIN"
-say "building the supervisor wrapper the module names"
-nix build --print-out-paths --no-link "$ROOT#packages.$SYS.wyrd-supervise" > "$SCRATCH/supervise.out" \
-  || die "wyrd-supervise package failed to build"
 
 say "provisioning scratch drive and secrets (idempotent across --keep reruns)"
 if [[ -f "$SCRATCH/demo/DRIVE" ]]; then
@@ -83,7 +80,7 @@ fi
 say "generating the daemon plist from module evaluation"
 nix eval --json "$ROOT#darwinConfigurations.wyrd-drive-test.config.launchd.daemons" > "$SCRATCH/daemons.json" \
   || die "darwin daemon evaluation failed"
-python3 - "$SCRATCH/daemons.json" "$SCRATCH" "$LABEL" "$SCRATCH/supervise.out" <<'EOF' || exit 1
+python3 - "$SCRATCH/daemons.json" "$SCRATCH" "$LABEL" "$WYRD_BIN" <<'EOF' || exit 1
 import json, os, plistlib, sys
 daemons_path, scratch, label = sys.argv[1], sys.argv[2], sys.argv[3]
 daemons = json.load(open(daemons_path))
@@ -93,20 +90,17 @@ assert "md.enesis.wyrd.vault-demo" in daemons, "vault daemon missing from module
 assert "md.enesis.wyrd.mount-demo" in daemons, "mount daemon missing from module output"
 vault = daemons["md.enesis.wyrd.vault-demo"]["serviceConfig"]
 argv = list(vault["ProgramArguments"])
-# The wrapper is a store path the module emits but evaluation never
-# realizes: launchd exec of a missing binary dies instantly with no
-# output at all (empty daemon log, no pid — exactly the silent
-# failure this looked like). The flake exposes the same build as
-# packages.*.wyrd-supervise; build it here and refuse loudly unless
-# it is byte-identical to what the module names (same builder, same
-# source, same nixpkgs — a mismatch means the leg would test a
-# different artifact than the module ships).
-wrapper = argv[0]
-assert wrapper.endswith("/bin/wyrd-supervise"), wrapper
-built = open(sys.argv[4]).read().strip().splitlines()
-assert len(built) == 1, built
-candidate = os.path.join(os.path.realpath(built[0]), "bin", "wyrd-supervise")
-assert os.path.realpath(wrapper) == candidate, (built, wrapper)
+# The module names a store path evaluation never realizes: launchd
+# exec of a missing binary dies instantly with no output at all
+# (empty daemon log, no pid — exactly the silent failure this
+# looked like). Build that same binary here and refuse loudly
+# unless argv[0] is byte-identical to it; the supervise verb rides
+# in that binary, so no wrapper package needs building.
+program = argv[0]
+assert program.endswith("/bin/wyrd"), program
+assert argv[1] == "supervise", argv
+candidate = sys.argv[4]
+assert os.path.realpath(program) == os.path.realpath(candidate), (program, candidate)
 assert os.path.isfile(candidate) and os.access(candidate, os.X_OK), candidate
 out = []
 skip_next = False

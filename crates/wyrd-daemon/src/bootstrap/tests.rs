@@ -345,8 +345,8 @@ fn provision_failures_carry_their_machine_readable_kind() {
     // operation: this is pinned by construction, not by test —
     // exercising it end to end would install a real service
     // definition whenever the test binary has version-matched
-    // siblings, so `NoWyrdBinary` and `NoSuperviseBinary` stay
-    // literal-adjacent to their reason strings like
+    // siblings, so `NoWyrdBinary` stays literal-adjacent to its
+    // reason string like
     // `WriteRegistry` and `VerifyOpen` below. (`WriteRegistry`
     // needs a write failure after a successful read of the same
     // path, and `VerifyOpen` needs a drive that creates but does
@@ -439,8 +439,8 @@ fn wedged_probe_output_reads_as_no_answer() {
 /// `run` reports spawn and command failures with their program
 /// and detail: missing programs never spawn, failing programs
 /// report their own text. The service-stage `ProvisionFailureKind`
-/// variants (`NoWyrdBinary`, `NoSuperviseBinary`,
-/// `InstallService`, `EnableService`, `StartService`,
+/// variants (`NoWyrdBinary`, `InstallService`, `EnableService`,
+/// `StartService`,
 /// `StopService`) and the service-manager `BootstrapError`
 /// variants beneath them (`Spawn`, `CommandFailed`,
 /// `ReloadUnits`, `AgentNotLoaded`, `RestartService`,
@@ -730,7 +730,6 @@ fn bootstrap_failures_match_by_variant_not_by_text() {
 fn service_templates_name_the_service_paths_and_relays() {
     let dir = scratch("templates");
     let owner = SupervisedOwner {
-        supervise_bin: PathBuf::from("/opt/wyrd/bin/wyrd-supervise"),
         wyrd_bin: PathBuf::from("/opt/wyrd/bin/wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
@@ -744,6 +743,27 @@ fn service_templates_name_the_service_paths_and_relays() {
     // definition. The supervised tail after `--` must match
     // exactly.
     let argv = owner.argv(&owned, "0");
+    let head = argv
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        head,
+        [
+            "/opt/wyrd/bin/wyrd".to_string(),
+            "supervise".to_string(),
+            "--restart-status".to_string(),
+            "0".to_string(),
+            "--posture-path".to_string(),
+            owned
+                .drive_dir
+                .join("vault.posture")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+        "the supervisor half names the verb and the policy: {argv:?}"
+    );
     let tail = argv
         .iter()
         .skip_while(|arg| *arg != "--")
@@ -771,7 +791,7 @@ fn service_templates_name_the_service_paths_and_relays() {
     );
     let plist = render_launchd_plist("md.enesis.wyrd.drive-demo", &owner, &owned);
     assert!(plist.contains("<string>md.enesis.wyrd.drive-demo</string>"));
-    assert!(plist.contains("wyrd-supervise"));
+    assert!(plist.contains("<string>supervise</string>"));
     assert!(plist.contains("--restart-status"));
     assert!(plist.contains("<string>0</string>"), "{plist}");
     assert!(plist.contains("vault.posture"));
@@ -788,7 +808,7 @@ fn service_templates_name_the_service_paths_and_relays() {
     assert!(unit.contains("WantedBy=default.target"));
     assert!(unit.contains("Restart=on-failure"));
     assert!(unit.contains("RestartPreventExitStatus=78"));
-    assert!(unit.contains("wyrd-supervise"));
+    assert!(unit.contains(" supervise "));
     assert!(unit.contains("--restart-status=1") || unit.contains("--restart-status 1"));
     assert!(unit.contains(&*owned.drive_dir.display().to_string()));
 }
@@ -802,7 +822,6 @@ fn service_templates_name_the_service_paths_and_relays() {
 fn store_templates_name_the_backend_and_account_without_files() {
     let dir = scratch("templates-store");
     let owner = SupervisedOwner {
-        supervise_bin: PathBuf::from("/opt/wyrd/bin/wyrd-supervise"),
         wyrd_bin: PathBuf::from("/opt/wyrd/bin/wyrd"),
         credential: ServiceCredential::OsStore {
             account: "wyrd-drive-alpha".to_string(),
@@ -873,7 +892,6 @@ fn store_templates_name_the_backend_and_account_without_files() {
 fn mount_templates_name_the_mountpoint_and_posture() {
     let dir = scratch("templates-mount");
     let owner = SupervisedOwner {
-        supervise_bin: PathBuf::from("/opt/wyrd/bin/wyrd-supervise"),
         wyrd_bin: PathBuf::from("/opt/wyrd/bin/wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
@@ -1278,7 +1296,6 @@ fn reinstall_decision_compares_relay_sets_only() {
 fn install_failure_carries_the_install_service_kind() {
     let dir = scratch("reinstall-kind");
     let owner = SupervisedOwner {
-        supervise_bin: dir.join("wyrd-supervise"),
         wyrd_bin: dir.join("wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
@@ -1526,7 +1543,6 @@ fn reinstall_follows_the_written_relay_set() {
         ..stale.clone()
     };
     let owner = SupervisedOwner {
-        supervise_bin: dir.join("wyrd-supervise"),
         wyrd_bin: dir.join("wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
@@ -1697,7 +1713,6 @@ pub(super) fn provision_no_service(dir: &Path, registry: &Path, name: &str) -> P
         init: Init::Create,
         registry_path: registry.to_path_buf(),
         wyrd_bin: Some(dir.join("wyrd")),
-        supervise_bin: Some(dir.join("wyrd-supervise")),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
             passphrase_file: None,
@@ -1799,7 +1814,6 @@ pub(super) fn reconfigure_no_service(
         passphrase: "bootstrap-test-pass".to_string(),
         registry_path: registry.to_path_buf(),
         wyrd_bin: Some(dir.join("wyrd")),
-        supervise_bin: Some(dir.join("wyrd-supervise")),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),
             passphrase_file: None,
@@ -2413,7 +2427,6 @@ fn reconfigure_waits_for_a_late_owner_socket() {
 fn install_writes_the_updated_relay_set() {
     let dir = scratch("rec-install");
     let owner = SupervisedOwner {
-        supervise_bin: dir.join("wyrd-supervise"),
         wyrd_bin: dir.join("wyrd"),
         credential: ServiceCredential::File {
             identity_file: dir.join("identity"),

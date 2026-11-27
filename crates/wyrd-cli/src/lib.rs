@@ -440,7 +440,8 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
         | Command::BuildInfo
         | Command::Identity { .. }
         | Command::Settings { .. }
-        | Command::CredentialReference { .. } => {
+        | Command::CredentialReference { .. }
+        | Command::Supervise { .. } => {
             unreachable!("secretless command reached the credential prelude")
         }
     };
@@ -481,7 +482,6 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
                 expected_genesis,
                 registry,
                 owner_bin,
-                supervise_bin,
                 no_service,
             } => bootstrap(
                 crate::commands::bootstrap::BootstrapArgs {
@@ -497,7 +497,6 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
                     expected_genesis,
                     registry,
                     owner_bin,
-                    supervise_bin,
                     no_service,
                 },
                 identity,
@@ -634,7 +633,8 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
         | Command::BuildInfo
         | Command::Identity { .. }
         | Command::Settings { .. }
-        | Command::CredentialReference { .. } => {
+        | Command::CredentialReference { .. }
+        | Command::Supervise { .. } => {
             unreachable!("secretless command reached the credential dispatch")
         }
     }
@@ -669,6 +669,20 @@ fn dispatch_secretless(cli: &Cli) -> Option<Result<(), CliError>> {
             println!("{}", update::render_build_info(&update::own_build_info()));
             Some(Ok(()))
         }
+        // The supervisor verb runs before any credential loading:
+        // the child it spawns is the drive command, with its own
+        // credential flags. This process only maps wait statuses.
+        Command::Supervise {
+            restart_status,
+            posture_path,
+            readiness_timeout,
+            command,
+        } => Some(crate::commands::supervise::supervise(
+            *restart_status,
+            posture_path.clone(),
+            *readiness_timeout,
+            command,
+        )),
         Command::CredentialReference { drive_dir } => {
             // Read-only observation of the deployment config: no key
             // load, no store lock, and no capability is granted. The
@@ -840,7 +854,6 @@ fn dispatch_secretless(cli: &Cli) -> Option<Result<(), CliError>> {
                     expected_genesis,
                     registry,
                     owner_bin,
-                    supervise_bin,
                     no_service,
                 },
             credentials,
@@ -880,7 +893,6 @@ fn dispatch_secretless(cli: &Cli) -> Option<Result<(), CliError>> {
                         expected_genesis: expected_genesis.clone(),
                         registry: registry.clone(),
                         owner_bin: owner_bin.clone(),
-                        supervise_bin: supervise_bin.clone(),
                         no_service: *no_service,
                     },
                     cli.config.clone(),
