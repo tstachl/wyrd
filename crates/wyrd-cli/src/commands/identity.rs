@@ -4,7 +4,8 @@
 //!
 //! - `generate` mints a fresh identity secret (CSPRNG, scalar-validated)
 //!   plus a generated passphrase (120-bit, chunked unambiguous
-//!   alphabet), writes both files (0700 dirs, 0600 files, O_NOFOLLOW,
+//!   alphabet), writes both files (new parent dirs 0700, existing
+//!   parents untouched and never symlinked, 0600 files, O_NOFOLLOW,
 //!   never overwrite), and prints the passphrase on stdout — the single
 //!   line the desktop displays for write-down. Nothing else goes to
 //!   stdout, so the adapter captures verbatim.
@@ -23,6 +24,8 @@ use wyrd_sync::keys::DeviceIdentitySecret;
 use zeroize::Zeroizing;
 
 use crate::credentials::{read_identity, read_secret_file};
+#[cfg(unix)]
+use crate::credentials::{REASON_PARENT_NOT_DIR, REASON_PARENT_SYMLINK};
 use crate::CliError;
 
 /// Unambiguous alphabet: lowercase Crockford without I/L/O/U — 32
@@ -65,23 +68,84 @@ fn mint_passphrase() -> Result<Zeroizing<String>, CliError> {
     Ok(body)
 }
 
-/// Parent directory: created 0700, verified owner-only. Fails closed
-/// on non-Unix like the reader.
+/// Parent directory: missing components are created 0700, existing
+/// components are left untouched, and no component may be a
+/// user-planted symlink. Component-wise creation is needed because
+/// `create_dir_all` and `set_permissions` both follow a symlink at an
+/// ancestor: one planted before provisioning would otherwise redirect
+/// both the chmod and the credential write into another directory.
+/// Root-owned symlinks are the OS layout (macOS `/var` points at
+/// `/private/var`) and are followed without being chmodded. Fails
+/// closed on non-Unix like the reader.
 #[cfg(unix)]
 pub(crate) fn ensure_parent(dir: &Path) -> Result<(), CliError> {
-    use std::os::unix::fs::PermissionsExt;
-    if let Some(parent) = dir.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|source| CliError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(
-                |source| CliError::Io {
-                    path: parent.to_path_buf(),
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    let mut current = PathBuf::new();
+    for component in parent.components() {
+        current.push(component.as_os_str());
+        match std::fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                if metadata.uid() != 0 {
+                    return Err(CliError::Credential {
+                        path: current,
+                        reason: REASON_PARENT_SYMLINK,
+                    });
+                }
+                // A system-owned link is part of the OS path layout:
+                // follow it for the next component, but never chmod
+                // or create through it as a parent of this run.
+                let is_dir = std::fs::metadata(&current)
+                    .map(|target| target.is_dir())
+                    .unwrap_or(false);
+                if !is_dir {
+                    return Err(CliError::Credential {
+                        path: current,
+                        reason: REASON_PARENT_NOT_DIR,
+                    });
+                }
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(CliError::Credential {
+                    path: current,
+                    reason: REASON_PARENT_NOT_DIR,
+                });
+            }
+            Ok(_) => {} // An existing directory keeps its own mode.
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                let mut builder = std::fs::DirBuilder::new();
+                builder.mode(0o700);
+                builder.create(&current).map_err(|source| CliError::Io {
+                    path: current.clone(),
                     source,
-                },
-            )?;
+                })?;
+                // A symlink planted in the create window must not
+                // become the parent we then chmod and write into.
+                let metadata =
+                    std::fs::symlink_metadata(&current).map_err(|source| CliError::Io {
+                        path: current.clone(),
+                        source,
+                    })?;
+                if metadata.file_type().is_symlink() {
+                    return Err(CliError::Credential {
+                        path: current,
+                        reason: REASON_PARENT_SYMLINK,
+                    });
+                }
+                std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o700))
+                    .map_err(|source| CliError::Io {
+                        path: current.clone(),
+                        source,
+                    })?;
+            }
+            Err(source) => {
+                return Err(CliError::Io {
+                    path: current,
+                    source,
+                });
+            }
         }
     }
     Ok(())
@@ -454,6 +518,49 @@ mod tests {
         assert!(validate_passphrase(&"x".repeat(4097)).is_err());
         assert!(validate_passphrase("twelve-chars\n").is_err());
         assert!(validate_passphrase("twelve-chars\r\n").is_err());
+    }
+
+    /// Parent handling: symlinks are refused at any depth, existing
+    /// directories keep their mode, and only created ones are 0700.
+    #[cfg(unix)]
+    #[test]
+    fn ensure_parent_never_follows_a_symlink_or_chmods_an_existing_dir() {
+        use crate::tests_harness::TempDir;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = TempDir::new();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        // Pre-existing parent: mode is left exactly as it was.
+        let existing = temp.0.join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ensure_parent(&existing.join("id")).unwrap();
+        assert_eq!(mode(&existing), 0o755, "an existing parent keeps its mode");
+        // Missing parents are created 0700.
+        let created = temp.0.join("a/b");
+        ensure_parent(&created.join("id")).unwrap();
+        assert_eq!(mode(&temp.0.join("a")), 0o700, "created parent mode");
+        assert_eq!(mode(&created), 0o700, "created leaf parent mode");
+        // Direct symlink parent: refused, target untouched.
+        let link = temp.0.join("link");
+        symlink(&existing, &link).unwrap();
+        let error = ensure_parent(&link.join("id")).expect_err("symlink parent must refuse");
+        assert!(
+            error.to_string().contains(REASON_PARENT_SYMLINK),
+            "names the symlink refusal: {error}"
+        );
+        assert_eq!(mode(&existing), 0o755, "symlink target mode unchanged");
+        // Intermediate symlink: refused before creating anything
+        // inside the target directory.
+        let nested = link.join("sub").join("id");
+        let error = ensure_parent(&nested).expect_err("intermediate symlink must refuse");
+        assert!(
+            error.to_string().contains(REASON_PARENT_SYMLINK),
+            "names the intermediate symlink: {error}"
+        );
+        assert!(
+            !existing.join("sub").exists(),
+            "nothing created behind the intermediate symlink"
+        );
     }
 
     /// Stdin bound pins: over-limit refuses, one trailing newline is

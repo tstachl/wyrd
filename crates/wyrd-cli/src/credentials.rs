@@ -309,6 +309,11 @@ fn read_passphrase_file(path: &Path) -> Result<Zeroizing<String>, CliError> {
         .map_err(|_| CliError::Usage("passphrase file must contain UTF-8 text".into()))?;
     let passphrase = Zeroizing::new(passphrase_text.to_owned());
     let stripped = strip_trailing_newline(&passphrase);
+    if stripped.is_empty() {
+        return Err(CliError::Usage(
+            format!("No passphrase provided in file. {NO_PASSPHRASE_TAIL}").to_string(),
+        ));
+    }
     Ok(Zeroizing::new(stripped.to_owned()))
 }
 
@@ -678,6 +683,11 @@ const REASON_NOT_REGULAR: &str = "not a regular file";
 const REASON_OWNERSHIP: &str = "must be owned by the current user";
 const REASON_MODES: &str = "must not be accessible by group or other users";
 const REASON_SIZE_LIMIT: &str = "exceeds the 4096-byte size limit";
+/// A user-planted parent symlink is never followed: it must not
+/// redirect credential writes into another directory. Root-owned
+/// symlinks are OS layout and stay allowed.
+pub(crate) const REASON_PARENT_SYMLINK: &str = "credential parent must not be a symlink";
+pub(crate) const REASON_PARENT_NOT_DIR: &str = "credential parent is not a directory";
 /// Identity shape message: `CliError::IdentityFormat` renders
 /// this literal (`lib.rs`), and the taxonomy carries the same
 /// text — the wording-parity test asserts they stay equal.
@@ -686,6 +696,8 @@ const IDENTITY_SHAPE_MSG: &str =
 
 /// Read a bounded credential file without following symlinks. On Unix the
 /// file must belong to the current user and not grant group/other access.
+/// `O_NONBLOCK` keeps a FIFO at the path from blocking the open: the
+/// `fstat` below still rejects it as not a regular file.
 pub(crate) fn read_secret_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CliError> {
     const MAX_BYTES: usize = 4096;
     #[cfg(not(unix))]
@@ -699,7 +711,7 @@ pub(crate) fn read_secret_file(path: &Path) -> Result<Zeroizing<Vec<u8>>, CliErr
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(
         &mut options,
-        libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
     );
     let mut file = options.open(path).map_err(|source| CliError::Io {
         path: path.to_path_buf(),
@@ -811,7 +823,9 @@ fn cli_to_loader(error: CliError, subject: CredentialSubject) -> CredentialError
         CliError::Credential { path, reason } => {
             let detail = format!("credential file {}: {reason}", path.display());
             match reason {
-                REASON_OWNERSHIP | REASON_MODES => CredentialError::Denied { subject, detail },
+                REASON_OWNERSHIP | REASON_MODES | REASON_PARENT_SYMLINK => {
+                    CredentialError::Denied { subject, detail }
+                }
                 REASON_UNIX_ONLY => CredentialError::Unavailable { subject, detail },
                 _ => CredentialError::Invalid { subject, detail },
             }
@@ -1113,6 +1127,64 @@ fn store_file_credential(
     ))
 }
 
+/// Create one credential backup: a fresh 0600 inode, never a symlink
+/// target and never a pre-existing name. `create_new` closes the gap
+/// between the stale-backup check and the write; `O_NOFOLLOW` closes
+/// the symlink case that check cannot race-proof.
+#[cfg(unix)]
+fn create_credential_backup(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    use crate::commands::identity::fsync_parent;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    options.mode(0o600);
+    let mut file = options.open(path).map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    file.write_all(bytes).map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    file.sync_all().map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    drop(file);
+    fsync_parent(path)
+}
+
+/// Restore one credential from its backup without following a
+/// symlink planted at the destination. The mode argument applies only
+/// to a newly created inode; an existing regular file keeps its mode
+/// (0600 from the writer) while its bytes are replaced.
+#[cfg(unix)]
+fn restore_credential_backup(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    use crate::commands::identity::fsync_parent;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    options.mode(0o600);
+    let mut file = options.open(path).map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    file.write_all(bytes).map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    file.sync_all().map_err(|source| CliError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    drop(file);
+    fsync_parent(path)
+}
+
 /// Replace files on Unix under backup: existing files copy aside to
 /// `<path>.bak` first (a stale backup refuses — recover it by hand,
 /// the writer never destroys the only copy), then both files
@@ -1167,14 +1239,19 @@ fn replace_file_credential(
             });
         }
         if std::fs::symlink_metadata(path).is_ok() {
-            std::fs::copy(path, &backup).map_err(|source| {
+            let bytes = read_secret_file(path).map_err(|error| {
                 cli_to_loader(
-                    CliError::Io {
-                        path: path.to_path_buf(),
-                        source,
-                    },
+                    error,
                     CredentialSubject::File {
                         path: path.to_path_buf(),
+                    },
+                )
+            })?;
+            create_credential_backup(&backup, &bytes).map_err(|error| {
+                cli_to_loader(
+                    error,
+                    CredentialSubject::File {
+                        path: backup.clone(),
                     },
                 )
             })?;
@@ -1210,7 +1287,9 @@ fn replace_file_credential(
             // — and named in the error.
             let mut leftovers: Vec<PathBuf> = Vec::new();
             for (path, backup) in &backups {
-                if std::fs::copy(backup, path).is_err() {
+                let restored = read_secret_file(backup)
+                    .and_then(|bytes| restore_credential_backup(path, &bytes));
+                if restored.is_err() {
                     leftovers.push(backup.clone());
                     continue;
                 }

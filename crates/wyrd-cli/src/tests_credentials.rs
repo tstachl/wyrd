@@ -34,6 +34,56 @@ fn empty_stdin_fails_closed() {
     assert!(read_passphrase_stdin(Cursor::new(b"\n")).is_err());
 }
 
+/// A passphrase file holds the same material as the pipe, so an
+/// empty file — or one bare newline after the line discipline —
+/// must refuse before Argon2 derives a key from a known value.
+#[test]
+fn empty_passphrase_file_fails_closed() {
+    use crate::tests_harness::{write_secret, TempDir};
+    let temp = TempDir::new();
+    for (name, bytes) in [("empty", b"" as &[u8]), ("newline", b"\n" as &[u8])] {
+        let path = temp.0.join(name);
+        write_secret(&path, bytes);
+        let error = read_passphrase_file(&path).expect_err("an empty passphrase file must refuse");
+        assert!(
+            error.to_string().contains(NO_PASSPHRASE_TAIL),
+            "the approved sentence must appear: {error}"
+        );
+    }
+}
+
+/// A FIFO at a credential path must fail fast: `O_NOFOLLOW` does
+/// not apply to a pipe, so without `O_NONBLOCK` the open waits for
+/// a writer forever. The `fstat` check then rejects it as usual.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code)]
+fn fifo_at_a_credential_path_fails_fast() {
+    use crate::tests_harness::TempDir;
+    use std::os::unix::ffi::OsStrExt;
+    let temp = TempDir::new();
+    let path = temp.0.join("pipe");
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: mkfifo on a fresh path in a private temp directory.
+    let result = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+    assert_eq!(
+        result,
+        0,
+        "mkfifo failed: {}",
+        std::io::Error::last_os_error()
+    );
+    let started = std::time::Instant::now();
+    let error = read_secret_file(&path).expect_err("a FIFO is not a credential file");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "opening the FIFO must not block"
+    );
+    assert!(
+        error.to_string().contains(REASON_NOT_REGULAR),
+        "the refusal names the file kind: {error}"
+    );
+}
+
 /// Frozen copy (product-terminology.md R-C1): empty-passphrase
 /// refusals carry the approved sentence, so a future edit
 /// cannot silently restore the old wording. The prompt path
@@ -274,6 +324,54 @@ fn replace_overwrites_and_cleans_up_backups() {
         ),
         other => panic!("a stale backup refuses: {other:?}"),
     }
+}
+
+/// A symlink planted at a backup name must refuse before any
+/// bytes are copied: `fs::copy` would follow it and overwrite the
+/// target. Neither the target nor the original credential changes.
+#[cfg(unix)]
+#[test]
+fn replace_refuses_a_symlinked_backup() {
+    use crate::tests_harness::{write_secret, TempDir};
+    let temp = TempDir::new();
+    let identity = temp.0.join("identity");
+    let passphrase = temp.0.join("passphrase");
+    write_secret(&identity, [0x11; 32]);
+    write_secret(&passphrase, b"old-pass\n");
+    let target = temp.0.join("victim");
+    write_secret(&target, b"keep-me");
+    std::os::unix::fs::symlink(&target, temp.0.join("identity.bak")).unwrap();
+    let material = LoadedCredential {
+        identity: DeviceIdentitySecret::from_bytes([0x33; 32]).unwrap(),
+        passphrase: Some(Zeroizing::new("new-pass".to_string())),
+    };
+    let outcome = replace_file_credential(&identity, Some(&passphrase), &material);
+    assert!(outcome.is_err(), "a symlinked backup must refuse");
+    assert_eq!(
+        std::fs::read(&target).unwrap(),
+        b"keep-me",
+        "symlink target untouched"
+    );
+    assert_eq!(
+        std::fs::read(&identity).unwrap(),
+        [0x11u8; 32],
+        "the original credential is untouched"
+    );
+}
+
+/// A backup is a fresh owner-only inode, independent of umask and
+/// of any source mode.
+#[cfg(unix)]
+#[test]
+fn credential_backup_is_created_mode_0600() {
+    use crate::tests_harness::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new();
+    let backup = temp.0.join("identity.bak");
+    create_credential_backup(&backup, b"secret-bytes").expect("backup created");
+    let mode = std::fs::metadata(&backup).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "backup mode");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"secret-bytes");
 }
 
 /// Deletion removes both files and verifies: a second deletion
@@ -670,6 +768,7 @@ fn every_refusal_literal_maps_onto_its_arm() {
     for (reason, expected) in [
         (REASON_OWNERSHIP, "Denied"),
         (REASON_MODES, "Denied"),
+        (REASON_PARENT_SYMLINK, "Denied"),
         (REASON_UNIX_ONLY, "Unavailable"),
         (REASON_NOT_REGULAR, "Invalid"),
         (REASON_SIZE_LIMIT, "Invalid"),
