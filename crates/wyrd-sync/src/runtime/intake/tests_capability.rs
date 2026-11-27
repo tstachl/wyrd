@@ -1,3 +1,11 @@
+//! Tests for the legacy, epoch-sealed `CapabilityPayload` control kind.
+//!
+//! Production suppresses the whole kind before unwrapping or comparing
+//! fields, so the negative cases here document stale shapes that are
+//! refused by kind, not coverage of wrap/field binding checks. Those
+//! checks are pinned in `keys/capability/tests.rs` and `tests_rotation.rs`
+//! through the supported rotation framing.
+
 use super::tests_harness::signed;
 use super::*;
 

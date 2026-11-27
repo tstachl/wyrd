@@ -199,6 +199,13 @@ fn starved_head_does_not_retain_settled_ids() {
         mailbox.settle(*id, Disposition::Ack).unwrap();
     }
     assert_eq!(mailbox.settled_below(), 0, "the held head pins the mark");
+    // The starved head is still offered, under its stable id: the fix
+    // bounds bookkeeping without changing fresh-first offer policy.
+    let offered = mailbox
+        .recv()
+        .unwrap()
+        .expect("the held head is re-offered");
+    assert_eq!(offered.id(), ids[0], "the head keeps its delivery id");
     // Repeated settles of out-of-order ids are no-ops without a set of
     // consumed ids: any issued id that is not held is already settled.
     for id in ids.iter().skip(1) {

@@ -1056,6 +1056,54 @@ mod tests {
         remove_scratch(&dir);
     }
 
+    /// The two-fault path: a corrupt live file whose stamp was retired,
+    /// and concurrent `open()` sweeps deleting temps mid-write. Every
+    /// writer still converges on verified bytes, and the final stamp
+    /// matches the live file rather than the corrupt bytes.
+    #[test]
+    fn heal_converges_under_concurrent_temp_sweeps() {
+        use std::thread;
+        let dir = scratch_dir();
+        let mut store = FsObjectStore::open(dir.clone()).unwrap();
+        let id = store.insert(ObjectKind::Chunk, b"pristine").unwrap();
+        let path = store.path_for(ObjectKind::Chunk, &id);
+        fs::write(&path, b"tampered").unwrap();
+        assert!(
+            store.get(&id).is_err(),
+            "corruption is observed and the stamp retired"
+        );
+        assert!(store.stamp_for(&id).is_none());
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let dir = dir.clone();
+                thread::spawn(move || {
+                    let mut store = FsObjectStore::open(dir).unwrap();
+                    for _ in 0..25 {
+                        store.insert(ObjectKind::Chunk, b"pristine").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..10 {
+            let _ = FsObjectStore::open(dir.clone()).unwrap();
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let mut store = FsObjectStore::open(dir.clone()).unwrap();
+        assert_eq!(
+            store.get(&id).unwrap().as_deref(),
+            Some(b"pristine".as_slice())
+        );
+        assert_eq!(store.insert(ObjectKind::Chunk, b"pristine").unwrap(), id);
+        assert_eq!(
+            store.stamp_for(&id),
+            Some(VerifiedStamp::of(&fs::metadata(&path).unwrap()))
+        );
+        assert!(temp_files(&dir).is_empty());
+        remove_scratch(&dir);
+    }
+
     #[test]
     fn reinsert_heals_corruption() {
         let dir = scratch_dir();
