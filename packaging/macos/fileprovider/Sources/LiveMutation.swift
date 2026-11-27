@@ -180,7 +180,9 @@ extension LiveStore {
     /// supported) through capture-parent + CreateFile + CommitFile.
     /// A single-attempt parent token is recaptured for every try, so a
     /// namespace replacement between a torn submit and its retry never
-    /// uses a stale token; an unconfirmed `CreateFile` reconciles
+    /// uses a stale token; a capture refused as `StaleParent` before a
+    /// projection exists is retried, never reported as a sync verdict.
+    /// An unconfirmed `CreateFile` reconciles
     /// before any retry (absence retries, ambiguity reports temporary —
     /// a serving entry never proves our create landed), and an
     /// unconfirmed `CommitFile` reconciles against the full pre-submit
@@ -206,12 +208,20 @@ extension LiveStore {
         // own token. Every owner call on this path maps transport
         // breaks to temporary, never to a deterministic failure.
         var created = false
-        for _ in 0 ... 1 {
+        for _ in 0 ... 2 {
             try checkCancel(cancel, what: "create \(path)")
             let parentToken: OwnerParentToken
             do {
                 parentToken = try client.captureParent(path: parentPath)
             } catch let error as OwnerClientError {
+                // After invalidation the owner has no projection yet and
+                // refuses the capture with StaleParent. That is a race,
+                // not a verdict about this create: try the next
+                // iteration. If no attempt captures, the guard below
+                // reports temporary and Finder re-drives the callback.
+                if case .refused(let refusal) = error, refusal.code == "StaleParent" {
+                    continue
+                }
                 throw mapMutationError(error, what: "capture-parent \(parentPath)")
             }
             do {

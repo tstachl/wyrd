@@ -1347,9 +1347,11 @@ do {
 
 do {
     // A torn create followed by a namespace replacement: the stub
-    // drops the first CreateFile reply and moves the parent instance,
-    // so reusing the captured token would get StaleParent on the
-    // retry. A fresh capture per attempt creates the file.
+    // drops the first CreateFile reply, moves the parent instance,
+    // and refuses the next capture with StaleParent before a
+    // projection exists. Reusing the token or treating that refusal
+    // as a sync verdict loses the file; a fresh capture per attempt
+    // creates it.
     _ = try store.createDirectory(parent: .rootContainer, name: "stale-retry")
     let retryParentID = try store.enumerate(container: .rootContainer).items
         .first(where: { $0.filename == "stale-retry" })!.itemIdentifier

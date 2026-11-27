@@ -134,6 +134,7 @@ STALE_DIR_TOKEN = "ed" * 32
 # that captures a fresh token per attempt converges.
 STALE_RETRY_DIR = "stale-retry"
 STALE_RETRY_ARMED = {"value": True}
+CAPTURE_STALE_ONCE = {"value": False}
 NAMESPACE_INSTANCE = {"value": 9}
 
 
@@ -431,6 +432,11 @@ def answer(op, params):
             )
         return result_err("NotFound", "no such path")
     if op == "capture-parent":
+        if CAPTURE_STALE_ONCE["value"]:
+            # The head set changed but no projection is published yet:
+            # the owner has no token to give this capture.
+            CAPTURE_STALE_ONCE["value"] = False
+            return result_err("StaleParent", "no parent projection yet")
         return result_ok({"ParentToken": {"token": {
             "instance": NAMESPACE_INSTANCE["value"], "counter": 3}}})
     if op == "submit":
@@ -579,6 +585,7 @@ def answer_submit(params):
         # attempt. Nothing landed; the retry needs a fresh token.
         STALE_RETRY_ARMED["value"] = False
         NAMESPACE_INSTANCE["value"] += 1
+        CAPTURE_STALE_ONCE["value"] = True
         raise DropConnection()
     drop = claim_drop(name, path)
     if drop == "drop-before":
