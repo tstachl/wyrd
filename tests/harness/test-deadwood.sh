@@ -67,7 +67,7 @@ match 'deadwood = {' "$DEVENV_CODE" \
   || die "the git hook must be defined"
 match 'entry = "deadwood check ."' "$DEVENV_CODE" \
   || die "the hook must run the workspace check"
-match 'crates/\.\*' "$DEVENV_CODE" \
+match 'crates/.*' "$DEVENV_CODE" \
   || die "the hook must match files inside crates"
 match 'scripts.deadwood-check.exec' "$DEVENV_CODE" \
   || die "the developer command must be defined"
