@@ -30,19 +30,26 @@ alongside the message. The table proves the rule row by row.
   genesis self-capability, which authorizes against the log before
   anything commits.
 - Pinned by: header-tamper cases, wrong-drive/wrong-device install
-  refusal, stale-key refusal (`keys/capability/tests.rs`); foreign
-  wrap suppresses at intake without installing
-  (`tests_capability::capability_minted_for_another_device_never_installs`).
+  refusal, stale-key refusal (`keys/capability/tests.rs`). The
+  epoch-sealed delivery that used to carry this wrap is no longer
+  accepted at intake; a foreign wrap is suppressed with the whole kind
+  (`tests_capability::member_minted_legacy_capability_is_suppressed`).
 
 ## CapabilityPayload outer (device, epoch)
 
 - Authenticates: nothing — carried delivery metadata, sealed only by
   the epoch control envelope around it.
-- Transplant: intake cross-checks both fields against the unwrapped
-  capability and suppresses on disagreement, so an outer lie never
-  steers installation.
-- Pinned by: outer device-lie and outer epoch-lie suppression
-  (`tests_capability.rs`).
+- Intake: suppressed unconditionally. The whole `CapabilityPayload`
+  control kind is a stale shape that no shipped sender emits; an
+  epoch-key seal proves possession, not authorship, so accepting it
+  would let any member commit a forged key-bearing fact. The
+  supported path is `RotationDelivery`, whose outer fields and owner
+  proof are checked below.
+- Pinned by: legacy-kind suppression
+  (`tests_capability::member_minted_legacy_capability_is_suppressed`).
+  The unwrap and field-agreement checks still live in the capability
+  model and are pinned by `keys/capability/tests.rs`, but they are no
+  longer reached through intake.
 
 ## RotationDelivery outer
 

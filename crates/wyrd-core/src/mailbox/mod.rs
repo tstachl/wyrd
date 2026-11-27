@@ -545,25 +545,17 @@ pub struct LiveMailbox<S> {
     /// the engine requests on epoch-key install (or an unrelated
     /// saturation replay, reconnect, or restart).
     unacked: VecDeque<Held>,
-    /// Delivery ids consumed this session, as a low-water mark plus the
-    /// above-mark outstanding set: ids are minted densely from 1 per
-    /// boot, so a repeated or delayed settle is an idempotent no-op
-    /// (the `Mailbox` contract requires a repeated `Ack` to succeed)
-    /// without retaining every consumed id for the mailbox lifetime.
-    /// The outstanding set stays near the unacked depth while every
-    /// predecessor settles terminally — it only holds settled ids
-    /// whose predecessors are still held. A predecessor held under
-    /// `Retry` pins the watermark only until it is offered often enough
-    /// to exhaust its retry budget, then evicts relay-held and lets the
-    /// mark advance. A head starved of offers — a sustained stream of
-    /// terminal-settled wraps keeps `recv` returning fresh deliveries,
-    /// so the head is never rotated and its budget never accrues — still
-    /// pins: that shape is the open settlement-bookkeeping issue
-    /// (`nostr:nevent1qqs87mlr4uyl2x0wm29rlpqf8x7vgkljqjsakzj0y8txszzwgxjfm8spz9mhxue69uhkwunpwdczuap49eehgugwtvx`),
-    /// whose dense-id correction removes the set rather than bounding
-    /// the offers.
+    /// Delivery ids consumed this session, as a low-water mark: ids are
+    /// minted densely from 1 per boot, so a repeated or delayed settle
+    /// is an idempotent no-op (the `Mailbox` contract requires a repeated
+    /// `Ack` to succeed) without retaining every consumed id for the
+    /// mailbox lifetime. Every id below the smallest still-held delivery
+    /// is settled or evicted; the mark is derived from the live queue on
+    /// each settlement, so a head starved of offers cannot pin later
+    /// settlements in an ever-growing set. A predecessor held under
+    /// `Retry` still holds the mark until it is offered often enough to
+    /// exhaust its budget and is evicted relay-held.
     settled_below: u64,
-    outstanding: HashSet<DeliveryId>,
     next_delivery: u64,
     seen: SeenStore,
     /// Wrap ids settled as poison this session — framing garbage that
@@ -734,7 +726,6 @@ where
             resubscribe_lock,
             unacked: VecDeque::new(),
             settled_below: 0,
-            outstanding: HashSet::new(),
             next_delivery: 1,
             seen,
             poison: BoundedIds::new(MAX_POISON_ENTRIES),
@@ -926,20 +917,14 @@ where
     /// moving whenever predecessors settle too. A predecessor held under
     /// `Retry` pins the mark only up to MAX_HELD_RETRIES settlements,
     /// then evicts and lets the mark advance — see the field docs.
-    fn forget_held(&mut self, pos: usize, id: DeliveryId) {
+    fn forget_held(&mut self, pos: usize, _id: DeliveryId) {
         self.unacked.remove(pos);
-        // Idempotent-settlement bookkeeping: ids are dense
-        // from 1 per boot, so consumed ids collapse into a
-        // low-water mark; only settled ids with still-held
-        // predecessors stay in the outstanding set.
-        self.outstanding.insert(id);
-        while self
-            .settled_below
-            .checked_add(1)
-            .is_some_and(|next| self.outstanding.remove(&DeliveryId::new(next)))
-        {
-            self.settled_below += 1;
-        }
+        // Ids are dense from 1 per boot, so every id below the smallest
+        // still-held delivery is settled or evicted. Deriving the mark
+        // from the live queue keeps the bookkeeping bounded by the held
+        // depth even when a starved head never gets another offer.
+        let smallest = self.unacked.iter().map(|held| held.id.value()).min();
+        self.settled_below = smallest.map_or(self.next_delivery - 1, |value| value - 1);
     }
 }
 
@@ -1130,7 +1115,7 @@ where
                     // an unrelated saturation replay, reconnect, or
                     // restart). The watermark still advances past the
                     // evicted id (see forget_held), so eviction cannot
-                    // pin later settlements in outstanding.
+                    // pin later settlements.
                     Disposition::Retry => {
                         let retries = self.unacked[pos].retries.saturating_add(1);
                         if retries >= MAX_HELD_RETRIES {
@@ -1145,7 +1130,10 @@ where
             // Idempotent settlement: an id already consumed this session
             // is a no-op for any disposition — a lost response or
             // repeated settlement must not fail the engine's drain.
-            None if id.value() <= self.settled_below || self.outstanding.contains(&id) => Ok(()),
+            // Not held means already settled or evicted: every id below
+            // the next mint has been issued and consumed, so a repeated
+            // settle is idempotent without retaining a set of ids.
+            None if id.value() < self.next_delivery => Ok(()),
             None => Err(MailboxError::Transport("unknown delivery".into())),
         }
     }

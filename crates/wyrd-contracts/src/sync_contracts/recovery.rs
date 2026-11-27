@@ -2,7 +2,7 @@
 #[cfg(feature = "mount")]
 use super::harness::serving_backend;
 use crate::support::{
-    device, drive, scratch_dir, seal_flat_drive, sealed_envelope, sign_snapshot, sign_transition,
+    device, drive, rotation_envelope, scratch_dir, seal_flat_drive, sign_snapshot, sign_transition,
     signed_snapshot, signed_transition, AnnouncedRoots, Loaded, Rig,
 };
 use wyrd_core::budgets::ResourceBudgets;
@@ -17,7 +17,6 @@ use wyrd_format::{
 };
 use wyrd_sync::authorization::{Classification, Pendency, Rejection, SnapshotDag};
 use wyrd_sync::bulk::{MemoryBulkSource, SealedManifest};
-use wyrd_sync::control::{CapabilityPayload, Message};
 use wyrd_sync::keys::capability::Capability;
 use wyrd_sync::keys::{DeviceIdentitySecret, EpochSecret};
 use wyrd_sync::membership::{MembershipLog, TransitionStatus};
@@ -1082,18 +1081,13 @@ fn recovery_resurrects_bytes_from_a_voided_branch_and_mounts() {
         vec![rig.epoch1.clone(), rig.epoch2.clone(), epoch3.clone()],
     )
     .expect("the resolved membership admits its recipient");
-    let covered = capability.up_to_epoch();
-    let wrapped = capability.wrap().unwrap();
-    let envelope = sealed_envelope(
+    let envelope = rotation_envelope(
         &owner_identity,
         recipient_id,
-        &epoch3,
-        3,
-        &Message::Capability(CapabilityPayload {
-            device: recipient_id,
-            epoch: covered,
-            wrapped: wrapped.as_bytes().to_vec(),
-        }),
+        &recipient_key,
+        &resolution,
+        capability.wrap().unwrap().as_bytes(),
+        &[rig.epoch1.clone(), rig.epoch2.clone(), epoch3],
     );
     rig.relay.queue([envelope]);
     assert_eq!(rig.drain().accepted, 1, "the epoch-3 capability lands");

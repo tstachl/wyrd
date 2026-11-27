@@ -9,8 +9,8 @@ use crate::ingest::Limits;
 use crate::keys::EpochSecret;
 use crate::membership::test_util::{drive as member_drive, Builder};
 use crate::runtime::test_util::{
-    admit_engine, announcement_msg_with, body_root, capability_message, deliver, drain, fixture,
-    identity_secret, publish_into, queue, Fixture, PublishedSnapshot,
+    admit_engine, announcement_msg_with, body_root, deliver, drain, fixture, identity_secret,
+    publish_into, queue, seed_capability, Fixture, PublishedSnapshot,
 };
 use crate::runtime::MaterializationState;
 use wyrd_format::{ContentId, MemoryObjectStore, ObjectStore, Snapshot, SnapshotId};
@@ -62,12 +62,6 @@ fn announce(
     bulk.publish_transport(body.encode());
     let roots =
         crate::runtime::test_util::empty_roots(bulk, &epoch_secret, admission.epoch, &snapshot);
-    let cap = capability_message(
-        fixture.recipient,
-        admission.transition_id(),
-        admission.epoch,
-        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret],
-    );
     let bound = announcement_msg_with(
         &identity_secret(&builder.sk),
         snapshot,
@@ -88,11 +82,19 @@ fn announce(
             1,
             &crate::runtime::test_util::transition_message(admission),
         ),
-        deliver(fixture, admission.epoch, &cap),
         deliver(fixture, admission.epoch, &bound),
     ];
     queue(fixture, mail);
-    assert!(drain(fixture).accepted >= 4, "the control plane lands");
+    assert!(drain(fixture).accepted >= 3, "the control plane lands");
+    // The legacy cap is suppressed; install its key material as a
+    // durable fact so announcements resolve to a keyring secret.
+    let device = fixture.recipient;
+    seed_capability(
+        fixture,
+        device,
+        admission,
+        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret],
+    );
 }
 
 #[test]
@@ -240,12 +242,6 @@ fn publish_oversize_chunk(
     );
     // The announcement names the real published manifest, not an empty
     // one: the plan must actually reach the chunk entry.
-    let cap = capability_message(
-        fixture.recipient,
-        admission.transition_id(),
-        admission.epoch,
-        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret.clone()],
-    );
     let bound = announcement_msg_with(
         &identity_secret(&builder.sk),
         snapshot,
@@ -266,11 +262,17 @@ fn publish_oversize_chunk(
             1,
             &crate::runtime::test_util::transition_message(admission),
         ),
-        deliver(fixture, admission.epoch, &cap),
         deliver(fixture, admission.epoch, &bound),
     ];
     queue(fixture, mail);
-    assert!(drain(fixture).accepted >= 4, "the control plane lands");
+    assert!(drain(fixture).accepted >= 3, "the control plane lands");
+    let device = fixture.recipient;
+    seed_capability(
+        fixture,
+        device,
+        admission,
+        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret],
+    );
     let transport = published.object_transport;
     (bulk, published, transport)
 }

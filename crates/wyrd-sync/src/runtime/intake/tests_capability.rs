@@ -1,3 +1,11 @@
+//! Tests for the legacy, epoch-sealed `CapabilityPayload` control kind.
+//!
+//! Production suppresses the whole kind before unwrapping or comparing
+//! fields, so the negative cases here document stale shapes that are
+//! refused by kind, not coverage of wrap/field binding checks. Those
+//! checks are pinned in `keys/capability/tests.rs` and `tests_rotation.rs`
+//! through the supported rotation framing.
+
 use super::tests_harness::signed;
 use super::*;
 
@@ -12,11 +20,11 @@ use crate::membership::test_util::{drive as member_drive, Builder};
 use crate::membership::MembershipLog;
 use crate::runtime::test_util::{
     admit_engine, capability_message, control_key, deliver, drain, encryption_key, fixture,
-    identity, owner, queue, transition_message,
+    identity, owner, queue, seed_capability, transition_message,
 };
 
 #[test]
-fn capability_defers_until_its_transition_lands() {
+fn member_minted_legacy_capability_is_suppressed() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let encryption_sk = DeviceEncryptionSecret::from_bytes([0xE0; 32]).unwrap();
@@ -43,16 +51,18 @@ fn capability_defers_until_its_transition_lands() {
         wrapped,
     });
 
-    // Capability first: its transition is unobserved, so it holds.
+    // The legacy framing is suppressed even while its transition is
+    // unobserved: no deferral, no pending entry, no durable fact.
     let mail = vec![deliver(&fixture, 2, &delivery)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.deferred, 1);
-    assert_eq!(fixture.engine.pending_count(), 1);
+    assert_eq!(report.accepted, 1, "the legacy cap suppresses");
+    assert_eq!(report.deferred, 0);
+    assert_eq!(fixture.engine.pending_count(), 0);
     assert_eq!(fixture.engine.current(), 0);
 
-    // The transitions land: both commit, and the held capability
-    // authorizes against the new state in the same pass.
+    // The transitions land: both commit, but no capability follows
+    // them — the member-minted secret vector is never installed.
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
@@ -63,7 +73,7 @@ fn capability_defers_until_its_transition_lands() {
     assert_eq!(fixture.engine.pending_count(), 0);
     assert_eq!(fixture.engine.current(), 2);
     let facts = fixture.engine.store.load().expect("loads");
-    assert_eq!(facts.capabilities.len(), 1);
+    assert!(facts.capabilities.is_empty(), "no capability installs");
 }
 
 #[test]
@@ -127,16 +137,14 @@ fn capability_minted_for_another_device_never_installs() {
 }
 
 #[test]
-fn received_capability_installs_its_control_keys() {
+fn legacy_capability_installs_no_control_keys() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let encryption_sk = DeviceEncryptionSecret::from_bytes([0xE0; 32]).unwrap();
 
-    // Strip the fixture's epoch-1 key: the epoch-2 capability
-    // below covers 1..=2 contiguously, so its commit must install
-    // the missing lower key — or the epoch-1 message after it
-    // stalls. Epoch 2 stays: the envelope carrying the capability
-    // can only open under a held key.
+    // Strip the fixture's epoch-1 key: a legacy capability covering
+    // 1..=2 can no longer fill it. Epoch 2 stays so the envelope
+    // carrying the capability still opens.
     fixture.engine.epoch_keys.remove(&1);
     fixture.engine.inbox = crate::control::ControlInbox::new(member_drive());
     fixture
@@ -167,7 +175,9 @@ fn received_capability_installs_its_control_keys() {
     let mail = vec![deliver(&fixture, 2, &delivery)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.deferred, 1, "capability holds for its transition");
+    assert_eq!(report.accepted, 1);
+    assert_eq!(report.deferred, 0, "the legacy cap never defers");
+    assert_eq!(fixture.engine.pending_count(), 0);
     let mail = vec![
         deliver(&fixture, 2, &transition_message(&genesis)),
         deliver(&fixture, 2, &transition_message(&admission)),
@@ -176,16 +186,17 @@ fn received_capability_installs_its_control_keys() {
     let report = drain(&mut fixture);
     assert_eq!(report.accepted, 2);
 
-    // Epoch-1 traffic opens on the installed key: no manual
-    // `add_epoch_key`, no restart, no skipped envelope.
+    // No epoch-1 key was installed: epoch-1 traffic still skips.
     let rotation = Message::KeyRotation(KeyRotation {
         transition: admission.transition_id(),
     });
     let mail = vec![deliver(&fixture, 1, &rotation)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.skipped, 0, "capability installed epoch 1");
-    assert_eq!(report.accepted, 1, "the rotation is consumed");
+    assert_eq!(report.skipped, 1, "no key came from the legacy cap");
+    assert_eq!(report.accepted, 0);
+    let facts = fixture.engine.store.load().expect("loads");
+    assert!(facts.capabilities.is_empty());
 }
 
 #[test]
@@ -632,50 +643,44 @@ fn unauthorized_capability_suppresses_without_pending() {
     assert!(facts.capabilities.is_empty());
 }
 
-/// A conflicting value under a recorded key still commits: the
-/// projection suppresses exact replays, never new information. Same
-/// device and authorizing transition, different secret vector — the
-/// second delivery is a new grant, not a duplicate, and the fact log
-/// records it.
+/// Two conflicting values under one recorded key stay durable: the
+/// projection suppresses exact replays, never new information. The
+/// legacy control framing can no longer commit either one, so the
+/// facts are seeded directly; a reseal of either value is suppressed
+/// without disturbing the durable pair.
 #[test]
-fn conflicting_capability_value_under_a_recorded_key_commits() {
+fn conflicting_capability_values_stay_durable_and_legacy_reseals_suppress() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
-    let cap = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 3);
-    // Same key, different secret vector: authorization agrees (same
-    // binding, same epoch coverage) but the value differs, so the
-    // projection does not absorb it.
-    let rival = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x0A; 32]),
-            EpochSecret::from_bytes([0x0B; 32]),
-        ],
-    );
-    let mail = vec![deliver(&fixture, 2, &rival)];
+    assert_eq!(drain(&mut fixture).accepted, 2);
+    let first = vec![
+        EpochSecret::from_bytes([0x08; 32]),
+        EpochSecret::from_bytes([0x09; 32]),
+    ];
+    let rival = vec![
+        EpochSecret::from_bytes([0x0A; 32]),
+        EpochSecret::from_bytes([0x0B; 32]),
+    ];
+    seed_capability(&mut fixture, device, &admission, first.clone());
+    seed_capability(&mut fixture, device, &admission, rival.clone());
+    let facts = fixture.engine.store.load().expect("loads");
+    assert_eq!(facts.capabilities.len(), 2, "both grants stay durable");
+
+    // A legacy reseal of the first value is suppressed, not replayed
+    // into a third fact.
+    let cap = capability_message(device, admission.transition_id(), 2, first.clone());
+    let mail = vec![deliver(&fixture, 2, &cap)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 1, "the new grant commits");
-    assert_eq!(report.duplicates, 0, "a different value is no duplicate");
+    assert_eq!(report.accepted, 1, "the legacy reseal suppresses");
+    assert_eq!(report.duplicates, 0);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 2);
 }
@@ -696,14 +701,24 @@ fn conflicting_capability_facts_do_not_brick_reopen() {
         EpochSecret::from_bytes([0x08; 32]),
         EpochSecret::from_bytes([0x09; 32]),
     ];
-    let cap = capability_message(device, admission.transition_id(), 2, first.clone());
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 3);
+    assert_eq!(drain(&mut fixture).accepted, 2);
+    // Seed the conflicting facts directly: intake no longer commits
+    // them, but the replay invariant they protect is unchanged.
+    seed_capability(&mut fixture, device, &admission, first.clone());
+    seed_capability(
+        &mut fixture,
+        device,
+        &admission,
+        vec![
+            EpochSecret::from_bytes([0x0A; 32]),
+            EpochSecret::from_bytes([0x0B; 32]),
+        ],
+    );
     let rival = capability_message(
         device,
         admission.transition_id(),
@@ -713,9 +728,6 @@ fn conflicting_capability_facts_do_not_brick_reopen() {
             EpochSecret::from_bytes([0x0B; 32]),
         ],
     );
-    let mail = vec![deliver(&fixture, 2, &rival)];
-    queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 1);
     // Restart over the conflicting facts: the open must succeed.
     fixture.engine.release_store_lock();
     let (identity_sk, _) = identity(0x02);
@@ -744,10 +756,8 @@ fn conflicting_capability_facts_do_not_brick_reopen() {
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 2, "both facts stay durable");
     // The reopened engine is operational: re-add the device-held
-    // envelope keys (device knowledge, like the fixture setup) and a
-    // reseal of the latest value dedupes. This pins the
-    // last-wins projection rebuild, not the keyring fix — the
-    // keyring evidence is the epoch-key assertions above.
+    // envelope keys (device knowledge, like the fixture setup) and
+    // verify a legacy reseal of the latest value changes nothing.
     for epoch in [1, 2] {
         fixture
             .engine
@@ -756,8 +766,10 @@ fn conflicting_capability_facts_do_not_brick_reopen() {
     let mail = vec![deliver(&fixture, 2, &rival)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 0);
-    assert_eq!(report.duplicates, 1);
+    assert_eq!(report.accepted, 1, "the legacy reseal suppresses");
+    assert_eq!(report.duplicates, 0);
+    let facts = fixture.engine.store.load().expect("loads");
+    assert_eq!(facts.capabilities.len(), 2, "no reseal fact appended");
 }
 
 /// A longer conflicting vector still grants its vacant tail on
@@ -779,7 +791,6 @@ fn longer_conflicting_vector_grants_its_vacant_tail_on_reopen() {
         EpochSecret::from_bytes([0x08; 32]),
         EpochSecret::from_bytes([0x09; 32]),
     ];
-    let cap = capability_message(device, admission.transition_id(), 2, honest.clone());
     // The epoch-3 envelope key is device knowledge the fixture
     // pre-seeds, like epochs 1 and 2.
     fixture
@@ -789,26 +800,24 @@ fn longer_conflicting_vector_grants_its_vacant_tail_on_reopen() {
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
         deliver(&fixture, 2, &transition_message(&rotation)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 4);
-    // Rival bound to the epoch-3 transition: forged history over the
-    // held prefix, new material for the vacant tail.
+    assert_eq!(drain(&mut fixture).accepted, 3);
+    // Seed the honest grant as a durable fact, then a rival bound to
+    // the epoch-3 transition: forged history over the held prefix,
+    // new material for the vacant tail.
+    seed_capability(&mut fixture, device, &admission, honest.clone());
     let tail = EpochSecret::from_bytes([0x0C; 32]);
-    let rival = capability_message(
+    seed_capability(
+        &mut fixture,
         device,
-        rotation.transition_id(),
-        3,
+        &rotation,
         vec![
             EpochSecret::from_bytes([0x0A; 32]),
             EpochSecret::from_bytes([0x0B; 32]),
             tail.clone(),
         ],
     );
-    let mail = vec![deliver(&fixture, 3, &rival)];
-    queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 1);
     // A mid-life resync over the conflicting facts succeeds — the
     // other `build_keyring` caller, and the one an in-flight pass
     // uses.
@@ -853,33 +862,16 @@ fn longer_conflicting_vector_grants_its_vacant_tail_on_reopen() {
         Some(tail.clone()),
         "the vacant tail installs for authoring to read"
     );
-    // An honest regrant of the true vector still commits — new
-    // information is never suppressed — but it cannot dislodge the
-    // first-committed tail from the keyring. That residual is the
-    // pre-existing gap (no owner proof on the control framing), now
-    // visible instead of brick-shaped: the fact log records it.
-    // Re-add the envelope keys first: the reopen derived them from
-    // the committed facts, while test mail seals under the fixture
-    // keys.
-    for epoch in [1, 2, 3] {
-        fixture
-            .engine
-            .add_epoch_key(epoch, Zeroizing::new(control_key(epoch)));
-    }
-    let regrant = capability_message(
-        device,
-        rotation.transition_id(),
-        3,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-            EpochSecret::from_bytes([0x0D; 32]),
-        ],
-    );
-    let mail = vec![deliver(&fixture, 3, &regrant)];
-    queue(&mut fixture, mail);
-    let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 1, "the regrant commits");
+    // An honest regrant of the true vector is still new information
+    // and stays durable — but it cannot dislodge the first-committed
+    // tail from the keyring. The legacy framing can no longer commit
+    // it, so the fact is seeded directly.
+    let regrant = vec![
+        EpochSecret::from_bytes([0x08; 32]),
+        EpochSecret::from_bytes([0x09; 32]),
+        EpochSecret::from_bytes([0x0D; 32]),
+    ];
+    seed_capability(&mut fixture, device, &rotation, regrant);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 3);
     // A third open over all three facts: the honest regrant changed
@@ -920,24 +912,14 @@ fn conflicting_commit_order_decides_per_replica_key_history() {
     assert_eq!(second.recipient, device);
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
-    let honest = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
-    let rival = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x0A; 32]),
-            EpochSecret::from_bytes([0x0B; 32]),
-        ],
-    );
+    let honest = vec![
+        EpochSecret::from_bytes([0x08; 32]),
+        EpochSecret::from_bytes([0x09; 32]),
+    ];
+    let rival = vec![
+        EpochSecret::from_bytes([0x0A; 32]),
+        EpochSecret::from_bytes([0x0B; 32]),
+    ];
     for fx in [&mut first, &mut second] {
         let mail = vec![
             deliver(fx, 1, &transition_message(&genesis)),
@@ -946,13 +928,21 @@ fn conflicting_commit_order_decides_per_replica_key_history() {
         queue(fx, mail);
         assert_eq!(drain(fx).accepted, 2);
     }
-    // Opposite arrival orders for the same two vectors.
-    let first_mail = vec![deliver(&first, 2, &honest), deliver(&first, 2, &rival)];
-    let second_mail = vec![deliver(&second, 2, &rival), deliver(&second, 2, &honest)];
-    queue(&mut first, first_mail);
-    queue(&mut second, second_mail);
-    assert_eq!(drain(&mut first).accepted, 2);
-    assert_eq!(drain(&mut second).accepted, 2);
+    // Opposite durable commit orders for the same two vectors: intake
+    // no longer commits them, so each replica seeds the facts in its
+    // own arrival order.
+    seed_capability(&mut first, device, &admission, honest);
+    seed_capability(&mut first, device, &admission, rival.clone());
+    seed_capability(&mut second, device, &admission, rival);
+    seed_capability(
+        &mut second,
+        device,
+        &admission,
+        vec![
+            EpochSecret::from_bytes([0x08; 32]),
+            EpochSecret::from_bytes([0x09; 32]),
+        ],
+    );
     // The live engines both hold the fixture pre-seed keys
     // (fill-vacant installs nothing over held keys), so the anchor
     // reads from the rebuilt keyring — what a reopen would install
@@ -972,77 +962,60 @@ fn conflicting_commit_order_decides_per_replica_key_history() {
     }
 }
 
-/// A freshly resealed identical capability is a duplicate, not a new
-/// envelope: the message id covers the sealed bytes (fresh nonce per
-/// seal), so envelope dedupe never fires — but the
-/// committed-capability projection compares the unwrapped value, and
-/// an identical regrant acks free with no facts. This used to
-/// recommit a second fact per reseal; the projection now absorbs it.
+/// A freshly resealed legacy capability commits no new fact: the
+/// message id covers the sealed bytes (fresh nonce per seal), so
+/// envelope dedupe never fires — but the whole kind is suppressed
+/// memory-only, so a reseal cannot recommit the recorded value.
 #[test]
-fn resealed_identical_capability_dedupes() {
+fn legacy_capability_reseals_commit_no_facts() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
-    let cap = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
+    let first = vec![
+        EpochSecret::from_bytes([0x08; 32]),
+        EpochSecret::from_bytes([0x09; 32]),
+    ];
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 3);
+    assert_eq!(drain(&mut fixture).accepted, 2);
+    seed_capability(&mut fixture, device, &admission, first.clone());
     // Same capability value, freshly sealed: a new nonce means a new
-    // message id, so envelope dedupe does not fire — the
-    // value-level check in the capability arm does.
+    // message id, so every reseal suppresses without a durable fact.
+    let cap = capability_message(device, admission.transition_id(), 2, first);
     let mail = vec![deliver(&fixture, 2, &cap)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 0, "the reseal commits nothing");
-    assert_eq!(report.duplicates, 1, "the reseal is a duplicate");
+    assert_eq!(report.accepted, 1, "the reseal suppresses");
+    assert_eq!(report.duplicates, 0);
     let facts = fixture.engine.store.load().expect("loads");
-    assert_eq!(
-        facts.capabilities.len(),
-        1,
-        "the projection absorbs the reseal"
-    );
+    assert_eq!(facts.capabilities.len(), 1, "no reseal fact appended");
 }
 
-/// The projection rebuilds from durable facts on resync: a reseal
-/// arriving after a restart acks as a duplicate, not a second fact.
-/// Restart-safe like every other `Duplicate` verdict — redelivery
-/// re-derives it from durable state, never from memory the crash
-/// took.
+/// A legacy reseal arriving after a restart still commits nothing:
+/// suppression re-derives from the message kind, not from memory the
+/// crash took, and the seeded durable fact remains the only one.
 #[test]
-fn reseal_after_restart_dedupes_from_durable_facts() {
+fn legacy_reseal_after_restart_commits_no_facts() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
-    let cap = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
+    let first = vec![
+        EpochSecret::from_bytes([0x08; 32]),
+        EpochSecret::from_bytes([0x09; 32]),
+    ];
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 3);
+    assert_eq!(drain(&mut fixture).accepted, 2);
+    seed_capability(&mut fixture, device, &admission, first.clone());
+    let cap = capability_message(device, admission.transition_id(), 2, first);
     // Restart: a fresh engine over the same store. The old engine
     // releases the store lock first; the epoch keys are device
     // knowledge, re-added like the fixture does — the projection
@@ -1067,11 +1040,8 @@ fn reseal_after_restart_dedupes_from_durable_facts() {
     let mail = vec![deliver(&fixture, 2, &cap)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(
-        report.accepted, 0,
-        "the post-restart reseal commits nothing"
-    );
-    assert_eq!(report.duplicates, 1, "the resync rebuilt the projection");
+    assert_eq!(report.accepted, 1, "the post-restart reseal suppresses");
+    assert_eq!(report.duplicates, 0);
     let facts = fixture.engine.store.load().expect("loads");
-    assert_eq!(facts.capabilities.len(), 1);
+    assert_eq!(facts.capabilities.len(), 1, "no reseal fact appended");
 }

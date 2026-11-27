@@ -418,16 +418,28 @@ impl FsObjectStore {
     /// `open()` sweep deletes the temp between write and rename, the
     /// rename fails with `NotFound`: when another writer already won the
     /// race the write becomes a no-op, otherwise it rewrites to a fresh
-    /// temp. Only a `NotFound` rename retries — every other failure
-    /// returns at once, so a broken filesystem surfaces instead of
-    /// looping. The loop terminates because only `open()` removes temps
-    /// and `open()` calls are finite.
+    /// temp. A lost race is benign only when the bytes now at the live
+    /// name match the intended data; a corrupt live file must be
+    /// repaired, not stamped as verified. Only a `NotFound` rename
+    /// retries — every other failure returns at once, so a broken
+    /// filesystem surfaces instead of looping. The loop terminates
+    /// because only `open()` removes temps and `open()` calls are finite.
     ///
     /// A directory-`fsync` failure after the rename is surfaced, and the
     /// directory is remembered by [`Durability`]; a later `insert`
     /// reconciles it before reporting success. A poisoned bookkeeping
     /// lock is the exception: nothing is recorded, so durability stays
     /// unknown rather than repairable.
+    /// Whether a `NotFound` rename lost a race to a writer that installed
+    /// the same bytes. A live name alone is not proof: the heal path can
+    /// leave corrupt bytes at that name, and a concurrent temp sweep
+    /// then makes the rename fail. A failed read never counts as a
+    /// match, so the caller retries rather than stamping unverified
+    /// bytes as good.
+    fn lost_rename_installed_same_bytes(path: &Path, bytes: &[u8]) -> bool {
+        path.is_file() && fs::read(path).is_ok_and(|live| live == bytes)
+    }
+
     fn atomic_write(&self, path: &Path, bytes: &[u8]) -> Result<(), FsStoreError> {
         loop {
             let tmp = Self::temp_path(path);
@@ -438,14 +450,18 @@ impl FsObjectStore {
                 Ok(()) => return Ok(()),
                 Err(PublishError::Rename(error)) => {
                     let _ = fs::remove_file(&tmp);
-                    if path.is_file() {
-                        return Ok(());
-                    }
                     if error.kind() != io::ErrorKind::NotFound {
                         return Err(FsStoreError::io(error));
                     }
-                    // A concurrent sweep removed the temp before the
-                    // rename; rewrite to a fresh temp.
+                    if Self::lost_rename_installed_same_bytes(path, bytes) {
+                        // A concurrent writer installed the same
+                        // content-addressed bytes: the intended result
+                        // is live, so the lost rename is benign.
+                        return Ok(());
+                    }
+                    // Either no live file yet or a corrupt one that a
+                    // concurrent sweep kept in place. Rewrite to a
+                    // fresh temp so the heal actually lands.
                 }
                 // The rename installed the live file but the directory
                 // fsync failed: the write is not durable, and retrying
@@ -1010,6 +1026,81 @@ mod tests {
         // Verified now: a second insert is a cheap no-op.
         assert_eq!(store.insert(ObjectKind::Chunk, data).unwrap(), id);
         assert_eq!(REOPEN_SYNC_CALLS.load(Ordering::SeqCst), 1);
+        remove_scratch(&dir);
+    }
+
+    /// A lost rename is benign only when the live bytes are the
+    /// intended ones. A corrupt live file must not be accepted, or the
+    /// caller stamps unverified bytes as verified and the heal fails.
+    #[test]
+    fn lost_rename_matches_live_bytes_not_just_a_live_name() {
+        let dir = scratch_dir();
+        let path = dir.join("object");
+        // No live name: nothing was installed by the other writer.
+        assert!(!FsObjectStore::lost_rename_installed_same_bytes(
+            &path,
+            b"pristine"
+        ));
+        // Live but corrupt bytes: this is the heal case, never benign.
+        fs::write(&path, b"tampered").unwrap();
+        assert!(!FsObjectStore::lost_rename_installed_same_bytes(
+            &path,
+            b"pristine"
+        ));
+        // Identical live bytes: a concurrent writer won the race.
+        fs::write(&path, b"pristine").unwrap();
+        assert!(FsObjectStore::lost_rename_installed_same_bytes(
+            &path,
+            b"pristine"
+        ));
+        remove_scratch(&dir);
+    }
+
+    /// The two-fault path: a corrupt live file whose stamp was retired,
+    /// and concurrent `open()` sweeps deleting temps mid-write. Every
+    /// writer still converges on verified bytes, and the final stamp
+    /// matches the live file rather than the corrupt bytes.
+    #[test]
+    fn heal_converges_under_concurrent_temp_sweeps() {
+        use std::thread;
+        let dir = scratch_dir();
+        let mut store = FsObjectStore::open(dir.clone()).unwrap();
+        let id = store.insert(ObjectKind::Chunk, b"pristine").unwrap();
+        let path = store.path_for(ObjectKind::Chunk, &id);
+        fs::write(&path, b"tampered").unwrap();
+        assert!(
+            store.get(&id).is_err(),
+            "corruption is observed and the stamp retired"
+        );
+        assert!(store.stamp_for(&id).is_none());
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let dir = dir.clone();
+                thread::spawn(move || {
+                    let mut store = FsObjectStore::open(dir).unwrap();
+                    for _ in 0..25 {
+                        store.insert(ObjectKind::Chunk, b"pristine").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..10 {
+            let _ = FsObjectStore::open(dir.clone()).unwrap();
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let mut store = FsObjectStore::open(dir.clone()).unwrap();
+        assert_eq!(
+            store.get(&id).unwrap().as_deref(),
+            Some(b"pristine".as_slice())
+        );
+        assert_eq!(store.insert(ObjectKind::Chunk, b"pristine").unwrap(), id);
+        assert_eq!(
+            store.stamp_for(&id),
+            Some(VerifiedStamp::of(&fs::metadata(&path).unwrap()))
+        );
+        assert!(temp_files(&dir).is_empty());
         remove_scratch(&dir);
     }
 

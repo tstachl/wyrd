@@ -6,7 +6,8 @@ use crate::runtime::engine::{FETCH_COOLDOWN_PASSES, FETCH_MAX_STRIKES};
 use crate::runtime::test_util::{
     admit_engine, announcement_msg_with, body_root, capability_message, deliver, drain, fixture,
     identity_secret, intake_body, intake_body_with_tree, intake_published, intake_snapshot,
-    publish_into, queue, transition_message, AnnouncedRoots, Fixture, WithoutObjects,
+    publish_into, queue, seed_capability, transition_message, AnnouncedRoots, Fixture,
+    WithoutObjects,
 };
 use crate::runtime::MaterializationState;
 use crate::seal::{entry_for, seal_manifest, SEAL_VERSION};
@@ -1388,6 +1389,13 @@ fn corrupt_and_absent_tree_representations_commit_nothing() {
     ];
     queue(&mut fixture, mail);
     assert_eq!(drain(&mut fixture).accepted, 4);
+    let device = fixture.recipient;
+    seed_capability(
+        &mut fixture,
+        device,
+        &admission,
+        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret.clone()],
+    );
 
     // The absent carrier: announced but bodiless, its manifest
     // published without transport metadata — nothing is served under

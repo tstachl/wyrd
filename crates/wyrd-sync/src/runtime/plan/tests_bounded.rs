@@ -8,7 +8,7 @@ use crate::membership::test_util::{drive as member_drive, Builder};
 use crate::runtime::test_util::{
     admit_engine, announce_snapshot, body_root, capability_message, deliver, drain, empty_roots,
     fixture, intake_body, intake_body_with_tree, intake_published, intake_snapshot, queue, reopen,
-    transition_message, AnnouncedRoots, Fixture, TestDir,
+    seed_capability, transition_message, AnnouncedRoots, Fixture, TestDir,
 };
 use crate::runtime::MaterializationState;
 use crate::seal::{blob_root, entry_for, seal_manifest, SEAL_VERSION};
@@ -634,6 +634,7 @@ fn announce_three(
         ],
     );
     assert_eq!(drain(fixture).accepted, 3);
+    seed_capability(fixture, device, &admission, secrets.to_vec());
     let mut out = Vec::new();
     for tag in [0xA1u8, 0xA2, 0xA3] {
         let body = intake_body_with_tree(&builder, &admission, ContentId::from_bytes([tag; 32]));

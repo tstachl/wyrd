@@ -172,6 +172,60 @@ fn settled_ids_collapse_to_watermark() {
         .is_err());
 }
 
+/// A head starved of offers must not make later terminal settlements
+/// accumulate bookkeeping. The watermark is derived from the smallest
+/// held id, and a repeated settle of any already-consumed id stays a
+/// no-op without retaining that id. When the head finally exhausts its
+/// retry budget, the mark jumps to the last minted id in one step.
+#[test]
+fn starved_head_does_not_retain_settled_ids() {
+    let relay = MiniRelay::spawn();
+    let url = relay.url().to_string();
+    let sender = sender_keys();
+    let receiver = keys();
+    let receiver_key = receiver.public_key();
+    let relays = vec![url];
+    let seen_path = temp_path("starved-head-bookkeeping");
+
+    let mut mailbox = live_mailbox(&receiver, &relays, seen_path.clone());
+    const COUNT: usize = 8;
+    for index in 0..COUNT {
+        relay.inject(seal_rumor(&sender, receiver_key, format!("head-{index}")));
+    }
+    let ids = wait_for_distinct_deliveries(&mut mailbox, COUNT, DELIVERY_TIMEOUT * 3);
+    // Hold the oldest head; settle every later delivery terminally.
+    mailbox.settle(ids[0], Disposition::Retry).unwrap();
+    for id in ids.iter().skip(1) {
+        mailbox.settle(*id, Disposition::Ack).unwrap();
+    }
+    assert_eq!(mailbox.settled_below(), 0, "the held head pins the mark");
+    // The starved head is still offered, under its stable id: the fix
+    // bounds bookkeeping without changing fresh-first offer policy.
+    let offered = mailbox
+        .recv()
+        .unwrap()
+        .expect("the held head is re-offered");
+    assert_eq!(offered.id(), ids[0], "the head keeps its delivery id");
+    // Repeated settles of out-of-order ids are no-ops without a set of
+    // consumed ids: any issued id that is not held is already settled.
+    for id in ids.iter().skip(1) {
+        mailbox.settle(*id, Disposition::Ack).unwrap();
+    }
+    // The head exhausts its retry budget and leaves: the mark now
+    // covers every minted id, derived from the empty live queue.
+    for _ in 0..MAX_HELD_RETRIES {
+        mailbox.settle(ids[0], Disposition::Retry).unwrap();
+    }
+    assert_eq!(
+        mailbox.settled_below(),
+        COUNT as u64,
+        "the watermark jumps past all issued ids"
+    );
+    assert!(mailbox
+        .settle(DeliveryId::new(COUNT as u64 + 99), Disposition::Ack)
+        .is_err());
+}
+
 /// The store itself, without a relay: past-cap records evict
 /// oldest-first, the file compacts to the retained set, and a
 /// reopen keeps recent acks while forgetting evicted ones — with

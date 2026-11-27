@@ -8,9 +8,7 @@ use std::path::PathBuf;
 
 use wyrd_format::membership::{Admission, Change};
 use wyrd_format::{BaoRoot, ContentId, DeviceId, MembershipTransition, SnapshotId, TransitionId};
-use wyrd_sync::control::{
-    sign_announcement, CapabilityPayload, Message, SnapshotAnnouncement, TransitionPayload,
-};
+use wyrd_sync::control::{sign_announcement, Message, SnapshotAnnouncement, TransitionPayload};
 use wyrd_sync::keys::capability::Capability;
 use wyrd_sync::keys::{DeviceIdentitySecret, EpochSecret};
 use wyrd_sync::membership::MembershipLog;
@@ -18,7 +16,7 @@ use wyrd_sync::runtime::{DrainReport, Engine, RuntimeState};
 use wyrd_sync::transport::mailbox::MailboxEnvelope;
 use zeroize::Zeroizing;
 
-use super::relay::{sealed_envelope, Relay};
+use super::relay::{rotation_envelope, sealed_envelope, Relay};
 use super::signing::{device, drive, signed_transition, Device};
 
 pub(crate) fn scratch_dir(label: &str) -> PathBuf {
@@ -309,7 +307,8 @@ impl Rig {
 
     /// Mint the capability covering `secrets.len()` epochs for the
     /// recipient from the state `transition` produces, wrap it, and
-    /// enqueue it at its covered epoch.
+    /// enqueue it as an owner-signed rotation delivery carrying that
+    /// transition.
     pub(crate) fn enqueue_capability(
         &mut self,
         transition: &MembershipTransition,
@@ -348,19 +347,17 @@ impl Rig {
             .expect("a canonical transition carries its state");
         let capability = Capability::mint(drive, recipient, &state, transition, secrets.to_vec())
             .expect("the rig's membership admits its recipient");
-        let covered = capability.up_to_epoch();
-        let wrapped = capability.wrap().unwrap();
-        let message = Message::Capability(CapabilityPayload {
-            device: recipient,
-            epoch: covered,
-            wrapped: wrapped.as_bytes().to_vec(),
-        });
-        sealed_envelope(
+        let registered = state
+            .encryption_key_of(&recipient)
+            .copied()
+            .expect("the rig's membership registers its recipient");
+        rotation_envelope(
             &self.owner.identity,
             recipient,
-            self.epoch_secret(covered),
-            covered,
-            &message,
+            &registered,
+            transition,
+            capability.wrap().unwrap().as_bytes(),
+            secrets,
         )
     }
 

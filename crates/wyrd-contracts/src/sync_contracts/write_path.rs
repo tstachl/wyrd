@@ -4,7 +4,7 @@ use super::harness::epoch3_child;
 #[cfg(feature = "mount")]
 use super::harness::serving_backend;
 #[cfg(feature = "mount")]
-use crate::support::{drive, sealed_envelope, Relay};
+use crate::support::{drive, rotation_envelope, Relay};
 use crate::support::{scratch_dir, Rig};
 #[cfg(feature = "mount")]
 use wyrd_daemon::host::LiveConfig;
@@ -20,8 +20,6 @@ use wyrd_format::{MembershipTransition, SnapshotId};
 #[cfg(feature = "mount")]
 use wyrd_sync::bulk::{AttemptBudget, BulkError, BulkSource, SealedManifest};
 use wyrd_sync::closure::{verify_snapshot_manifest, ClosureError};
-#[cfg(feature = "mount")]
-use wyrd_sync::control::{CapabilityPayload, Message};
 use wyrd_sync::ingest::Limits;
 #[cfg(feature = "mount")]
 use wyrd_sync::keys::capability::Capability;
@@ -369,12 +367,12 @@ fn vault_role_fetches_without_explicit_demand() {
     std::fs::remove_dir_all(dir_b).unwrap();
 }
 
-/// from the fully observed chain, wrap, seal under the covered
-/// epoch's control key, queue, and drain. Mirrors the join owner
-/// setup; used where the rig's admit-scoped helper cannot reach
-/// (capabilities past the admission epoch). Returns the drain
-/// report: callers draining a fresh relay see the whole backlog
-/// land, not just the capability.
+/// from the fully observed chain, wrap, and queue as an owner-signed
+/// rotation delivery, then drain. Mirrors the join owner setup; used
+/// where the rig's admit-scoped helper cannot reach (capabilities
+/// past the admission epoch). Returns the drain report: callers
+/// draining a fresh relay see the whole backlog land, not just the
+/// capability.
 /// Mount-coupled with the publication tests below.
 #[cfg(feature = "mount")]
 fn install_capability(
@@ -407,17 +405,13 @@ fn install_capability(
         secrets.to_vec(),
     )
     .unwrap();
-    let covered = cap.up_to_epoch();
-    relay.queue([sealed_envelope(
+    relay.queue([rotation_envelope(
         &rig.owner.identity,
         recipient,
-        &secrets[covered as usize - 1],
-        covered,
-        &Message::Capability(CapabilityPayload {
-            device: recipient,
-            epoch: covered,
-            wrapped: cap.wrap().unwrap().as_bytes().to_vec(),
-        }),
+        &registered,
+        transition,
+        cap.wrap().unwrap().as_bytes(),
+        secrets,
     )]);
     engine.drain(relay).unwrap()
 }

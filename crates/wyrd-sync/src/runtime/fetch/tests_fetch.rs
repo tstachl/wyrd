@@ -12,7 +12,7 @@ use crate::keys::EpochSecret;
 use crate::membership::test_util::{drive as member_drive, Builder};
 use crate::runtime::test_util::{
     admit_engine, announcement_msg_with, body_root, capability_message, deliver, drain, fixture,
-    identity_secret, intake_body, intake_published, publish_into, queue, reopen,
+    identity_secret, intake_body, intake_published, publish_into, queue, reopen, seed_capability,
     transition_message, AnnouncedRoots, TransportFault, TransportOnly,
 };
 
@@ -276,6 +276,15 @@ fn fetch_converges_through_the_signed_transport_roots_alone() {
     ];
     queue(&mut fixture, mail);
     assert_eq!(drain(&mut fixture).accepted, 4);
+    // The legacy framing is suppressed; seed the same grant directly
+    // so the plan derives the manifest and object keys from the keyring.
+    let device = fixture.recipient;
+    seed_capability(
+        &mut fixture,
+        device,
+        &admission,
+        vec![EpochSecret::from_bytes([0x08; 32]), epoch_secret.clone()],
+    );
 
     let mut bulk = TransportOnly(inner);
     let mut objects = MemoryObjectStore::default();

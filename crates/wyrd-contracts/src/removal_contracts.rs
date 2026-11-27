@@ -12,9 +12,11 @@ use wyrd_sync::authorization::{Classification, SnapshotDag};
 use wyrd_sync::runtime::{Engine, EngineError, PublishBudget};
 use wyrd_sync::transport::mailbox::{Disposition, Mailbox, MailboxEnvelope};
 
-use crate::support::{device, drive, scratch_dir, sealed_envelope, signed_snapshot, Device, Relay};
+use crate::support::{
+    device, drive, rotation_envelope, scratch_dir, sealed_envelope, signed_snapshot, Device, Relay,
+};
 use wyrd_format::ContentId;
-use wyrd_sync::control::{CapabilityPayload, Message, TransitionPayload};
+use wyrd_sync::control::{Message, TransitionPayload};
 use wyrd_sync::keys::capability::Capability;
 use wyrd_sync::keys::EpochSecret;
 
@@ -78,25 +80,23 @@ fn owner() -> Owner {
     )]);
     let report = engine.drain(&mut relay).unwrap();
     assert_eq!(report.accepted, 1, "genesis drains");
+    let secret = epoch1();
     let cap = Capability::new(
         drive(),
         device.id,
         device.encryption_key,
         genesis.transition_id(),
         1,
-        vec![epoch1()],
+        vec![secret.clone()],
     )
     .unwrap();
-    relay.queue([sealed_envelope(
+    relay.queue([rotation_envelope(
         &device.identity,
         device.id,
-        &epoch1(),
-        1,
-        &Message::Capability(CapabilityPayload {
-            device: device.id,
-            epoch: 1,
-            wrapped: cap.wrap().unwrap().as_bytes().to_vec(),
-        }),
+        &device.encryption_key,
+        &genesis,
+        cap.wrap().unwrap().as_bytes(),
+        &[secret],
     )]);
     let report = engine.drain(&mut relay).unwrap();
     assert_eq!(report.accepted, 1, "self capability installs epoch 1");

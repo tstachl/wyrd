@@ -234,14 +234,12 @@ fn rotation_converges_without_the_epoch_key_in_one_drain() {
     assert_eq!(report.duplicates, 1);
 }
 
-/// A capability held on an unseen transition re-drives to `Duplicate`
-/// when its fact lands first through the rotation framing: the control
-/// envelope defers on the unobserved transition, the rotation delivery
-/// commits the same value (observing the transition and recording the
-/// projection), and the pending flush consumes the held entry with no
-/// facts instead of recommitting.
+/// A legacy capability arriving before its transition is suppressed
+/// outright, even when a genuine rotation delivery for the same value
+/// lands in the same pass. No pending entry is created, and the
+/// rotation alone commits the transition and its grant.
 #[test]
-fn deferred_capability_redriven_to_duplicate_by_rotation_commit() {
+fn legacy_capability_is_suppressed_while_rotation_commits() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     // Epoch-2 admission of the fixture sender and the engine device:
@@ -271,10 +269,9 @@ fn deferred_capability_redriven_to_duplicate_by_rotation_commit() {
         grant_secrets.clone(),
     );
     let control = capability_message(device, admission.transition_id(), 2, grant_secrets);
-    // Control first: the epoch key is held so the envelope opens, but
-    // the transition is unobserved, so it holds. Rotation second:
-    // commits the transition and the same value, and the flush meets
-    // the held entry with the projection already recorded.
+    // Control first: the envelope opens under the held key but the
+    // legacy kind suppresses without pending. Rotation second: it
+    // commits the transition and the grant on its own.
     let rotation = rotation_delivery(&fixture, 2, &admission, wrapped, proof);
     let held = deliver(&fixture, 2, &control);
     let mail = vec![
@@ -284,35 +281,28 @@ fn deferred_capability_redriven_to_duplicate_by_rotation_commit() {
     ];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 2, "genesis and the rotation commit");
-    assert_eq!(report.deferred, 1, "the control envelope holds");
-    assert_eq!(
-        fixture.engine.pending_count(),
-        0,
-        "the flush consumes the held entry as a duplicate"
-    );
+    assert_eq!(report.accepted, 3, "genesis, suppression, rotation");
+    assert_eq!(report.deferred, 0, "the legacy cap never holds");
+    assert_eq!(fixture.engine.pending_count(), 0);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.transitions.len(), 2);
-    assert_eq!(facts.capabilities.len(), 1);
-    // And later deliveries of the same value stay duplicates: the
-    // reseal, plus the never-settled original envelope the relay
-    // retains and re-offers — both ack free with no facts.
+    assert_eq!(facts.capabilities.len(), 1, "only the rotation commits");
+    // Later reseals of the legacy shape suppress without facts.
     let mail = vec![deliver(&fixture, 2, &control)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 0);
-    assert_eq!(report.duplicates, 2);
+    assert_eq!(report.accepted, 1);
+    assert_eq!(report.duplicates, 0);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 1);
 }
 
-/// A rotation delivery records the projection it commits through: the
-/// rotation path never consults it (budget-gated only), but the same
-/// grant arriving later under the control framing acks as a
-/// duplicate instead of recommitting. Rotation still installs the
-/// keys for the unheld epoch in the same pass.
+/// A later legacy reseal of a rotation-committed grant changes
+/// nothing: the rotation installed the keys and recorded the fact, and
+/// the legacy framing is suppressed rather than replayed into a
+/// second fact.
 #[test]
-fn control_reseal_of_a_rotation_delivered_capability_dedupes() {
+fn legacy_control_reseal_after_rotation_commits_nothing() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let c = chain(device);
@@ -337,18 +327,17 @@ fn control_reseal_of_a_rotation_delivered_capability_dedupes() {
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 1);
 
-    // The same grant under the control framing: identical value, so
-    // the committed-capability projection absorbs it — no second
-    // fact, and the installed keys are untouched.
+    // The same grant under the legacy framing: it suppresses without
+    // recommitting, and the installed keys are untouched.
     let reseal = capability_message(device, c.admission.transition_id(), 3, grant_secrets);
     let mail = vec![deliver(&fixture, 3, &reseal)];
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 0, "the control reseal commits nothing");
-    assert_eq!(report.duplicates, 1, "the control reseal is a duplicate");
+    assert_eq!(report.accepted, 1, "the legacy reseal suppresses");
+    assert_eq!(report.duplicates, 0);
     assert!(
         fixture.engine.epoch_keys.contains_key(&3),
-        "duplicate verdict leaves the installed keys alone"
+        "suppression leaves the installed keys alone"
     );
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.capabilities.len(), 1);
