@@ -29,6 +29,7 @@ import {
   observedRegistrySummary,
   parseBoundInput,
   shouldAdvanceAfterProvision,
+  shouldRereadAfterProvision,
   shouldAdvanceAfterRemoval,
   restartKindFor,
   sessionLabel,
@@ -389,6 +390,31 @@ test("the advance decision needs a clean exit and a naming observation", () => {
     { result: "unknown", detail: "torn" },
   ] as ProvisionReport["result"][]) {
     expect(shouldAdvanceAfterProvision({ ...named, result }, "/drives/beta")).toBe(false);
+  }
+});
+
+test("only a completed but unobserved create gets one re-read", () => {
+  const betaDrive = { name: "beta", drive_dir: "/drives/beta" } as DriveView;
+  const completed: ProvisionReport = {
+    result: { result: "completed", detail: "wrote" },
+    observed: { status: "ready", drives: [betaDrive], skipped: [] },
+    membership: null,
+  };
+  expect(shouldRereadAfterProvision(completed, "/drives/beta")).toBe(false);
+  expect(
+    shouldRereadAfterProvision(
+      { ...completed, observed: { status: "nofile", drives: [], skipped: [] } },
+      "/drives/beta",
+    ),
+  ).toBe(true);
+  for (const result of [
+    { result: "expectedfailure", detail: "refused" },
+    { result: "helddrive", detail: "held" },
+    { result: "busy", drive_dir: "/drives/beta" },
+    { result: "versionmismatch", detail: "mismatch" },
+    { result: "unknown", detail: "torn" },
+  ] as ProvisionReport["result"][]) {
+    expect(shouldRereadAfterProvision({ ...completed, result }, "/drives/beta")).toBe(false);
   }
 });
 
