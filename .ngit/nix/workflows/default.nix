@@ -20,6 +20,9 @@ let
   toolchain =
     pkgs.rust-bin.fromRustupToolchainFile
       (src + "/rust-toolchain.toml");
+  # Same pinned analyzer as the dev shell. The derivations differ only
+  # in how they are called: `pkgs` here is the flake's x86_64-linux set.
+  deadwood = pkgs.callPackage (src + "/nix/deadwood.nix") { };
 in
 {
   # Phase 1: hermetic harness suites. `nix` is included so the two
@@ -109,6 +112,7 @@ in
       bash tests/harness/test-macos-link-order.sh
       bash tests/harness/test-dev-install.sh
       bash tests/harness/test-uninstall-dev.sh
+      bash tests/harness/test-deadwood.sh
       bash tests/harness/test-desktop-frontend-gate.sh
       bash tests/harness/test-login-items.sh
       bash tests/harness/test-passphrase-stdin.sh
@@ -137,6 +141,18 @@ in
       set -euo pipefail
       cargo audit --color never
       cargo deny check
+    '';
+  };
+
+  # Dead-code gate. No compile step: Deadwood reads sources directly,
+  # and the committed baseline makes only new deny-level findings fail.
+  # The tool needs `cargo` on PATH to locate the workspace manifest.
+  rust.deadwood = pkgs.writeShellApplication {
+    name = "rust-deadwood";
+    runtimeInputs = [ toolchain deadwood ];
+    text = ''
+      set -euo pipefail
+      deadwood check .
     '';
   };
 

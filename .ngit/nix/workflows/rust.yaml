@@ -57,6 +57,11 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
+      - "deadwood.toml"
+      - "deadwood-baseline.json"
+      - "devenv.nix"
+      - "devenv.lock"
+      - "devenv.yaml"
       - "rust-toolchain.toml"
       - "flake.nix"
       - "flake.lock"
@@ -94,6 +99,13 @@ jobs:
     steps:
       - audit:
           run: rust.audit
+  # Dead-code gate: static analysis, no compile and no shared deps
+  # state. The committed baseline suppresses known findings; a new
+  # deny-level finding fails this job on its own.
+  gates-deadwood:
+    steps:
+      - deadwood:
+          run: rust.deadwood
   # Core test gate: deps once, then the workspace suite without
   # wyrd-desktop reuses it in the same store. The desktop shell is a
   # leaf crate, so excluding it drops the GTK/WebKit closure from the

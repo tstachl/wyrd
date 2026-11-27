@@ -160,6 +160,9 @@ devenv shell
 # build and test the workspace
 cargo check
 cargo nextest run
+
+# new dead-code or dependency findings (existing ones are baselined)
+deadwood-check
 ```
 
 For the full mount-and-sync path on a real FUSE kernel, the Lima

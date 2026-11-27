@@ -20,6 +20,7 @@ Use the configured devenv and toolchain.
 
 ```sh
 cargo check                          # fast type check
+deadwood-check                       # new dead-code/dependency findings (baselined)
 cargo fast-sync                      # per-crate loops: sync, core, daemon
 cargo fast-core
 cargo fast-daemon
