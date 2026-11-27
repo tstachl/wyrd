@@ -28,6 +28,14 @@ mount cannot be exercised by the Linux FUSE path.
   filesystem operations with per-step assertions, owner-view verification via
   the Wyrd CLI, and an app+owner restart subset.
 
+## Creating the instance
+
+Create it with `limactl create --name macos27 macos-27.yaml`, start it with
+`limactl start macos27`, then restart once with `limactl stop macos27` and
+`limactl start macos27`. The first boot configures automatic login but still
+shows the login window; the second boot logs in without a password. A one-shot
+`limactl start macos-27.yaml` is deprecated for the same reason.
+
 ## One-time manual prerequisites
 
 macOS 27 removed `profiles install`: the provisioning script stages
