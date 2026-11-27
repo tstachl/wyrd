@@ -25,6 +25,7 @@ use crate::bulk::{AttemptBudget, BulkError, BulkSource, MemoryBulkSource, Sealed
 use crate::control::{
     seal, seal_rotation, CapabilityPayload, Message, SnapshotAnnouncement, TransitionPayload,
 };
+use crate::durable::{AuthorizedCapability, Fact};
 use crate::keys::capability::Capability;
 use crate::keys::{DeviceEncryptionSecret, DeviceIdentitySecret, EpochSecret};
 use crate::membership::test_util::{drive as member_drive, key, Builder};
@@ -414,10 +415,61 @@ pub(crate) fn capability_message_for(
     })
 }
 
+/// Install epoch material the way a committed capability does, without
+/// the legacy control framing (which intake now suppresses). The
+/// transition must already be in the engine's log; the fact is authorized
+/// against that log and committed directly, then the keyring and the
+/// committed-capability projection are rebuilt from durable truth. Keys
+/// install fill-vacant, matching `note_committed_facts`.
+pub(crate) fn seed_capability_in(
+    engine: &mut Engine,
+    device: DeviceId,
+    transition: &MembershipTransition,
+    secrets: Vec<EpochSecret>,
+) {
+    let id = transition.transition_id();
+    let cap = {
+        let log = engine.membership_log();
+        let state = log
+            .state_of(&id)
+            .unwrap_or_else(|| panic!("seed transition {id:?} is observed"));
+        Capability::mint(member_drive(), device, &state, transition, secrets)
+            .expect("device is a member with the registered key")
+    };
+    let authorized =
+        AuthorizedCapability::authorize(cap, member_drive(), engine.membership_log(), &id)
+            .expect("seed capability authorizes");
+    for (index, secret) in authorized.capability().secrets.iter().enumerate() {
+        let epoch = index as u64 + 1;
+        if !engine.epoch_keys.contains_key(&epoch) {
+            engine.add_epoch_key(
+                epoch,
+                Zeroizing::new(secret.control_key(&member_drive(), epoch)),
+            );
+        }
+    }
+    engine
+        .commit_facts(&[Fact::Capability(authorized)])
+        .expect("seed capability commits");
+    engine.resync().expect("resync after seeding");
+}
+
+/// [`seed_capability_in`] for the single-engine fixture.
+pub(crate) fn seed_capability(
+    fixture: &mut Fixture,
+    device: DeviceId,
+    transition: &MembershipTransition,
+    secrets: Vec<EpochSecret>,
+) {
+    seed_capability_in(&mut fixture.engine, device, transition, secrets);
+}
+
 /// Build, sign, and publish a snapshot body to the bulk peer, then
 /// ingest the control plane that makes it pending: the genesis, the
-/// admission transition, the capability carrying `secrets`, and the
-/// announcement bound to the body. Returns the body; its snapshot id is
+/// admission transition, and the announcement bound to the body. The
+/// key material `secrets` is seeded as a durable capability fact,
+/// since the legacy control framing is suppressed. Returns the body;
+/// its snapshot id is
 /// the address every manifest of the scenario must embed (the plan
 /// validates the binding), so callers thread it into `publish_into`.
 /// The transport identities an honest announcement names: the root
@@ -535,12 +587,6 @@ fn intake_with_roots(
     bulk.publish_snapshot(body.snapshot_id(), body.encode());
     bulk.publish_transport(body.encode());
 
-    let cap = capability_message(
-        fixture.recipient,
-        admission.transition_id(),
-        admission.epoch,
-        secrets,
-    );
     let bound = announcement_msg_with(
         &identity_secret(&builder.sk),
         body.snapshot_id(),
@@ -553,11 +599,15 @@ fn intake_with_roots(
     let mail = vec![
         deliver(fixture, 1, &transition_message(genesis)),
         deliver(fixture, 1, &transition_message(admission)),
-        deliver(fixture, admission.epoch, &cap),
         deliver(fixture, admission.epoch, &bound),
     ];
     queue(fixture, mail);
-    assert_eq!(drain(fixture).accepted, 4);
+    assert_eq!(drain(fixture).accepted, 3);
+    // The epoch secrets used to seal the published tree are seeded as a
+    // durable capability fact: the legacy control framing that used to
+    // install them is suppressed, but the plan still reads the keyring.
+    let device = fixture.recipient;
+    seed_capability(fixture, device, admission, secrets);
     body
 }
 

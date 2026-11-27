@@ -15,14 +15,15 @@
 
 use wyrd_format::membership::Admission;
 use wyrd_format::{Change, MembershipTransition};
-use wyrd_sync::control::{CapabilityPayload, Message, TransitionPayload};
+use wyrd_sync::control::{Message, TransitionPayload};
 use wyrd_sync::keys::capability::Capability;
 use wyrd_sync::keys::EpochSecret;
 use wyrd_sync::runtime::{Engine, PublishBudget};
 use wyrd_sync::transport::mailbox::{Disposition, Mailbox, MailboxEnvelope};
 
 use crate::support::{
-    device, drive, scratch_dir, sealed_envelope, sign_transition, signed_transition, Device, Relay,
+    device, drive, rotation_envelope, scratch_dir, sealed_envelope, sign_transition,
+    signed_transition, Device, Relay,
 };
 
 /// The owner's epoch-1 secret (test-side root material, mirroring the
@@ -38,6 +39,7 @@ pub(crate) struct Owner {
     pub(crate) engine: Engine,
     pub(crate) device: Device,
     pub(crate) genesis: MembershipTransition,
+    pub(crate) dir: std::path::PathBuf,
 }
 
 /// Build the [`Owner`] above. Shared with the owner-interface fork
@@ -85,33 +87,75 @@ pub(crate) fn owner() -> Owner {
     )]);
     let report = engine.drain(&mut relay).unwrap();
     assert_eq!(report.accepted, 1, "genesis drains");
+    // The supported delivery path: the owner's self capability is
+    // rotation-framed, signed by the owner identity over the epoch-1
+    // vector, and drained back in. That commits the durable capability
+    // fact authoring needs; the legacy epoch-sealed shape is suppressed
+    // by production intake.
+    let secret = epoch1();
     let cap = Capability::new(
         drive(),
         device.id,
         device.encryption_key,
         genesis.transition_id(),
         1,
-        vec![epoch1()],
+        vec![secret.clone()],
     )
     .unwrap();
-    relay.queue([sealed_envelope(
+    relay.queue([rotation_envelope(
         &device.identity,
         device.id,
-        &epoch1(),
-        1,
-        &Message::Capability(CapabilityPayload {
-            device: device.id,
-            epoch: 1,
-            wrapped: cap.wrap().unwrap().as_bytes().to_vec(),
-        }),
+        &device.encryption_key,
+        &genesis,
+        cap.wrap().unwrap().as_bytes(),
+        &[secret],
     )]);
     let report = engine.drain(&mut relay).unwrap();
-    assert_eq!(report.accepted, 1, "self capability installs epoch 1");
+    assert_eq!(report.accepted, 1, "the self capability installs epoch 1");
+    assert_eq!(engine.held_epochs().unwrap(), vec![1], "epoch 1 is held");
     Owner {
         engine,
         device,
         genesis,
+        dir,
     }
+}
+
+/// The owner fixture's epoch-1 grant is durable, not just volatile:
+/// the rotation delivery committed a capability fact, so a reopened
+/// engine rebuilds the same held epoch from facts alone.
+#[test]
+fn owner_fixture_installs_epoch_one_durably() {
+    let Owner {
+        engine,
+        device,
+        dir,
+        ..
+    } = owner();
+    assert_eq!(engine.held_epochs().unwrap(), vec![1], "epoch 1 is held");
+    drop(engine);
+    let facts = wyrd_sync::durable::DurableStore::open(dir.clone(), drive(), "contracts")
+        .unwrap()
+        .load()
+        .unwrap();
+    assert!(
+        facts.capabilities.iter().any(|cap| cap.up_to_epoch() == 1),
+        "the rotation delivery committed an epoch-1 capability fact"
+    );
+    let reopened = Engine::open(
+        dir,
+        drive(),
+        device.id,
+        "contracts",
+        device.identity.clone(),
+        device.encryption.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        reopened.held_epochs().unwrap(),
+        vec![1],
+        "the durable keyring rebuilds epoch 1"
+    );
 }
 
 /// Admit `newcomer` through the owner engine and join it from the
@@ -339,9 +383,7 @@ fn reader_authored_announcements_commit_no_fact() {
         set_root, MEMBER_SET_CONTEXT, OWNER_SET_CONTEXT, READER_SET_CONTEXT,
     };
     use wyrd_format::{Change, MembershipTransition, SnapshotId};
-    use wyrd_sync::control::{
-        sign_announcement, CapabilityPayload, Message, SnapshotAnnouncement, TransitionPayload,
-    };
+    use wyrd_sync::control::{sign_announcement, Message, SnapshotAnnouncement, TransitionPayload};
     use wyrd_sync::keys::capability::Capability;
     use wyrd_sync::keys::EpochSecret;
 
@@ -416,16 +458,13 @@ fn reader_authored_announcements_commit_no_fact() {
         vec![epoch1.clone()],
     )
     .unwrap();
-    relay.queue([sealed_envelope(
+    relay.queue([rotation_envelope(
         &owner_device.identity,
         owner_device.id,
-        &epoch1,
-        1,
-        &Message::Capability(CapabilityPayload {
-            device: owner_device.id,
-            epoch: 1,
-            wrapped: cap.wrap().unwrap().as_bytes().to_vec(),
-        }),
+        &owner_device.encryption_key,
+        &genesis,
+        cap.wrap().unwrap().as_bytes(),
+        std::slice::from_ref(&epoch1),
     )]);
     let report = engine.drain(&mut relay).unwrap();
     assert_eq!(report.accepted, 1, "self capability installs epoch 1");

@@ -7,8 +7,8 @@ use zeroize::Zeroizing;
 
 use super::engine::{DeferredCause, DeferredWait, DrainReport, Engine, EngineError, PendingEntry};
 use crate::control::{
-    verify_announcement, AnnouncementUpdate, CapabilityPayload, ControlError, ControlMessageId,
-    IngestReport, Message, SealedControl, SnapshotAnnouncement,
+    verify_announcement, AnnouncementUpdate, ControlError, ControlMessageId, IngestReport, Message,
+    SealedControl, SnapshotAnnouncement,
 };
 use crate::control::{RotationDelivery, RotationIngest, ROTATION_VERSION};
 use crate::durable::{AuthorizedCapability, Fact};
@@ -717,7 +717,14 @@ fn message_action(
         // becomes a commit or a deferral; until then no durable record
         // distinguishes consumed from never-recorded (see trust.md).
         Message::KeyRotation(_) => Ok(Action::Suppress),
-        Message::Capability(payload) => Ok(capability_action(engine, id, payload, sender, budget)),
+        // The pre-framing capability shape is sealed under an epoch key
+        // that every member holds. Its outer bindings name the device
+        // and epoch but authenticate nothing about who minted the
+        // secrets, so a member can commit a forged key-bearing fact.
+        // The normative trust contract requires rotation framing, which
+        // carries the owner's signature over the secret vector; no
+        // shipped sender emits this kind. Suppress it like rotation.
+        Message::Capability(_) => Ok(Action::Suppress),
         Message::ReconciliationRequest(payload) => {
             Ok(request_action(engine, id, payload, sender, budget))
         }
@@ -780,80 +787,6 @@ fn request_action(
         Fact::ReconciliationRequestReceived(payload.requester, evidence),
         Fact::ControlMessage(*id),
     ])
-}
-
-fn capability_action(
-    engine: &Engine,
-    id: &ControlMessageId,
-    payload: &CapabilityPayload,
-    sender: DeviceId,
-    budget: &mut IntakeBudget,
-) -> Action {
-    let capability = match WrappedCapability::from_bytes(payload.wrapped.clone())
-        .unwrap(&engine.encryption_secret)
-    {
-        Ok(capability) => capability,
-        Err(_) => return Action::Suppress,
-    };
-    // Redundant-field agreement, mirrored from the control envelope
-    // (T15): the sealed payload's device and epoch are authenticated
-    // delivery metadata and must match the capability they deliver. A
-    // disagreement is tampering or a broken sender — it never heals by
-    // deferring, so suppress memory-only.
-    if payload.device != capability.device || payload.epoch != capability.covered_epoch() {
-        return Action::Suppress;
-    }
-    // One authoritative lookup inside authorize: the transition and
-    // the state it produces are inseparable, so the capability is
-    // checked against exactly its own authorizing history. Unobserved
-    // or pending transitions defer — the history may still arrive or
-    // resolve; terminally invalid or orphaned history, and every other
-    // authorization failure, suppress without a durable capability
-    // fact, so poison is never parked for retry.
-    let transition_id = capability.transition;
-    match AuthorizedCapability::authorize(capability, engine.drive(), &engine.log, &transition_id) {
-        Ok(authorized) => {
-            // Already recorded: the seal nonce mints a fresh message
-            // id per wrap, so envelope dedupe never fires for a
-            // reseal — the committed-capability projection is the
-            // check that turns an identical regrant into a `Duplicate`
-            // with no facts, before the budget charge. A conflicting
-            // value under a recorded key is new information and still
-            // commits; the rotation path never consults this (a carried
-            // transition may be committed while its capability is
-            // still unrecorded, and dropping the delivery would stall
-            // the device on a missing epoch secret).
-            let committed = authorized.capability();
-            if engine
-                .committed_capabilities
-                .get(&(committed.device, committed.transition))
-                .is_some_and(|known| known == committed)
-            {
-                return Action::Duplicate;
-            }
-            // Shed before committing: authorization is spent work, but
-            // the facts are not yet recorded and no view mutated, so
-            // the envelope can still shed cleanly.
-            if !budget.would_admit(sender, 2) {
-                return Action::Shed;
-            }
-            Action::Commit(vec![
-                Fact::Capability(authorized),
-                Fact::ControlMessage(*id),
-            ])
-        }
-        // Unseen or gap-pending history may still arrive or resolve:
-        // hold on the transition with the matching wake rule (exact
-        // for unseen, every-commit for observed-but-blocked).
-        Err(CapabilityError::UnknownTransition(waited)) => {
-            if engine.log.contains(&waited) {
-                Action::Defer(DeferredWait::StatusBlocked(waited))
-            } else {
-                Action::Defer(DeferredWait::Unseen(waited))
-            }
-        }
-        Err(_) => Action::Suppress,
-    }
 }
 
 fn sealed_id(bytes: &[u8]) -> Option<ControlMessageId> {

@@ -4,8 +4,9 @@
 
 use std::collections::HashSet;
 
-use wyrd_format::DeviceId;
-use wyrd_sync::control::{self, Message};
+use wyrd_format::{DeviceEncryptionKey, DeviceId, MembershipTransition};
+use wyrd_sync::control::{self, seal_rotation, Message};
+use wyrd_sync::keys::owner_proof::OwnerProof;
 use wyrd_sync::keys::{DeviceIdentitySecret, EpochSecret};
 use wyrd_sync::transport::mailbox::{
     seal_for_recipient, Delivery, DeliveryId, Disposition, Mailbox, MailboxEnvelope, MailboxError,
@@ -102,4 +103,44 @@ pub(crate) fn sealed_envelope(
     let key = epoch_secret.control_key(&drive, epoch);
     let sealed = control::seal(&key, &drive, epoch, message).unwrap();
     seal_for_recipient(sender, recipient, &sealed.encode()).unwrap()
+}
+
+/// Seal one rotation-framed capability delivery (envelope version
+/// `0x02`) and wrap it for the recipient's mailbox, exactly as a
+/// member peer would. The owner signs the exact secret vector the
+/// wrap carries, bound to the transition and recipient, so intake
+/// can admit the grant the legacy epoch-sealed shape no longer
+/// delivers. The transition rides inside the rotation, so it needs
+/// no epoch key to open; the owner's identity authenticates the
+/// outer mailbox seal.
+pub(crate) fn rotation_envelope(
+    owner: &DeviceIdentitySecret,
+    recipient: DeviceId,
+    encryption_key: &DeviceEncryptionKey,
+    transition: &MembershipTransition,
+    wrapped: &[u8],
+    secrets: &[EpochSecret],
+) -> MailboxEnvelope {
+    let drive = super::signing::drive();
+    let epoch = transition.epoch;
+    let proof = OwnerProof::sign(
+        owner,
+        &drive,
+        &recipient,
+        &transition.transition_id(),
+        epoch,
+        secrets,
+    )
+    .expect("the fixture owner signs its own secret vector");
+    let sealed = seal_rotation(
+        &drive,
+        recipient,
+        encryption_key,
+        epoch,
+        &transition.canonical_bytes(),
+        wrapped,
+        &proof.encode(),
+    )
+    .expect("the fixture rotation seals");
+    seal_for_recipient(owner, recipient, &sealed.encode()).expect("the fixture rotation mails")
 }

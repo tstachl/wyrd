@@ -16,7 +16,7 @@ mod sealed;
 mod signing;
 mod view;
 
-pub(crate) use relay::{sealed_envelope, Relay};
+pub(crate) use relay::{rotation_envelope, sealed_envelope, Relay};
 pub(crate) use rig::{scratch_dir, AnnouncedRoots, Rig};
 pub(crate) use sealed::{seal_flat_drive, Loaded};
 pub(crate) use signing::{

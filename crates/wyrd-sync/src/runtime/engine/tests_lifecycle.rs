@@ -287,6 +287,15 @@ fn routes_publish_from_announcements_and_fetch_over_live_iroh() {
     ];
     queue(&mut fixture, mail);
     assert_eq!(drain(&mut fixture).accepted, 4);
+    // The legacy cap is suppressed; seed the same key material as a
+    // durable fact so the plan derives the manifest/object keys.
+    let device = fixture.recipient;
+    crate::runtime::test_util::seed_capability(
+        &mut fixture,
+        device,
+        &admission,
+        vec![EpochSecret::from_bytes([0x20; 32]), epoch_secret.clone()],
+    );
 
     fixture
         .engine

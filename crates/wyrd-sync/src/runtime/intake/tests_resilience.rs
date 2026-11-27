@@ -1,51 +1,30 @@
 use super::*;
 
-use wyrd_format::membership::Admission;
 use wyrd_format::{BaoRoot, Change, ContentId, MembershipTransition, SnapshotId};
 
-use crate::control::{CapabilityPayload, Message};
-use crate::keys::capability::Capability;
-use crate::keys::{DeviceEncryptionSecret, EpochSecret};
-use crate::membership::test_util::{drive as member_drive, Builder};
-use crate::membership::MembershipLog;
+use crate::control::Message;
+use crate::keys::EpochSecret;
+use crate::membership::test_util::Builder;
 use crate::runtime::test_util::{
     admit_engine, announcement_for, announcement_msg_with, capability_message, deliver,
-    deliver_from, drain, encryption_key, fixture, identity, queue, transition_message,
+    deliver_from, drain, fixture, identity, queue, transition_message,
 };
 use crate::transport::mailbox::MemoryMailbox;
 
 #[test]
 fn pending_holds_are_bounded() {
     let mut fixture = fixture();
-    let device = fixture.recipient;
-    let encryption_sk = DeviceEncryptionSecret::from_bytes([0xE0; 32]).unwrap();
 
-    // A well-formed capability for a transition the engine never
-    // observes: every redelivery defers under a distinct message
-    // id (fresh seal nonces).
-    let (mut builder, genesis) = Builder::genesis(10);
-    let admission = builder.child(vec![Change::Admit(Admission {
-        device,
-        encryption_key: encryption_key(&encryption_sk),
-    })]);
-    let mut scratch = MembershipLog::new(member_drive());
-    scratch.observe(genesis.clone());
-    scratch.observe(admission.clone());
-    let state = scratch
-        .state_of(&admission.transition_id())
-        .expect("admission is valid");
-    let secrets = vec![EpochSecret::from_bytes([0x07; 32]); 2];
-    let capability = Capability::mint(member_drive(), device, &state, &admission, secrets)
-        .expect("device is a member");
-    let wrapped = capability.wrap().expect("wraps").as_bytes().to_vec();
-    let delivery = Message::Capability(CapabilityPayload {
-        device,
-        epoch: 2,
-        wrapped,
-    });
+    // Announcements bound to a transition the engine never observes:
+    // every redelivery defers under a distinct message id (fresh seal
+    // nonces). The legacy capability no longer pends — it suppresses —
+    // so the announcement is the honest hold-bearing message here.
+    let (mut builder, _) = Builder::genesis(10);
+    let child = builder.child(vec![Change::Rotate]);
+    let bound = announcement_for(2, child.transition_id());
     let mut mail = Vec::with_capacity(MAX_PENDING_MESSAGES + 1);
     for _ in 0..=MAX_PENDING_MESSAGES {
-        mail.push(deliver(&fixture, 2, &delivery));
+        mail.push(deliver(&fixture, 2, &bound));
     }
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
@@ -166,19 +145,14 @@ fn commit_failure_resyncs_and_retries() {
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
     let bound = announcement_for(2, admission.transition_id());
-    let cap = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
+    // A second distinct announcement replaces the legacy capability:
+    // both are ordinary fact-bearing messages for the commit-failure
+    // retry, and neither depends on the removed control framing.
+    let other = spam_announcement(&admission, 0);
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
+        deliver(&fixture, 2, &other),
         deliver(&fixture, 2, &bound),
     ];
     queue(&mut fixture, mail);
@@ -217,9 +191,9 @@ fn commit_failure_resyncs_and_retries() {
 
     // Retry after the outage: the failed drain settled nothing, so
     // the relay still holds the whole batch in arrival order — no
-    // redelivery needed. Genesis commits first this time, so the
-    // capability and announcement validate on first sight instead
-    // of deferring. Every effect lands durably exactly once.
+    // redelivery needed. Genesis commits first this time, so both
+    // announcements validate on first sight instead of deferring.
+    // Every effect lands durably exactly once.
     let report = drain(&mut fixture);
     assert_eq!(report.accepted, 4);
     assert_eq!(report.deferred, 0);
@@ -227,8 +201,8 @@ fn commit_failure_resyncs_and_retries() {
     assert_eq!(fixture.engine.pending_count(), 0);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.transitions.len(), 2);
-    assert_eq!(facts.capabilities.len(), 1);
-    assert_eq!(facts.announcements.len(), 1);
+    assert!(facts.capabilities.is_empty());
+    assert_eq!(facts.announcements.len(), 2);
 }
 
 /// A distinct snapshot id for spam announcements: the index in the
@@ -295,19 +269,20 @@ fn sustained_spam_commits_bounded_facts_per_pass_and_converges() {
     }
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    // Six overhead facts plus 509 announcements (1018 facts) reach the
-    // 1024-fact per-pass budget; the remaining 51 stay relay-held for
-    // the next pass — paced, never dropped.
-    assert_eq!(report.accepted, 512);
-    assert_eq!(report.deferred, 51);
-    assert_eq!(report.deferred_shed, 51, "budget shed is shed");
+    // Four overhead facts (the two transitions) plus 510 announcements
+    // (1020 facts) reach the 1024-fact per-pass budget; the legacy cap
+    // suppresses without charging. The remaining 50 stay relay-held
+    // for the next pass — paced, never dropped.
+    assert_eq!(report.accepted, 513);
+    assert_eq!(report.deferred, 50);
+    assert_eq!(report.deferred_shed, 50, "budget shed is shed");
     assert_eq!(report.deferred_unseen, 0);
     assert_eq!(report.deferred_status_blocked, 0);
     let facts = fixture.engine.store.load().expect("loads");
-    assert_eq!(facts.announcements.len(), 509);
+    assert_eq!(facts.announcements.len(), 510);
     // Nothing was lost: the next pass converges everything deferred.
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 51);
+    assert_eq!(report.accepted, 50);
     assert_eq!(report.deferred, 0);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.announcements.len(), 560);
@@ -384,20 +359,12 @@ fn semantic_duplicates_commit_no_facts() {
     let device = fixture.recipient;
     let (mut builder, genesis) = Builder::genesis(10);
     let admission = admit_engine(&mut builder, device);
-    let cap = capability_message(
-        device,
-        admission.transition_id(),
-        2,
-        vec![
-            EpochSecret::from_bytes([0x08; 32]),
-            EpochSecret::from_bytes([0x09; 32]),
-        ],
-    );
     let bound = announcement_for(2, admission.transition_id());
+    let other = spam_announcement(&admission, 0);
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
+        deliver(&fixture, 2, &other),
         deliver(&fixture, 2, &bound),
     ];
     queue(&mut fixture, mail);
@@ -413,7 +380,7 @@ fn semantic_duplicates_commit_no_facts() {
         mail.push(deliver(&fixture, 1, &transition_message(&genesis)));
     }
     for _ in 0..2 {
-        mail.push(deliver(&fixture, 2, &cap));
+        mail.push(deliver(&fixture, 2, &other));
     }
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
@@ -421,18 +388,18 @@ fn semantic_duplicates_commit_no_facts() {
     assert_eq!(report.duplicates, 14);
     let facts = fixture.engine.store.load().expect("loads");
     assert_eq!(facts.transitions.len(), 2);
-    assert_eq!(facts.announcements.len(), 1);
-    assert_eq!(facts.capabilities.len(), 1);
+    assert_eq!(facts.announcements.len(), 2);
+    assert!(facts.capabilities.is_empty());
 }
 
-/// A sustained capability reseal storm: hundreds of fresh seals over
-/// one recorded grant, past the per-sender quota — every one acks as
-/// a duplicate with no fact, because duplicates never charge the
-/// budget. (Named off the "flood" substring so the live-mailbox
-/// serial group in .config/nextest.toml does not sweep up this
-/// MemoryMailbox-only test.)
+/// A sustained legacy-capability reseal storm: hundreds of fresh seals
+/// over one member-minted grant, past the per-sender quota. Every seal
+/// suppresses memory-only with no fact, so the storm cannot grow the
+/// fact log or trip the budget. (Named off the "flood" substring so the
+/// live-mailbox serial group in .config/nextest.toml does not sweep up
+/// this MemoryMailbox-only test.)
 #[test]
-fn sustained_capability_reseal_commits_no_new_facts() {
+fn sustained_legacy_capability_reseals_commit_no_new_facts() {
     let mut fixture = fixture();
     let device = fixture.recipient;
     let (mut builder, genesis) = Builder::genesis(10);
@@ -449,21 +416,20 @@ fn sustained_capability_reseal_commits_no_new_facts() {
     let mail = vec![
         deliver(&fixture, 1, &transition_message(&genesis)),
         deliver(&fixture, 1, &transition_message(&admission)),
-        deliver(&fixture, 2, &cap),
     ];
     queue(&mut fixture, mail);
-    assert_eq!(drain(&mut fixture).accepted, 3);
+    assert_eq!(drain(&mut fixture).accepted, 2);
     // Three hundred reseals from one sender: past the 256-fact
-    // per-sender quota, which binds nothing because no reseal
-    // commits.
+    // per-sender quota, which binds nothing because suppression
+    // charges no facts.
     let mut mail = Vec::with_capacity(300);
     for _ in 0..300 {
         mail.push(deliver(&fixture, 2, &cap));
     }
     queue(&mut fixture, mail);
     let report = drain(&mut fixture);
-    assert_eq!(report.accepted, 0);
-    assert_eq!(report.duplicates, 300);
+    assert_eq!(report.accepted, 300, "every legacy seal suppresses");
+    assert_eq!(report.duplicates, 0);
     let facts = fixture.engine.store.load().expect("loads");
-    assert_eq!(facts.capabilities.len(), 1);
+    assert!(facts.capabilities.is_empty(), "no capability fact installs");
 }

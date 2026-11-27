@@ -10,7 +10,8 @@ use crate::keys::EpochSecret;
 use crate::membership::test_util::{drive as member_drive, Builder};
 use crate::runtime::test_util::{
     admit_engine, capability_message_for, control_key, deliver, drain, encryption_key, fixture,
-    identity, publish_into, queue, transition_message, PublishedSnapshot, TestDir,
+    identity, publish_into, queue, seed_capability_in, transition_message, PublishedSnapshot,
+    TestDir,
 };
 use crate::transport::mailbox::{
     seal_for_recipient, Delivery, DeliveryId, Disposition, Mailbox, MailboxEnvelope, MailboxError,
@@ -33,6 +34,11 @@ pub(super) struct Device {
     pub(super) encryption_sk: DeviceEncryptionSecret,
     pub(super) device: DeviceId,
     pub(super) objects: MemoryObjectStore,
+    /// Epoch material that used to arrive as a legacy capability
+    /// message. The framing is suppressed now, so `drain_side` seeds
+    /// the durable fact once the bound transition lands — the same
+    /// point at which intake used to install it.
+    pub(super) pending_caps: Vec<(wyrd_format::TransitionId, Vec<EpochSecret>)>,
 }
 
 pub(super) struct Pair {
@@ -73,6 +79,7 @@ pub(super) fn open_device(
         encryption_sk,
         device,
         objects: MemoryObjectStore::default(),
+        pending_caps: Vec::new(),
     }
 }
 
@@ -95,7 +102,29 @@ pub(super) fn drain_side(relay: &mut MemoryRelay, device: &mut Device) -> DrainR
         relay,
         owner: device.device,
     };
-    device.engine.drain(&mut mailbox).unwrap()
+    let report = device.engine.drain(&mut mailbox).unwrap();
+    // The control framing no longer carries epoch material. Seed the
+    // fact for every capability whose binding just landed, mirroring
+    // the install that intake used to perform at that same boundary.
+    let ready: Vec<(MembershipTransition, Vec<EpochSecret>)> = device
+        .pending_caps
+        .iter()
+        .filter_map(|(id, secrets)| {
+            device
+                .engine
+                .membership_log()
+                .transition(id)
+                .cloned()
+                .map(|t| (t, secrets.clone()))
+        })
+        .collect();
+    for (transition, secrets) in ready {
+        seed_capability_in(&mut device.engine, device.device, &transition, secrets);
+    }
+    device
+        .pending_caps
+        .retain(|(id, _)| !device.engine.membership_log().contains(id));
+    report
 }
 
 pub(super) fn execute_side(bulk: &mut MemoryBulkSource, device: &mut Device) -> ExecuteReport {
@@ -187,6 +216,21 @@ pub(super) fn scenario() -> (Pair, ScenarioControls, ScenarioContents) {
         device: pair.b.device,
         encryption_key: encryption_key(&pair.b.encryption_sk),
     })]);
+
+    // A holds the epoch-2 and epoch-3 grant, B the epoch-3 grant.
+    // Their caps still ride the relay (suppressed now); the facts are
+    // seeded by `drain_side` once each binding lands.
+    pair.a.pending_caps = vec![
+        (admit_a.transition_id(), vec![secret(0x08), secret(0x09)]),
+        (
+            admit_b.transition_id(),
+            vec![secret(0x08), secret(0x09), secret(0x0A)],
+        ),
+    ];
+    pair.b.pending_caps = vec![(
+        admit_b.transition_id(),
+        vec![secret(0x08), secret(0x09), secret(0x0A)],
+    )];
 
     let a_sk = pair.a.identity_sk.clone();
     let b_sk = pair.b.identity_sk.clone();
@@ -452,6 +496,7 @@ pub(super) fn owner_engine_with_recipient() -> OwnerWorld {
         encryption_sk: member_encryption_sk,
         device: member_device,
         objects: MemoryObjectStore::default(),
+        pending_caps: Vec::new(),
     };
     let _ = engine_sk;
     OwnerWorld {

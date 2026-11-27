@@ -143,6 +143,12 @@ fn build() -> World {
         vec![secret(0x51), secret(0x52), secret(0x53), secret(0x54)],
     );
     push(j_dev, 4, &cap_j);
+    // The framing is suppressed; `drain_side` seeds the same grant as
+    // a durable fact once the joiner's admission lands.
+    j.pending_caps = vec![(
+        admit_j.transition_id(),
+        vec![secret(0x51), secret(0x52), secret(0x53), secret(0x54)],
+    )];
     push(a_dev, 1, &ann0);
     push(b_dev, 1, &ann0);
 
