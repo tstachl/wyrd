@@ -75,8 +75,10 @@ pass "nested signatures fail closed on identity and team"
 
 match 'ditto "$APP" "$STAGE/Wyrd.app"' "$DMG_CODE" \
   || die "the image must stage one Wyrd.app"
+match '/bin/ln -s /Applications "$STAGE/Applications"' "$DMG_CODE" \
+  || die "the image needs an Applications drop target"
 match 'hdiutil create -volname Wyrd -srcfolder "$STAGE"' "$DMG_CODE" \
-  || die "hdiutil must create the image from the staged .app only"
+  || die "hdiutil must create the image from the staged folder only"
 match 'IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX")' "$DMG_CODE" \
   || die "the image needs a directory outside -srcfolder"
 match 'IMAGE="$IMAGE_DIR/Wyrd.dmg"' "$DMG_CODE" \

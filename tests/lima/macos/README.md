@@ -9,8 +9,10 @@ mount cannot be exercised by the Linux FUSE path.
 
 - `macos-27.yaml` — Lima template pinned to macOS 27.2.1 (26B131). Its system
   provisioning is idempotent: it configures automatic login (needed for an
-  Aqua session and the App Group container) and stages a PPPC profile granting
-  Full Disk Access to the responsible processes.
+  Aqua session and the App Group container) from the guest's own
+  `~/password` file, and stages a PPPC profile granting Full Disk Access to
+  the responsible processes. `kcpassword` is regenerated on every pass, so a
+  stale copy cannot silently block auto-login.
 - `run-acceptance.sh` — host half: stage an RC bundle, register the appex and
   domain registrar, create a fresh drive, start the owner, run the guest
   driver, and copy evidence back to the host. `--create-mode app` (default)
