@@ -292,6 +292,7 @@ fn workspace_root() -> PathBuf {
 /// file outside the contracts suite. A new test file must be added
 /// here deliberately; otherwise it is scanned (fail closed). Sorted.
 const TEST_FILE_PINS: &[&str] = &[
+    "crates/wyrd-cli/src/tests_bootstrap.rs",
     "crates/wyrd-cli/src/tests_cli.rs",
     "crates/wyrd-cli/src/tests_credentials.rs",
     "crates/wyrd-cli/src/tests_device.rs",

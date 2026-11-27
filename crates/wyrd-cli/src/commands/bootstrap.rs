@@ -4,7 +4,7 @@
 //! partial run reached. Ready means the socket verified this
 //! session; a registry entry alone never reports ready.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wyrd_credential_store::OsStoreBackend;
@@ -201,24 +201,16 @@ pub(crate) fn bootstrap_store(
         manage_service,
         verify_timeout: Duration::from_secs(30),
     });
-    // Record the drive as store-backed once the daemon accepted
-    // the material (initialized, verified open, registered): the
-    // store item and the on-disk drive agree before the
-    // configuration says so. The write targets the resolved
-    // configuration path — the `--config` override where one was
-    // given, else the drive directory default — so a later run
-    // with the same override resolves the backend it just
-    // adopted. An incomplete run writes nothing — the input files
-    // and the converged store item are the re-run path, never a
-    // half-adopted configuration.
-    if !matches!(report, ProvisionState::ProvisioningIncomplete { .. }) {
-        let config_path = config
-            .as_ref()
-            .map(|loaded| loaded.path.clone())
-            .unwrap_or_else(|| drive_dir.join(DEFAULT_CONFIG_NAME));
-        write_os_store_config(&config_path, &relays, &account)?;
-    }
-    report_bootstrap(report)
+    // The configuration names the resolved path — the `--config`
+    // override where one was given, else the drive directory
+    // default — so a later run with the same override resolves the
+    // backend it just adopted. Whether that write happens at all
+    // depends on the service-context proof below.
+    let config_path = config
+        .as_ref()
+        .map(|loaded| loaded.path.clone())
+        .unwrap_or_else(|| drive_dir.join(DEFAULT_CONFIG_NAME));
+    commit_os_store_backend(report, &config_path, &relays, &account, manage_service)
 }
 
 /// Read one store-bootstrap input from files or the pipe: the
@@ -289,6 +281,61 @@ fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
         )),
     }
 }
+
+/// Whether one provisioning run proved the item is retrievable by
+/// the owner and may record the `os-store` backend.
+///
+/// A managed run records the backend only on `VerifiedAvailable`:
+/// the supervised owner's argv names this account with
+/// `--credential-backend os-store`, and it loads the credential and
+/// opens the keystore before binding its socket. A socket answer is
+/// therefore proof of retrieval from the actual service context —
+/// the only proof the contract accepts. `OsStoreBackend::store`'s
+/// in-process readback proves only that the creating process can
+/// see the item, and GUI-side access never proves service-side
+/// access (`docs/contracts/credential-loading.md`).
+///
+/// `--no-service` has no service context to probe: it keeps its
+/// operator-supervised behavior and records the backend on a
+/// registered-but-unavailable run so later invocations resolve it.
+/// An incomplete run never records anything.
+pub(crate) fn may_record_os_store(manage_service: bool, report: &ProvisionState) -> bool {
+    if matches!(report, ProvisionState::ProvisioningIncomplete { .. }) {
+        return false;
+    }
+    !manage_service || matches!(report, ProvisionState::VerifiedAvailable { .. })
+}
+
+/// Commit the credential backend the run proved, then surface the
+/// report every bootstrap surfaces. A managed run that did not
+/// verify refuses with an account-naming error and leaves the
+/// configuration untouched: a drive must never claim `os-store`
+/// when the owner could not retrieve the item in its own service
+/// context. An incomplete run writes nothing — the input files and
+/// the converged store item are the re-run path, never a
+/// half-adopted configuration.
+pub(crate) fn commit_os_store_backend(
+    report: ProvisionState,
+    config_path: &Path,
+    relays: &[String],
+    account: &str,
+    manage_service: bool,
+) -> Result<(), CliError> {
+    let record = may_record_os_store(manage_service, &report);
+    if !record && manage_service {
+        if let ProvisionState::RegisteredButUnavailable { entry, reason, .. } = &report {
+            return Err(CliError::Usage(format!(
+                "drive {} was not recorded as os-store: the owner did not verify in its service context, so the OS credential-store item for account {account} is not proven retrievable by the owner ({reason}). The item must load with no desktop process alive; nothing was written to the drive configuration.",
+                entry.name
+            )));
+        }
+    }
+    if record {
+        write_os_store_config(config_path, relays, account)?;
+    }
+    report_bootstrap(report)
+}
+
 /// Resolve, then provision (file-backed drives and converged
 /// store-backed re-provisions whose material already loaded):
 /// credentials were already loaded once by the dispatcher for its
