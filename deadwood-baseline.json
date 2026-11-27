@@ -88,6 +88,13 @@
       "file": "crates/wyrd-host/Cargo.toml",
       "name": "libc",
       "message": "dependency `libc` is never referenced by any target of package `wyrd-host`"
+    },
+    {
+      "kind": "unused_dependency",
+      "severity": "deny",
+      "file": "crates/wyrd-view/Cargo.toml",
+      "name": "thiserror",
+      "message": "dependency `thiserror` is never referenced by any target of package `wyrd-view`"
     }
   ]
 }

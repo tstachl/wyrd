@@ -61,9 +61,20 @@ match 'test_only_item = "warn"' "$CONFIG_CODE" \
   || die "test-only items must be advisory"
 pass "noisy finding kinds are advisory"
 
+for ref in \
+    nevent1qqspff9fsfgkfct37t6ka7suu3evy4mrfzyyuv58q73eu95kxuv3f5cpz9mhxue69uhkwunpwdczuap49eehg4ws7eh \
+    nevent1qqs8rcdw5djh7gkqpwd398ch30cepnk4mang0hft8t3ul2ltx9vdlugpz9mhxue69uhkwunpwdczuap49eehg2r8fg6 \
+    nevent1qqs9afm85jal8t0uu5y5uj4p247d4t2y9t8lvrgkg28uzpt5024wytgpz9mhxue69uhkwunpwdczuap49eehgd65n7h \
+    nevent1qqsf2etfj7htscfkpl07s00ypyfugtq5jk8rtm3gpwq4n709try67tspz9mhxue69uhkwunpwdczuap49eehgezumz9; do
+    match "$ref" "$(cat "$CONFIG")" || die "missing issue reference $ref"
+done
+pass "each baseline group has a tracked issue"
+
 count=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(len(d["findings"]))' "$BASELINE") \
   || die "the baseline is not valid JSON"
 [ "$count" -gt 0 ] || die "the baseline records no findings"
+match 'crates/wyrd-view/Cargo.toml' "$(cat "$BASELINE")" \
+  || die "the Linux-only baseline entry must stay"
 pass "baseline parses and records $count findings"
 
 DEVENV_CODE="$(code "$DEVENV")"
