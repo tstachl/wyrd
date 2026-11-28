@@ -905,6 +905,44 @@ fn drive_bootstrap_provisions_a_store_backed_drive_without_a_manager() {
         .expect("the fixture item cleans up");
 }
 
+/// A file-backed bootstrap never records the store backend. The
+/// persisted credential source is the pair of files named on the
+/// command line: no `default.toml` adopts `os-store`, so a later
+/// invocation cannot resolve an account that was never provisioned.
+#[test]
+fn drive_bootstrap_file_backend_never_records_os_store() {
+    let temp = TempDir::new();
+    let drive = temp.0.join("drive");
+    let identity_file = temp.0.join("identity");
+    let passphrase_file = temp.0.join("passphrase");
+    let registry = temp.0.join("drives.json");
+    write_secret(&identity_file, [0x77; 32]);
+    write_secret(&passphrase_file, b"bootstrap-file-pass\n");
+    match command(vec![
+        "drive".into(),
+        drive.display().to_string(),
+        "--identity-file".into(),
+        identity_file.display().to_string(),
+        "--passphrase-file".into(),
+        passphrase_file.display().to_string(),
+        "bootstrap".into(),
+        "--name".into(),
+        "filedemo".into(),
+        "--no-service".into(),
+        "--registry".into(),
+        registry.display().to_string(),
+    ]) {
+        Err(CliError::Usage(reason)) if reason.contains("registered but unavailable") => {}
+        other => panic!("an unmanageable file bootstrap registers the drive: {other:?}"),
+    }
+    assert!(
+        !drive.join("default.toml").exists(),
+        "a file-backed create must not adopt the OS store"
+    );
+    let registry_text = std::fs::read_to_string(&registry).expect("bootstrap registers");
+    assert!(registry_text.contains("filedemo"), "{registry_text}");
+}
+
 /// Store-backed bootstrap honors a `--config` override: a
 /// pre-existing configuration holding only relays is rewritten in
 /// place with the adopted backend, and no `default.toml` appears

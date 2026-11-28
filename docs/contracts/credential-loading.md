@@ -119,7 +119,14 @@ it.)
   provides: validate in memory, write, read back through the
   production reader, record as adopted). Provisioning must not
   report a drive ready where credential storage or owner
-  retrieval has failed.
+  retrieval has failed. A managed drive records its backend only
+  once the supervised owner verifies its socket in the service
+  context with that reference: its argv names the store account,
+  and it loads the credential and opens the keystore before it
+  binds the socket. A GUI-side readback never substitutes for
+  that proof. A managed run that registers the drive but does not
+  verify leaves the configuration untouched and names the account
+  in its refusal.
 - **Replace and delete**: replace under the same commit boundary;
   delete removes the backend item. Revocation of what the secret
   *authorizes* is membership business (`docs/contracts/epochs.md`),

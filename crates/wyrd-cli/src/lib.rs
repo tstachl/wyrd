@@ -981,6 +981,8 @@ mod teardown;
 mod update;
 
 #[cfg(test)]
+mod tests_bootstrap;
+#[cfg(test)]
 mod tests_cli;
 #[cfg(test)]
 mod tests_device;
