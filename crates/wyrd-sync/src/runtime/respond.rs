@@ -72,7 +72,7 @@
 //! stay unanswered and are picked up after unfreezing (the answered
 //! set is volatile and never marks them).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wyrd_format::{DeviceId, SnapshotId, TransitionId};
 
@@ -150,6 +150,11 @@ impl Engine {
             return Ok(AnswerReport::default());
         }
         let rebuilt = self.cached_rebuilt()?;
+        // One scan of the statement list builds the whole lookup, so
+        // a pass over many statements does not rescan every statement
+        // for every answer. Refreshed beside `rebuilt` below whenever
+        // this pass commits something that moves state.
+        let mut newest_held = newest_held_epochs(&rebuilt);
         let mut report = AnswerReport::default();
         // Suffix scan: the received-request bucket is append-only in
         // commit order and rebuilds deterministically, so entries
@@ -215,6 +220,11 @@ impl Engine {
             // sealed sends from the partial pass are already durable.
             if dirty {
                 rebuilt = self.cached_rebuilt()?;
+                // Same snapshot as the comparison above: a statement
+                // that moved state may have admitted a new
+                // requester or a newer self-install, so the hoisted
+                // lookup must move with it.
+                newest_held = newest_held_epochs(&rebuilt);
                 dirty = false;
             }
             let outstanding_t = outstanding_transitions(&rebuilt.runtime, requester);
@@ -254,7 +264,7 @@ impl Engine {
                 mailbox,
                 requester,
                 MAX_RESPONSE_SENDS_PER_STATEMENT,
-                newest_held_epoch(&rebuilt, requester),
+                newest_held.get(requester).copied().unwrap_or(0),
                 budget,
             )?;
             report.sent += sent;
@@ -537,33 +547,144 @@ fn covered_announcements(
         .collect()
 }
 
-/// The recipient's newest evidenced capability install: the max
-/// epoch in the union of every received statement for this
-/// recipient, or 0 when no statement shows anything held. Bounds the scoped send —
+/// The newest evidenced capability install per requester: the max
+/// epoch in the union of that requester's received statements, or
+/// absent when none shows anything held. Bounds the scoped send —
 /// transitions sealed past this epoch are skipped, never retired —
 /// so the sender never spends a send the recipient could not open.
-/// Read it as "no evidenced install, nothing scoped": zero holds
-/// back every transition until a capability install arrives, and a
-/// recipient that never evidences an install (invitation-held keys,
-/// unauthorized rotation deliveries) gets its transitions from the
-/// blind pass instead, indistinguishably for correctness. Union,
-/// not the page being answered: pages carry disjoint class
-/// subsets, so a transition-only page evidences no install while a
-/// sibling capability page does — the per-page read would hold back
-/// every non-tail page and fabricate a stall. Installs are monotone
-/// (never un-proven), so the union stays conservative. The
-/// "scoped nothing" (covered-empty: no outstanding obligations, the
-/// statement closes) and "nothing to send" (outstanding, zero
-/// progress: the UnknownEpoch skip) cases are told apart by 21d's
-/// stall record — the former never stalls, the latter does.
-fn newest_held_epoch(rebuilt: &Rebuilt, recipient: &DeviceId) -> u64 {
-    rebuilt
-        .reconciliation_requests
-        .iter()
-        .filter(|(requester, _)| *requester == *recipient)
-        .flat_map(|(_, evidence)| evidence.capabilities.iter())
-        .filter(|(device, _)| device == recipient)
-        .map(|(_, epoch)| *epoch)
-        .max()
-        .unwrap_or(0)
+/// Read a missing entry as "no evidenced install, nothing scoped":
+/// zero holds back every transition until a capability install
+/// arrives, and a recipient that never evidences an install
+/// (invitation-held keys, unauthorized rotation deliveries) gets its
+/// transitions from the blind pass instead, indistinguishably for
+/// correctness. Union, not the page being answered: pages carry
+/// disjoint class subsets, so a transition-only page evidences no
+/// install while a sibling capability page does — the per-page read
+/// would hold back every non-tail page and fabricate a stall.
+/// Installs are monotone (never un-proven), so the union stays
+/// conservative. The "scoped nothing" (covered-empty: no outstanding
+/// obligations, the statement closes) and "nothing to send"
+/// (outstanding, zero progress: the UnknownEpoch skip) cases are
+/// told apart by 21d's stall record — the former never stalls, the
+/// latter does.
+///
+/// One pass over the statement list builds every entry, instead of
+/// rescanning the whole list once per answered statement. Only a
+/// device's own statements can prove its own installs: a statement
+/// from R about another device's epoch contributes nothing, exactly
+/// as in the per-statement form. Max wins across statements; a
+/// lower (stale) epoch never displaces a higher one.
+fn newest_held_epochs(rebuilt: &Rebuilt) -> BTreeMap<DeviceId, u64> {
+    let mut epochs = BTreeMap::new();
+    for (requester, evidence) in &rebuilt.reconciliation_requests {
+        for (device, epoch) in &evidence.capabilities {
+            if device == requester {
+                let held = epochs.entry(*requester).or_insert(0);
+                if *epoch > *held {
+                    *held = *epoch;
+                }
+            }
+        }
+    }
+    epochs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::durable::Fact;
+    use crate::runtime::test_util::{fixture, identity};
+
+    /// The old per-statement lookup, kept as a test-only reference:
+    /// the hoisted map must agree with it for every requester,
+    /// including requesters whose statements never evidence a
+    /// self-install.
+    fn newest_held_epoch_reference(rebuilt: &Rebuilt, recipient: &DeviceId) -> u64 {
+        rebuilt
+            .reconciliation_requests
+            .iter()
+            .filter(|(requester, _)| *requester == *recipient)
+            .flat_map(|(_, evidence)| evidence.capabilities.iter())
+            .filter(|(device, _)| *device == *recipient)
+            .map(|(_, epoch)| *epoch)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Many statements from several peers: repeated peers with
+    /// ascending and stale self-installs (max wins), statements with
+    /// no self-install at all, and other devices' installs embedded
+    /// in a peer's statement (which must not count for anyone).
+    #[test]
+    fn hoisted_newest_epochs_match_the_per_statement_lookup() {
+        let mut fx = fixture();
+        let peers: Vec<DeviceId> = (0..4).map(|i| identity(0x11 + i).1).collect();
+        let silent = identity(0x2A).1;
+        let mut facts = Vec::new();
+        let mut expected: BTreeMap<DeviceId, u64> = BTreeMap::new();
+        for (i, peer) in peers.iter().enumerate() {
+            for n in 0..12u64 {
+                let mut capabilities = BTreeSet::new();
+                if n % 3 == 0 {
+                    let epoch = (i as u64 + 1) * 10 + n;
+                    capabilities.insert((*peer, epoch));
+                    expected
+                        .entry(*peer)
+                        .and_modify(|held: &mut u64| *held = (*held).max(epoch))
+                        .or_insert(epoch);
+                } else if n % 3 == 1 {
+                    // A stale self-install must never lower the max.
+                    capabilities.insert((*peer, 1));
+                    expected.entry(*peer).or_insert(1);
+                }
+                if n % 2 == 0 {
+                    // Another device's install, stated by this peer:
+                    // it proves nothing about this peer's scoped send.
+                    capabilities.insert((peers[(i + 1) % peers.len()], 900 + n));
+                }
+                facts.push(Fact::ReconciliationRequestReceived(
+                    *peer,
+                    ReconciliationEvidence {
+                        transitions: BTreeSet::new(),
+                        snapshots: BTreeSet::new(),
+                        capabilities,
+                    },
+                ));
+            }
+        }
+        fx.engine.commit_facts(&facts).unwrap();
+        let rebuilt = fx.engine.cached_rebuilt().unwrap();
+        assert_eq!(
+            rebuilt.reconciliation_requests.len(),
+            48,
+            "every statement committed"
+        );
+
+        let hoisted = newest_held_epochs(&rebuilt);
+        let mut seen = BTreeSet::new();
+        for (requester, _) in &rebuilt.reconciliation_requests {
+            seen.insert(*requester);
+            assert_eq!(
+                hoisted.get(requester).copied().unwrap_or(0),
+                newest_held_epoch_reference(&rebuilt, requester),
+                "hoisted map disagrees with the per-statement lookup for {requester}"
+            );
+            assert_eq!(
+                hoisted.get(requester).copied().unwrap_or(0),
+                expected.get(requester).copied().unwrap_or(0),
+                "max self-install expectation failed for {requester}"
+            );
+        }
+        assert_eq!(
+            seen,
+            peers.iter().copied().collect(),
+            "all peers stated their views"
+        );
+        assert_eq!(
+            hoisted.get(&silent).copied().unwrap_or(0),
+            newest_held_epoch_reference(&rebuilt, &silent),
+            "a device that never stated reads zero via both paths"
+        );
+        assert_eq!(hoisted.get(&silent).copied().unwrap_or(0), 0);
+    }
 }

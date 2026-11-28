@@ -136,17 +136,14 @@ impl RuntimeState {
         self.local_objects.iter().copied().collect()
     }
 
-    /// The first manifest entry kind naming one identity, for the
-    /// loss diagnostic. Miss-path only: the walk stats claims
-    /// without touching manifests, and resolves the kind solely
-    /// for identities the store just reported absent — so the
-    /// O(history) scan runs per actual loss, never per pass.
+    /// The manifest entry kind naming one identity, for the loss
+    /// diagnostic. Miss-path only: the walk stats claims without
+    /// touching manifests, and resolves the kind solely for
+    /// identities the store just reported absent. The index is
+    /// built once by `record_manifest` during replay, so a burst of
+    /// misses no longer triggers one full-history scan each.
     pub fn content_kind(&self, id: &ContentId) -> Option<ObjectKind> {
-        self.manifests
-            .values()
-            .flat_map(|record| record.manifest.entries())
-            .find(|entry| entry.content_id == *id)
-            .map(|entry| entry.kind)
+        self.content_kinds.get(id).copied()
     }
 
     /// The durable materialization state projected into the view boundary.
@@ -189,12 +186,44 @@ impl RuntimeState {
     /// body stay pending, missing child manifests stay pending, and
     /// materialized objects that are not yet local remain queued.
     pub fn reconcile(&self) -> RuntimeReconcile {
+        self.reconcile_with_deadline(None).0
+    }
+
+    /// The same projection, but stop walking once the wall-clock
+    /// deadline is spent and report that the result is a prefix.
+    /// The pass executor calls this on its first and every later
+    /// iteration: without a check inside the loops, a large history
+    /// could consume the whole budget before the first `spent` check
+    /// at the end of the pass. A truncated plan is still a valid plan
+    /// for the entries it visited; the rest remain pending in durable
+    /// state and are derived on the next pass after this prefix's
+    /// commits land.
+    pub fn reconcile_with_deadline(
+        &self,
+        deadline: Option<std::time::Instant>,
+    ) -> (RuntimeReconcile, bool) {
+        self.reconcile_inner(|| deadline.is_some_and(|end| std::time::Instant::now() >= end))
+    }
+
+    /// The walk with an injectable expiry predicate. Tests drive a
+    /// deterministic counter here rather than racing a wall clock.
+    pub(crate) fn reconcile_inner<F: Fn() -> bool>(&self, expired: F) -> (RuntimeReconcile, bool) {
+        // An already-spent budget still derives the whole plan: the
+        // executor will attempt nothing, and its pending count must
+        // stay exact. Interrupt only a walk that starts with budget
+        // left and then exhausts it.
+        let interrupt = !expired();
+        let mut truncated = false;
         let mut pending_snapshots = BTreeSet::new();
         let mut pending_snapshot_bodies = BTreeSet::new();
         let mut pending_manifests = BTreeMap::new();
         let mut pending_objects: BTreeMap<ContentId, Vec<PendingObjectFetch>> = BTreeMap::new();
 
         for snapshot in self.announcements.keys() {
+            if interrupt && expired() {
+                truncated = true;
+                break;
+            }
             // Root manifests are the snapshot anchors; child manifests share
             // the snapshot id but do not resolve the announcement on their
             // own.
@@ -208,56 +237,72 @@ impl RuntimeState {
             }
         }
 
-        for record in self.manifests.values() {
-            for child in record.manifest.children() {
-                if !self.manifests.contains_key(&child.manifest) {
-                    pending_manifests
-                        .entry(child.manifest)
-                        .or_insert_with(|| child.clone());
+        if !truncated {
+            for record in self.manifests.values() {
+                if interrupt && expired() {
+                    truncated = true;
+                    break;
                 }
-            }
-
-            for entry in record.manifest.entries() {
-                if self.local_objects.contains(&entry.content_id) {
-                    continue;
-                }
-                // Tree nodes are structural metadata: the closure cannot be
-                // navigated or verified without them, so they are always
-                // wanted. Content-bearing objects follow materialization
-                // policy.
-                let structural = entry.kind == ObjectKind::Tree;
-                if !structural {
-                    let desired = self.materialization(&entry.content_id);
-                    if matches!(desired, MaterializationState::RemoteOnly) {
-                        continue;
+                for child in record.manifest.children() {
+                    if !self.manifests.contains_key(&child.manifest) {
+                        pending_manifests
+                            .entry(child.manifest)
+                            .or_insert_with(|| child.clone());
                     }
                 }
-                // The same entry in several manifests yields one
-                // candidate per distinct representation: identical
-                // (storage, kind, version, epoch) tuples fetch once,
-                // while cross-epoch alternatives all survive for the
-                // fetch layer to choose among.
-                let candidate = PendingObjectFetch {
-                    content_id: entry.content_id,
-                    storage_id: entry.storage_id,
-                    transport: entry.transport,
-                    kind: entry.kind,
-                    version: entry.version,
-                    encryption_epoch: entry.encryption_epoch,
-                    size: entry.size,
-                };
-                let candidates = pending_objects.entry(entry.content_id).or_default();
-                if !candidates.contains(&candidate) {
-                    candidates.push(candidate);
+
+                for entry in record.manifest.entries() {
+                    if interrupt && expired() {
+                        truncated = true;
+                        break;
+                    }
+                    if self.local_objects.contains(&entry.content_id) {
+                        continue;
+                    }
+                    // Tree nodes are structural metadata: the closure
+                    // cannot be navigated or verified without them,
+                    // so they are always wanted. Content-bearing
+                    // objects follow materialization policy.
+                    let structural = entry.kind == ObjectKind::Tree;
+                    if !structural {
+                        let desired = self.materialization(&entry.content_id);
+                        if matches!(desired, MaterializationState::RemoteOnly) {
+                            continue;
+                        }
+                    }
+                    // The same entry in several manifests yields one
+                    // candidate per distinct representation: identical
+                    // (storage, kind, version, epoch) tuples fetch
+                    // once, while cross-epoch alternatives all survive
+                    // for the fetch layer to choose among.
+                    let candidate = PendingObjectFetch {
+                        content_id: entry.content_id,
+                        storage_id: entry.storage_id,
+                        transport: entry.transport,
+                        kind: entry.kind,
+                        version: entry.version,
+                        encryption_epoch: entry.encryption_epoch,
+                        size: entry.size,
+                    };
+                    let candidates = pending_objects.entry(entry.content_id).or_default();
+                    if !candidates.contains(&candidate) {
+                        candidates.push(candidate);
+                    }
+                }
+                if truncated {
+                    break;
                 }
             }
         }
 
-        RuntimeReconcile {
-            pending_snapshots,
-            pending_snapshot_bodies,
-            pending_manifests,
-            pending_objects,
-        }
+        (
+            RuntimeReconcile {
+                pending_snapshots,
+                pending_snapshot_bodies,
+                pending_manifests,
+                pending_objects,
+            },
+            truncated,
+        )
     }
 }

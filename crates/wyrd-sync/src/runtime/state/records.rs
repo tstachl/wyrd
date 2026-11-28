@@ -142,6 +142,16 @@ impl RuntimeState {
             }
         }
 
+        // Build the scrub diagnostic index once, at record time,
+        // instead of rescanning every manifest on each miss. A
+        // content id derives from its kind, so later entries cannot
+        // disagree without changing the id; first recorded wins, as
+        // the old scan's first match did.
+        for entry in record.manifest.entries() {
+            self.content_kinds
+                .entry(entry.content_id)
+                .or_insert(entry.kind);
+        }
         self.manifests.insert(manifest_id, record.clone());
         if record.is_root {
             self.root_manifests_by_snapshot

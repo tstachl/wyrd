@@ -131,7 +131,11 @@ fn execute_inner(
     loop {
         let runtime = &mut rebuilt.runtime;
         let keyring = &rebuilt.keyring;
-        let plan = runtime.reconcile();
+        // The walk itself is deadline-aware: a large history must not
+        // spend the whole budget before the first check below. A
+        // truncated plan is a valid prefix; the untouched tail stays
+        // in durable state for the next pass.
+        let (plan, truncated) = runtime.reconcile_with_deadline(deadline);
         // Items this pass has not yet fulfilled, counted down as work
         // lands: the unfulfilled total covers everything planned and
         // not delivered, whether the run exhausted the plan or stopped
@@ -140,6 +144,12 @@ fn execute_inner(
             + plan.pending_snapshots.len()
             + plan.pending_manifests.len()
             + plan.pending_objects.len();
+        if truncated && spent(deadline) {
+            // At least one manifest was left unvisited; the prefix
+            // cannot prove the plan is empty, so keep the pass awake.
+            report.unfulfilled = remaining + 1;
+            return Ok(report);
+        }
         let mut facts = Vec::new();
         for snapshot in &plan.pending_snapshot_bodies {
             if spent(deadline) {

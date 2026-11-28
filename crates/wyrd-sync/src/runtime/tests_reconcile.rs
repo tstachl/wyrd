@@ -1,7 +1,7 @@
-use super::tests_support::{announced, drive, manifest_id_for, root_manifest};
+use super::tests_support::{announced, drive, manifest_id_for, manifest_record, root_manifest};
 use super::*;
-use std::collections::BTreeSet;
-use wyrd_format::Snapshot;
+use std::collections::{BTreeMap, BTreeSet};
+use wyrd_format::{Manifest, ManifestEntry, ObjectKind, Snapshot, SnapshotId};
 
 #[test]
 fn remote_only_materialization_stays_out_of_the_plan() {
@@ -295,4 +295,120 @@ fn materialization_summary_counts_policies_and_held_objects() {
             local_objects: 1
         }
     );
+}
+
+/// Scrub misses resolve their diagnostic kind from a derived index
+/// built once at record time, not by rescanning every manifest. Many
+/// manifests with distinct kinds must each still answer correctly.
+#[test]
+fn content_kind_comes_from_the_record_time_index() {
+    let mut state = RuntimeState::new(drive());
+    let mut expected = Vec::new();
+    for i in 1..=64u8 {
+        let id = ContentId::from_bytes([i; 32]);
+        let kind = if i % 2 == 0 {
+            ObjectKind::Tree
+        } else {
+            ObjectKind::Chunk
+        };
+        let mut record = manifest_record(i, i, i, i, true);
+        record.manifest = Manifest::new(
+            SnapshotId::from_bytes([i; 32]),
+            vec![ManifestEntry {
+                content_id: id,
+                kind,
+                version: 0,
+                storage_id: StorageId::from_bytes([0xA0; 32]),
+                encryption_epoch: 1,
+                size: 1,
+                transport: BaoRoot::from_bytes([0xB0; 32]),
+            }],
+            vec![],
+        )
+        .unwrap();
+        record.manifest_id = manifest_id_for(&record);
+        assert!(state.record_manifest(record).unwrap());
+        expected.push((id, kind));
+    }
+    for (id, kind) in &expected {
+        assert_eq!(state.content_kind(id), Some(*kind));
+    }
+    assert_eq!(
+        state.content_kind(&ContentId::from_bytes([0xFF; 32])),
+        None,
+        "an unclaimed identity has no diagnostic kind"
+    );
+    assert_eq!(state.content_kinds.len(), expected.len());
+}
+
+/// A spent deadline truncates the walk to a prefix: the pass returns
+/// without visiting the rest of the history, and reports that the
+/// prefix is not proof of an empty plan. An unlimited walk over the
+/// same state still finds every candidate, so the deadline is the
+/// only difference.
+#[test]
+fn reconcile_walk_is_interruptible_and_equivalent_when_unbounded() {
+    const MANIFESTS: u16 = 64;
+    let mut state = RuntimeState::new(drive());
+    for i in 0..MANIFESTS {
+        let [lo, hi] = i.to_le_bytes();
+        let mut id = [0u8; 32];
+        id[0] = lo;
+        id[1] = hi;
+        let content = ContentId::from_bytes(id);
+        let storage = StorageId::from_bytes([0xA0; 32]);
+        let manifest = Manifest::new(
+            SnapshotId::from_bytes(id),
+            vec![ManifestEntry {
+                content_id: content,
+                kind: ObjectKind::Chunk,
+                version: 0,
+                storage_id: storage,
+                encryption_epoch: 1,
+                size: 1,
+                transport: BaoRoot::from_bytes([0xB0; 32]),
+            }],
+            vec![],
+        )
+        .unwrap();
+        let manifest_id = ContentId::derive(ObjectKind::Manifest, &manifest.canonical_bytes());
+        assert!(state
+            .record_manifest(ManifestRecord {
+                is_root: true,
+                manifest_id,
+                representations: BTreeMap::from([(storage, BaoRoot::from_bytes([0xC0; 32]))]),
+                transport: BaoRoot::from_bytes([0xC0; 32]),
+                manifest,
+            })
+            .unwrap());
+        state.set_materialization(content, MaterializationState::Pinned);
+    }
+
+    // Expires mid-walk: the plan is a prefix and the caller is told
+    // it is incomplete, so it never reports an empty pending set.
+    let calls = std::cell::Cell::new(0);
+    let (prefix, truncated) = state.reconcile_inner(|| {
+        calls.set(calls.get() + 1);
+        calls.get() > 5
+    });
+    assert!(truncated, "a budget exhausted inside the walk truncates it");
+    assert!(
+        prefix.pending_objects.len() < MANIFESTS as usize,
+        "the tail stays out of the prefix"
+    );
+
+    // An already-spent budget still derives the whole plan so a pass
+    // that attempts nothing reports an exact pending count. The
+    // never-expiring predicate is the same walk as `reconcile()`.
+    let (spent, not_truncated) = state.reconcile_inner(|| true);
+    assert!(!not_truncated);
+    assert_eq!(spent, state.reconcile(), "the spent budget keeps the count");
+    let (whole, not_truncated) = state.reconcile_inner(|| false);
+    assert!(!not_truncated);
+    assert_eq!(
+        whole,
+        state.reconcile(),
+        "the unlimited wrapper is unchanged"
+    );
+    assert_eq!(whole.pending_objects.len(), MANIFESTS as usize);
 }
