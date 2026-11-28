@@ -172,55 +172,108 @@ pub(crate) fn fsync_parent(path: &Path) -> Result<(), CliError> {
     })
 }
 
-/// Write one credential file: O_NOFOLLOW | O_EXCL | 0600 — never
-/// overwrite, never follow a symlink — then fsync the parent
-/// directory so the new name is durable, not just the bytes.
-/// Presence resolves to a usage error (the desktop's Repair state),
-/// not a silent replace.
+/// A unique scratch sibling per attempt, so a torn run cannot leave a
+/// name that blocks the next provisioning attempt.
 #[cfg(unix)]
-pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+static NEXT_CREDENTIAL_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Write one credential file through a 0600 temp sibling and commit it
+/// with a **no-replace** link. The final path appears only when every
+/// write, fsync and chmod has succeeded, so a failure at any earlier
+/// step leaves no truncated credential behind and a retry starts clean.
+/// Presence of the target is a usage error (the desktop's Repair state),
+/// never a silent replace — `hard_link` is the atomic no-replace gate,
+/// not `rename`, which would overwrite an existing credential.
+/// The commit is injectable so failure-injection tests can exercise the
+/// boundary without a real ENOSPC.
+#[cfg(unix)]
+fn write_new_with(
+    path: &Path,
+    bytes: &[u8],
+    commit: impl FnOnce(&Path, &Path) -> Result<(), CliError>,
+) -> Result<(), CliError> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    if std::fs::symlink_metadata(path).is_ok() {
-        return Err(CliError::Usage(format!(
+    let already_exists = || {
+        CliError::Usage(format!(
             "credential file {} already exists: refusing to overwrite (choose Repair to inspect it)",
             path.display()
-        )));
+        ))
+    };
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(already_exists());
+    }
+    let nonce = NEXT_CREDENTIAL_TEMP.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let temp = path.with_extension(format!("new-tmp-{}-{}", std::process::id(), nonce));
+    // A stale sibling from a killed run must not collide with the
+    // create_new below; a fresh nonce normally makes this a no-op.
+    match std::fs::remove_file(&temp) {
+        Ok(()) => {}
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(CliError::Io {
+                path: temp.clone(),
+                source,
+            });
+        }
     }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_CLOEXEC);
     options.mode(0o600);
-    let mut file = options.open(path).map_err(|source| {
-        if source.kind() == std::io::ErrorKind::AlreadyExists {
-            CliError::Usage(format!(
-                "credential file {} already exists: refusing to overwrite (choose Repair to inspect it)",
-                path.display()
-            ))
-        } else {
-            CliError::Io {
-                path: path.to_path_buf(),
-                source,
-            }
-        }
-    })?;
-    use std::io::Write;
-    file.write_all(bytes).map_err(|source| CliError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    file.sync_all().map_err(|source| CliError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    drop(file);
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|source| {
-        CliError::Io {
-            path: path.to_path_buf(),
+    let outcome = (|| {
+        let mut file = options.open(&temp).map_err(|source| CliError::Io {
+            path: temp.clone(),
             source,
-        }
-    })?;
-    fsync_parent(path)?;
-    Ok(())
+        })?;
+        use std::io::Write;
+        file.write_all(bytes).map_err(|source| CliError::Io {
+            path: temp.clone(),
+            source,
+        })?;
+        file.sync_all().map_err(|source| CliError::Io {
+            path: temp.clone(),
+            source,
+        })?;
+        drop(file);
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)).map_err(
+            |source| CliError::Io {
+                path: temp.clone(),
+                source,
+            },
+        )?;
+        // Order the temp's directory entry before it becomes the
+        // credential name; the commit then orders the final name.
+        fsync_parent(&temp)?;
+        commit(&temp, path)?;
+        fsync_parent(path)
+    })();
+    // The final name is a hard link, so dropping the scratch name
+    // cannot remove the credential. Do it on both paths: a failure
+    // must not strand a temp, and a success must not leave litter.
+    let _ = std::fs::remove_file(&temp);
+    outcome
+}
+
+/// Write one credential file: the no-replace commit is a hard link
+/// from the temp sibling, which fails with `AlreadyExists` if the
+/// target appeared after the presence check.
+#[cfg(unix)]
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+    write_new_with(path, bytes, |temp, path| {
+        std::fs::hard_link(temp, path).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::AlreadyExists {
+                CliError::Usage(format!(
+                    "credential file {} already exists: refusing to overwrite (choose Repair to inspect it)",
+                    path.display()
+                ))
+            } else {
+                CliError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }
+            }
+        })
+    })
 }
 
 /// Overwrite one credential file atomically: write the bytes to a
@@ -584,5 +637,69 @@ mod tests {
                 .as_str(),
             "exactly-12ch"
         );
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod credential_commit_tests {
+    use super::*;
+    use crate::tests_harness::TempDir;
+    use std::os::unix::fs::symlink;
+
+    /// A failure after the temp write is durable must leave neither
+    /// the final credential nor a temp sibling, so the next attempt
+    /// needs no manual cleanup and still refuses to overwrite.
+    #[test]
+    fn write_new_failure_leaves_no_credential_and_retry_succeeds() {
+        let dir = TempDir::new();
+        let path = dir.0.join("identity");
+        let injected = || CliError::Io {
+            path: path.clone(),
+            source: std::io::Error::other("injected commit failure"),
+        };
+        let failure = write_new_with(&path, b"secret", |_, _| Err(injected()));
+        assert!(failure.is_err(), "the injected commit failure propagates");
+        assert!(
+            std::fs::symlink_metadata(&path).is_err(),
+            "no final credential survives a pre-commit failure"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "no scratch sibling survives: {leftovers:?}"
+        );
+
+        write_new(&path, b"secret").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+        assert_eq!(
+            std::fs::read_dir(&dir.0).unwrap().count(),
+            1,
+            "the committed write leaves only the credential name"
+        );
+        // The no-replace commit must not become an overwrite.
+        assert!(write_new(&path, b"other").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    }
+
+    /// A symlink planted at the final name cannot be followed or
+    /// replaced, even if it appears after the presence check: the
+    /// hard-link commit refuses a link that already exists.
+    #[test]
+    fn write_new_refuses_a_planted_symlink_and_keeps_its_target() {
+        let dir = TempDir::new();
+        let target = dir.0.join("target");
+        std::fs::write(&target, b"untouched").unwrap();
+        let path = dir.0.join("identity");
+        symlink(&target, &path).unwrap();
+        assert!(write_new(&path, b"secret").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"untouched");
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 }
