@@ -156,6 +156,12 @@ STALE_ONCE = {STALE_DIR: True}
 # `debug-replace-on-read`, consumed by the next read of that path.
 REPLACE_ON_READ = {}
 
+# A test-only race arm for the post-create lookup: the next `lookup`
+# of an armed path replaces the entry (with the requested kind)
+# before answering, simulating a peer that deletes and recreates the
+# name in the round trip after a terminal create answer.
+REPLACE_ON_LOOKUP = {}
+
 
 def token_for(path):
     if path in STATE:
@@ -163,10 +169,16 @@ def token_for(path):
     return TOKENS.get(path)
 
 
-def rotate_entry(path):
+def rotate_entry(path, kind="file"):
     # The racing peer's delete-plus-recreate, in one step: the path
-    # keeps its name but the entry (token and content) is new.
+    # keeps its name but the entry (token and content) is new. A
+    # `dir` replacement drives the mkdir wrong-kind case.
     if path not in STATE:
+        return
+    if kind == "dir":
+        STATE[path] = {
+            "kind": "dir", "identity": mint_token(), "size": 0, "content": ""
+        }
         return
     replacement = bytes("replacement", "utf-8").hex()
     STATE[path] = {
@@ -265,8 +277,18 @@ def answer(op, params):
             return result_err("NotAFile", "not a file")
         REPLACE_ON_READ[arm_path] = True
         return result_ok({"DebugArmed": {"path": arm_path}})
+    if op == "debug-replace-on-lookup":
+        # Armed before the create: the path exists by the time the
+        # post-create lookup consumes the race.
+        arm_path = (params or {}).get("path", "")
+        if not arm_path:
+            return result_err("NotFound", "no path armed")
+        REPLACE_ON_LOOKUP[arm_path] = (params or {}).get("kind", "file")
+        return result_ok({"DebugArmed": {"path": arm_path}})
     path = (params or {}).get("path", "")
     if op == "lookup":
+        if path in REPLACE_ON_LOOKUP:
+            rotate_entry(path, REPLACE_ON_LOOKUP.pop(path))
         if path in STATE:
             entry = STATE[path]
             return result_ok(

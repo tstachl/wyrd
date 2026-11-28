@@ -1371,6 +1371,72 @@ do {
 }
 
 do {
+    // A torn mkdir reply that actually landed: the adapter re-reads,
+    // sees a directory and reports success. Finder never re-drives
+    // into an AlreadyExists collision and a duplicate folder.
+    let afterID = try store.enumerate(container: .rootContainer).items
+        .first(where: { $0.filename == "drop-after" })!.itemIdentifier
+    let landed = try store.createDirectory(parent: afterID, name: "mkdir-landed")
+    checkEqual(landed.filename, "mkdir-landed", "a landed mkdir reports success")
+    let client = OwnerClient(socketPath: socketPath)
+    let (node, _, _) = try client.lookup(path: "drop-after/mkdir-landed")
+    guard case .dir = node else {
+        print("FAIL: the landed mkdir is not a directory")
+        failures += 1
+        throw HarnessError.socket("no landed directory")
+    }
+} catch {
+    print("FAIL: unconfirmed mkdir reconciliation: \(error)")
+    failures += 1
+}
+
+do {
+    // A peer delete-plus-recreate in the round trip after a terminal
+    // create answer must not show the replacement under our name.
+    // Empty contents skip the commit lookup, so the armed race lands
+    // on the adapter's post-create verification lookup.
+    _ = try store.createDirectory(parent: .rootContainer, name: "race-lookup")
+    let raceID = try store.enumerate(container: .rootContainer).items
+        .first(where: { $0.filename == "race-lookup" })!.itemIdentifier
+    try debugStub(
+        socketPath: socketPath, op: "debug-replace-on-lookup",
+        params: ["path": "race-lookup/peer.txt", "kind": "dir"])
+    do {
+        let item = try store.createFile(
+            parent: raceID, name: "peer.txt", contents: Data())
+        print("FAIL: a replaced create returns the peer's item: \(item.filename)")
+        failures += 1
+    } catch let error as LiveStoreError {
+        if case .temporary = error {
+            check(true, "a replaced create fails temporary")
+        } else {
+            print("FAIL: replaced create reports temporary, got \(error)")
+            failures += 1
+        }
+    }
+    // The mkdir path races against a file replacement too: a wrong
+    // kind must never become a directory item.
+    try debugStub(
+        socketPath: socketPath, op: "debug-replace-on-lookup",
+        params: ["path": "race-lookup/peer-dir", "kind": "file"])
+    do {
+        let item = try store.createDirectory(parent: raceID, name: "peer-dir")
+        print("FAIL: a replaced mkdir returns the peer's item: \(item.filename)")
+        failures += 1
+    } catch let error as LiveStoreError {
+        if case .temporary = error {
+            check(true, "a replaced mkdir fails temporary")
+        } else {
+            print("FAIL: replaced mkdir reports temporary, got \(error)")
+            failures += 1
+        }
+    }
+} catch {
+    print("FAIL: post-create lookup race: \(error)")
+    failures += 1
+}
+
+do {
     // The full content base is checked, not just the size: a
     // same-size edit with different chunks is still stale, and a
     // tampered chunk list is stale too.
