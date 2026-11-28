@@ -19,6 +19,13 @@ mod transitions;
 pub use announcements::{OutboxTotals, ReconciliationCounters};
 pub use materialization::{MaterializationSummary, PendingObjectFetch, RuntimeReconcile};
 
+/// Test-only count of entries visited while building the diagnostic
+/// kind index. It proves the walk happens at record time and never
+/// during a scrub-miss lookup.
+#[cfg(test)]
+pub(super) static KIND_INDEX_VISITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// The delivered-route record for a route-less send: withdrawing a
 /// live route (or sending headless) records that the pair was last
 /// discharged with no route, so the repair quenches instead of

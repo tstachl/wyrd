@@ -145,9 +145,11 @@ fn execute_inner(
             + plan.pending_manifests.len()
             + plan.pending_objects.len();
         if truncated && spent(deadline) {
-            // At least one manifest was left unvisited; the prefix
-            // cannot prove the plan is empty, so keep the pass awake.
-            report.unfulfilled = remaining + 1;
+            // At least one manifest was left unvisited. Keep the
+            // quiet predicate false without overstating a prefix that
+            // already named items: the sentinel only applies when the
+            // prefix itself is empty.
+            report.unfulfilled = remaining.max(1);
             return Ok(report);
         }
         let mut facts = Vec::new();

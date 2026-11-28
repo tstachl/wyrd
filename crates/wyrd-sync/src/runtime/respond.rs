@@ -150,11 +150,11 @@ impl Engine {
             return Ok(AnswerReport::default());
         }
         let rebuilt = self.cached_rebuilt()?;
-        // One scan of the statement list builds the whole lookup, so
-        // a pass over many statements does not rescan every statement
-        // for every answer. Refreshed beside `rebuilt` below whenever
-        // this pass commits something that moves state.
-        let mut newest_held = newest_held_epochs(&rebuilt);
+        // Built lazily on the first statement that actually reaches a
+        // send, then refreshed beside `rebuilt` below. A post-restart
+        // rescan with no state-moving statements pays no scan at all,
+        // as it did before the hoist.
+        let mut newest_held: Option<std::collections::BTreeMap<DeviceId, u64>> = None;
         let mut report = AnswerReport::default();
         // Suffix scan: the received-request bucket is append-only in
         // commit order and rebuilds deterministically, so entries
@@ -222,9 +222,11 @@ impl Engine {
                 rebuilt = self.cached_rebuilt()?;
                 // Same snapshot as the comparison above: a statement
                 // that moved state may have admitted a new
-                // requester or a newer self-install, so the hoisted
-                // lookup must move with it.
-                newest_held = newest_held_epochs(&rebuilt);
+                // requester or a newer self-install, so an already
+                // built lookup must move with it.
+                if newest_held.is_some() {
+                    newest_held = Some(newest_held_epochs(&rebuilt));
+                }
                 dirty = false;
             }
             let outstanding_t = outstanding_transitions(&rebuilt.runtime, requester);
@@ -259,12 +261,21 @@ impl Engine {
             if queued > 0 {
                 dirty = true;
             }
+            let newest = match &newest_held {
+                Some(map) => map.get(requester).copied().unwrap_or(0),
+                None => {
+                    let map = newest_held_epochs(&rebuilt);
+                    let newest = map.get(requester).copied().unwrap_or(0);
+                    newest_held = Some(map);
+                    newest
+                }
+            };
             let sent = super::author::deliver_scoped(
                 self,
                 mailbox,
                 requester,
                 MAX_RESPONSE_SENDS_PER_STATEMENT,
-                newest_held.get(requester).copied().unwrap_or(0),
+                newest,
                 budget,
             )?;
             report.sent += sent;
@@ -574,7 +585,16 @@ fn covered_announcements(
 /// from R about another device's epoch contributes nothing, exactly
 /// as in the per-statement form. Max wins across statements; a
 /// lower (stale) epoch never displaces a higher one.
+/// Test-only visit count for one pass over the statement list.
+#[cfg(test)]
+static EPOCH_SCAN_VISITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn newest_held_epochs(rebuilt: &Rebuilt) -> BTreeMap<DeviceId, u64> {
+    #[cfg(test)]
+    EPOCH_SCAN_VISITS.fetch_add(
+        rebuilt.reconciliation_requests.len(),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     let mut epochs = BTreeMap::new();
     for (requester, evidence) in &rebuilt.reconciliation_requests {
         for (device, epoch) in &evidence.capabilities {
@@ -660,7 +680,13 @@ mod tests {
             "every statement committed"
         );
 
+        EPOCH_SCAN_VISITS.store(0, std::sync::atomic::Ordering::SeqCst);
         let hoisted = newest_held_epochs(&rebuilt);
+        assert_eq!(
+            EPOCH_SCAN_VISITS.load(std::sync::atomic::Ordering::SeqCst),
+            48,
+            "one pass over the statement list, not one per statement"
+        );
         let mut seen = BTreeSet::new();
         for (requester, _) in &rebuilt.reconciliation_requests {
             seen.insert(*requester);

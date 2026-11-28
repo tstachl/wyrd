@@ -244,11 +244,18 @@ impl RuntimeState {
                     break;
                 }
                 for child in record.manifest.children() {
+                    if interrupt && expired() {
+                        truncated = true;
+                        break;
+                    }
                     if !self.manifests.contains_key(&child.manifest) {
                         pending_manifests
                             .entry(child.manifest)
                             .or_insert_with(|| child.clone());
                     }
+                }
+                if truncated {
+                    break;
                 }
 
                 for entry in record.manifest.entries() {

@@ -148,6 +148,8 @@ impl RuntimeState {
         // disagree without changing the id; first recorded wins, as
         // the old scan's first match did.
         for entry in record.manifest.entries() {
+            #[cfg(test)]
+            super::KIND_INDEX_VISITS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.content_kinds
                 .entry(entry.content_id)
                 .or_insert(entry.kind);

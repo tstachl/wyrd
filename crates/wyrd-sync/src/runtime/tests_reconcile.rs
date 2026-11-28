@@ -1,3 +1,4 @@
+use super::state::KIND_INDEX_VISITS;
 use super::tests_support::{announced, drive, manifest_id_for, manifest_record, root_manifest};
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -304,6 +305,7 @@ fn materialization_summary_counts_policies_and_held_objects() {
 fn content_kind_comes_from_the_record_time_index() {
     let mut state = RuntimeState::new(drive());
     let mut expected = Vec::new();
+    KIND_INDEX_VISITS.store(0, std::sync::atomic::Ordering::SeqCst);
     for i in 1..=64u8 {
         let id = ContentId::from_bytes([i; 32]);
         let kind = if i % 2 == 0 {
@@ -330,6 +332,11 @@ fn content_kind_comes_from_the_record_time_index() {
         assert!(state.record_manifest(record).unwrap());
         expected.push((id, kind));
     }
+    assert_eq!(
+        KIND_INDEX_VISITS.load(std::sync::atomic::Ordering::SeqCst),
+        64,
+        "one manifest walk at record time, one entry per manifest"
+    );
     for (id, kind) in &expected {
         assert_eq!(state.content_kind(id), Some(*kind));
     }
@@ -337,6 +344,11 @@ fn content_kind_comes_from_the_record_time_index() {
         state.content_kind(&ContentId::from_bytes([0xFF; 32])),
         None,
         "an unclaimed identity has no diagnostic kind"
+    );
+    assert_eq!(
+        KIND_INDEX_VISITS.load(std::sync::atomic::Ordering::SeqCst),
+        64,
+        "sixty-four lookups add no manifest walk"
     );
     assert_eq!(state.content_kinds.len(), expected.len());
 }
