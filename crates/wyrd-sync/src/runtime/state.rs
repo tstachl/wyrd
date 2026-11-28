@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
-use wyrd_format::{ContentId, DeviceId, DriveId, Snapshot, SnapshotId, TransitionId};
+use wyrd_format::{ContentId, DeviceId, DriveId, ObjectKind, Snapshot, SnapshotId, TransitionId};
 
 use super::{ManifestRecord, MaterializationState};
 use crate::control::{ControlMessageId, SnapshotAnnouncement};
@@ -18,6 +18,13 @@ mod transitions;
 
 pub use announcements::{OutboxTotals, ReconciliationCounters};
 pub use materialization::{MaterializationSummary, PendingObjectFetch, RuntimeReconcile};
+
+/// Test-only count of entries visited while building the diagnostic
+/// kind index. It proves the walk happens at record time and never
+/// during a scrub-miss lookup.
+#[cfg(test)]
+pub(super) static KIND_INDEX_VISITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// The delivered-route record for a route-less send: withdrawing a
 /// live route (or sending headless) records that the pair was last
@@ -43,6 +50,11 @@ pub struct RuntimeState {
     pub(super) snapshot_bodies: BTreeMap<SnapshotId, Snapshot>,
     pub(super) manifests: BTreeMap<ContentId, ManifestRecord>,
     /// Derived indexes rebuilt by replay; never persisted as facts.
+    /// `content_kinds` answers the scrub-miss diagnostic kind in one
+    /// lookup instead of rescanning every manifest entry. Content ids
+    /// derive from the object kind, so a given id has one kind; first
+    /// recorded wins, matching the old scan's first match.
+    pub(super) content_kinds: BTreeMap<ContentId, ObjectKind>,
     pub(super) root_manifests_by_snapshot: BTreeMap<SnapshotId, BTreeSet<ContentId>>,
     pub(super) child_parent_by_manifest: BTreeMap<ContentId, SnapshotId>,
     pub(super) local_objects: BTreeSet<ContentId>,
@@ -173,6 +185,7 @@ impl RuntimeState {
             announcements: BTreeMap::new(),
             snapshot_bodies: BTreeMap::new(),
             manifests: BTreeMap::new(),
+            content_kinds: BTreeMap::new(),
             root_manifests_by_snapshot: BTreeMap::new(),
             child_parent_by_manifest: BTreeMap::new(),
             local_objects: BTreeSet::new(),

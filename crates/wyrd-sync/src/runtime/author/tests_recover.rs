@@ -179,6 +179,15 @@ fn probe_chunk_classifies_recorded_mappings() {
     )
     .unwrap();
     let manifest_id = ContentId::derive(ObjectKind::Manifest, &manifest.canonical_bytes());
+    // Keep the derived diagnostic index consistent with the directly
+    // seeded manifest; production builds it in `record_manifest`.
+    for entry in manifest.entries() {
+        rebuilt
+            .runtime
+            .content_kinds
+            .entry(entry.content_id)
+            .or_insert(entry.kind);
+    }
     rebuilt.runtime.manifests.insert(
         manifest_id,
         ManifestRecord {
