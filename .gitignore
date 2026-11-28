@@ -46,6 +46,10 @@ node_modules/
 # OS
 .DS_Store
 
+# Python bytecode (Harness stub is run as a script, never imported)
+__pycache__/
+*.pyc
+
 # Env
 .env
 

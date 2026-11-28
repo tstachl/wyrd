@@ -157,6 +157,10 @@ extension LiveStore {
     /// Create an empty directory and return its item. `AlreadyExists`
     /// survives as `refused` so the caller renders
     /// `filenameCollision`; every other refusal maps as usual.
+    /// An unconfirmed submit re-reads before retrying: absence lets
+    /// one retry land, a serving directory means the create landed,
+    /// and a different kind or a failed read stays temporary so the
+    /// system re-drives instead of making a duplicate folder.
     func createDirectory(
         parent: NSFileProviderItemIdentifier, name: String,
         cancel: MutationCancel? = nil
@@ -167,12 +171,41 @@ extension LiveStore {
         let parentPath = try containerPath(for: parent, client: client)
         let path = parentPath.isEmpty ? child : "\(parentPath)/\(child)"
         try checkCancel(cancel, what: "mkdir \(path)")
-        do {
-            _ = try client.submit(kind: .mkdir(path: path))
-        } catch let error as OwnerClientError {
-            throw mapMutationError(error, what: "mkdir \(path)")
+        var created = false
+        for _ in 0 ... 1 {
+            try checkCancel(cancel, what: "mkdir \(path)")
+            do {
+                _ = try client.submit(kind: .mkdir(path: path))
+                created = true
+            } catch let error as OwnerClientError {
+                if case .unconfirmed = error {
+                    switch try reconcileMkdir(path: path, client: client) {
+                    case .absent:
+                        continue
+                    case .committed:
+                        created = true
+                    case .superseded, .unknown:
+                        throw LiveStoreError.temporary(
+                            "mkdir \(path) unconfirmed; retry the callback")
+                    }
+                } else {
+                    throw mapMutationError(error, what: "mkdir \(path)")
+                }
+            }
+            if created { break }
+        }
+        guard created else {
+            throw LiveStoreError.temporary("mkdir \(path) never reached a verdict")
         }
         let (node, generation, revision) = try lookupNode(path: path, client: client)
+        // The re-read after a torn reply, and a peer race after a
+        // confirmed reply, can both serve a different kind at this
+        // path. Never build a directory item from a file (or a
+        // conflict): report temporary and let the system re-drive.
+        guard case .dir = node, nodeIdentity(node) != nil else {
+            throw LiveStoreError.temporary(
+                "created \(path) is no longer a directory")
+        }
         return try buildItem(node: node, path: path, parent: parent, generation: generation, revision: revision)
     }
 
@@ -264,8 +297,17 @@ extension LiveStore {
         // record the identifier now so a follow-up lookup verifies
         // without a walk.
         let (node, generation, revision) = try lookupNode(path: path, client: client)
-        guard let token = nodeIdentity(node) else {
-            throw LiveStoreError.sync("created entry reports no token")
+        // A peer delete-plus-recreate in the round trip after the
+        // create answer can serve a different kind at this path. Bind
+        // the item to what we created, not to whatever now occupies
+        // the path; an unproven lookup is a race, so fail temporary
+        // and let the system re-drive. The `Created` outcome carries
+        // no entry token on this wire (`OwnerFileIdentity` is size,
+        // executable and chunks), so kind plus a token is the whole
+        // available verification here.
+        guard case .file = node, let token = nodeIdentity(node) else {
+            throw LiveStoreError.temporary(
+                "created \(path) is no longer a file")
         }
         let identifier = NSFileProviderItemIdentifier(
             WyrdItemIdentifier.stableID(driveHex: driveHex, identityHex: token))
@@ -527,6 +569,26 @@ extension LiveStore {
     }
 
     // MARK: - Reconciliation
+
+    /// Re-read after an unconfirmed mkdir. Unlike a file create, a
+    /// directory at the path is the requested result regardless of
+    /// which create landed it, so a serving directory proves enough
+    /// to report success. A different kind or a failed read proves
+    /// nothing and stays temporary; absence permits one safe retry.
+    func reconcileMkdir(path: String, client: OwnerClient) throws -> MutationReconcile {
+        do {
+            let (node, _, _) = try client.lookup(path: path)
+            guard case .dir = node, nodeIdentity(node) != nil else {
+                return .superseded("mkdir target is not a directory")
+            }
+            return .committed
+        } catch let error as OwnerClientError {
+            if case .refused(let refusal) = error, refusal.code == "NotFound" {
+                return .absent
+            }
+            return .unknown("re-read failed: \(error)")
+        }
+    }
 
     /// Re-read after an unconfirmed create: absence proves the
     /// create did not land and one retry is safe. A serving entry
