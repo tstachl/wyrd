@@ -191,6 +191,7 @@ fn write_new_with(
     path: &Path,
     bytes: &[u8],
     commit: impl FnOnce(&Path, &Path) -> Result<(), CliError>,
+    sync_final: impl FnOnce(&Path) -> Result<(), CliError>,
 ) -> Result<(), CliError> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let already_exists = || {
@@ -220,6 +221,7 @@ fn write_new_with(
     options.write(true).create_new(true);
     OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_CLOEXEC);
     options.mode(0o600);
+    let mut published = false;
     let outcome = (|| {
         let mut file = options.open(&temp).map_err(|source| CliError::Io {
             path: temp.clone(),
@@ -245,12 +247,20 @@ fn write_new_with(
         // credential name; the commit then orders the final name.
         fsync_parent(&temp)?;
         commit(&temp, path)?;
-        fsync_parent(path)
+        published = true;
+        sync_final(path)
     })();
     // The final name is a hard link, so dropping the scratch name
     // cannot remove the credential. Do it on both paths: a failure
     // must not strand a temp, and a success must not leave litter.
     let _ = std::fs::remove_file(&temp);
+    if outcome.is_err() && published {
+        // The link we just made is the only thing at the final name.
+        // A failure after publication must not leave a half-committed
+        // credential for the caller to roll back only half of.
+        let _ = std::fs::remove_file(path);
+        let _ = fsync_parent(path);
+    }
     outcome
 }
 
@@ -259,8 +269,11 @@ fn write_new_with(
 /// target appeared after the presence check.
 #[cfg(unix)]
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
-    write_new_with(path, bytes, |temp, path| {
-        std::fs::hard_link(temp, path).map_err(|source| {
+    write_new_with(
+        path,
+        bytes,
+        |temp, path| {
+            std::fs::hard_link(temp, path).map_err(|source| {
             if source.kind() == std::io::ErrorKind::AlreadyExists {
                 CliError::Usage(format!(
                     "credential file {} already exists: refusing to overwrite (choose Repair to inspect it)",
@@ -273,7 +286,9 @@ pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
                 }
             }
         })
-    })
+        },
+        fsync_parent,
+    )
 }
 
 /// Overwrite one credential file atomically: write the bytes to a
@@ -658,7 +673,7 @@ mod credential_commit_tests {
             path: path.clone(),
             source: std::io::Error::other("injected commit failure"),
         };
-        let failure = write_new_with(&path, b"secret", |_, _| Err(injected()));
+        let failure = write_new_with(&path, b"secret", |_, _| Err(injected()), fsync_parent);
         assert!(failure.is_err(), "the injected commit failure propagates");
         assert!(
             std::fs::symlink_metadata(&path).is_err(),
@@ -682,6 +697,43 @@ mod credential_commit_tests {
         );
         // The no-replace commit must not become an overwrite.
         assert!(write_new(&path, b"other").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"secret");
+    }
+
+    /// A failure after publication (the final-name fsync) must also
+    /// remove the final name, so the caller cannot roll back only the
+    /// identity and strand a passphrase pointing at nothing.
+    #[test]
+    fn write_new_post_commit_failure_removes_the_final_name() {
+        let dir = TempDir::new();
+        let path = dir.0.join("identity");
+        let failure = write_new_with(
+            &path,
+            b"secret",
+            |temp, target| {
+                std::fs::hard_link(temp, target).map_err(|source| CliError::Io {
+                    path: target.to_path_buf(),
+                    source,
+                })
+            },
+            |target| {
+                Err(CliError::Io {
+                    path: target.to_path_buf(),
+                    source: std::io::Error::other("injected parent fsync failure"),
+                })
+            },
+        );
+        assert!(failure.is_err(), "the post-commit fsync failure propagates");
+        assert!(
+            std::fs::symlink_metadata(&path).is_err(),
+            "no final credential survives a post-commit failure"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir.0).unwrap().count(),
+            0,
+            "no scratch sibling"
+        );
+        write_new(&path, b"secret").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"secret");
     }
 
