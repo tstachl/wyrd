@@ -83,9 +83,17 @@ match "trap 'rm -rf" "$UNINSTALL_CODE" \
   || die "the temporary helper directory must be cleaned on failure"
 match 'could not enumerate domains' "$REMOVER_CODE" \
   || die "a failed domain read must not report success"
+match 'for pass in 1...maxPasses' "$REMOVER_CODE" \
+  || die "the remover must re-read until empty or the bound is spent"
+match 'Thread.sleep' "$REMOVER_CODE" \
+  || die "a settle delay is needed for fileproviderd propagation"
+match 'still registered after' "$REMOVER_CODE" \
+  || die "bound exhaustion must fail instead of claiming a clean reset"
+match 'failures > 0' "$REMOVER_CODE" \
+  || die "a removal failure must be counted on its own pass"
 match 'APPLE_IDENTITY' "$(code "$BUILDER")" \
   || die "the builder must use the SecretSpec signing identity"
-pass "domain removal is supervised and fails closed"
+pass "domain removal is supervised, re-read and fails closed"
 
 match 'NSFileProviderManager.remove' "$REMOVER_CODE" \
   || die "the remover helper does not remove domains"
