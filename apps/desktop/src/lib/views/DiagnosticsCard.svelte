@@ -126,7 +126,7 @@ them never suppresses a default-visible error. -->
       outcome = {
         ok: true,
         detail:
-          "Saved. This drive's owner uses the new level for subsequent operations. Other drives use it when they next start.",
+          "Saved. This drive's owner uses the new level for events emitted from now on. Other drives use it when they next start.",
       };
     } catch (failure: unknown) {
       controlChecked = level === "detailed";
@@ -154,8 +154,9 @@ them never suppresses a default-visible error. -->
       </InfoHint>
     </Card.Title>
     <Card.Description>
-      Detailed records help explain a failed operation. They apply to subsequent operations, not to
-      work already in flight. Default error reporting keeps working when this is off.
+      Detailed records help explain a failed operation. On this app's workers they apply to events
+      emitted from the moment the level is applied, including work that started earlier. Default
+      error reporting keeps working when this is off.
     </Card.Description>
   </Card.Header>
   <Card.Content class="flex flex-col gap-3">

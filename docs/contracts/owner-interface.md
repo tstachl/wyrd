@@ -391,13 +391,15 @@ current level changes nothing.
 This is configuration, not a mutation or a policy operation: it enters
 neither the mutation queue nor the policy executor, commits no durable
 fact, changes no snapshot, and touches no store state. It governs how
-much the owner records locally for subsequent operations; work already
-in flight keeps the level it started under. The setting is persisted in
-`settings.json` by the settings backend; the owner applies the
-persisted level in memory on start, and this operation delivers changes
-to a running owner. A restarted owner therefore runs at the persisted
-level, never at a remembered live override. Disabling takes effect on
-subsequent operations.
+much the owner records locally from the moment its log filter reloads.
+A Rust worker uses one process-wide filter, so a live change reaches
+every event emitted after the reload, including events from work that
+started earlier. The setting is persisted in `settings.json` by the
+settings backend; the owner applies the persisted level in memory on
+start, and this operation delivers changes to a running owner. A
+restarted owner therefore runs at the persisted level, never at a
+remembered live override. Disabling takes effect for events emitted
+after the change.
 
 Only the level crosses this interface. Diagnostics records, file
 contents, file names, identities, content ids and credentials never do
@@ -411,10 +413,10 @@ the closed string value `default` or `detailed`. `diagnostics-status`
 takes no parameters. Both answer with `{"level": "..."}` naming the
 level as the owner reads it back, never an inference from silence.
 The owner writes the setting through the restricted settings writer,
-publishes the read-only app-group mirror, then applies the value to
-subsequent operations and reloads its local log filter. A restarted
-owner starts at the persisted level, never at a remembered live
-override.
+publishes the read-only app-group mirror, then reloads its process-wide
+local log filter, which governs every event emitted from that point on.
+A restarted owner starts at the persisted level, never at a remembered
+live override.
 
 Four refusals stay distinct. `InvalidDiagnosticLevel` names an
 unknown level value without coercing it; `Malformed` covers a bad

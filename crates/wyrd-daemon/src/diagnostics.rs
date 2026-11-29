@@ -6,8 +6,10 @@
 //! once cell. The authoritative setting is still `settings.json`:
 //! this module reads it at startup and writes it through the same
 //! restricted transaction as every other settings edit. The in-memory
-//! value only governs *subsequent* operations; work already in
-//! flight keeps what it started under.
+//! value is what [`DiagnosticsController::level`] reports after a committed change and
+//! an accepted filter reload. The filter it notifies is process-wide:
+//! a live change governs every event emitted after the reload,
+//! including events from work that started earlier.
 //!
 //! Nothing here is a protocol identity, and nothing here is sent on
 //! the wire. The session id is a random, ephemeral correlation tag
@@ -135,7 +137,8 @@ impl DiagnosticsController {
         }
     }
 
-    /// The level subsequent operations start under.
+    /// The level `diagnostics-status` reports. It changes only after a
+    /// committed settings write and an accepted filter reload.
     pub fn level(&self) -> DiagnosticLevel {
         // The only writer stores `as_u8` of the closed enum.
         from_u8(self.level.load(Ordering::Acquire))

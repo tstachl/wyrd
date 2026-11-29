@@ -596,4 +596,46 @@ mod owner_diagnostics_tests {
         );
         assert!(content.contains("visible after detailed mode"), "{content}");
     }
+
+    /// A live change reaches work that was already in flight. The
+    /// worker starts under `default`, the main thread reloads the
+    /// process-wide filter while the worker is paused, then the same
+    /// operation emits its tail event. This pins the semantics named
+    /// in `docs/contracts/trust.md` T20 and `owner-interface.md`: the
+    /// Rust filter governs every event after the reload, including
+    /// events from an operation that started earlier. Channels make
+    /// the ordering deterministic, so no sleep is involved.
+    #[test]
+    fn a_live_change_reaches_work_that_started_earlier() {
+        let dir = scratch("in-flight");
+        let log = dir.join("owner.log");
+        let writer = OwnerLogWriter::new(&log).expect("writer");
+        let (subscriber, handle) = build_owner_subscriber(DiagnosticLevel::Default, Some(writer));
+        let dispatch = tracing::dispatcher::Dispatch::new(subscriber);
+
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            let dispatch = dispatch.clone();
+            tracing::dispatcher::with_default(&dispatch, || {
+                // The operation starts under the level it was given.
+                tracing::debug!(target: "wyrd", "in-flight start marker");
+                started_tx.send(()).expect("signal start");
+                resume_rx.recv().expect("resume");
+                // Still the same operation, after the live change.
+                tracing::debug!(target: "wyrd", "in-flight tail marker");
+            });
+        });
+
+        started_rx.recv().expect("worker started");
+        handle
+            .modify(|filter| *filter = log_filter(DiagnosticLevel::Detailed))
+            .expect("reload");
+        resume_tx.send(()).expect("resume worker");
+        worker.join().expect("worker");
+
+        let content = fs::read_to_string(&log).expect("log content");
+        assert!(!content.contains("in-flight start marker"), "{content}");
+        assert!(content.contains("in-flight tail marker"), "{content}");
+    }
 }

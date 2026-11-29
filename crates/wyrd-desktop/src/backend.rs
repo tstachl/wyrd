@@ -241,8 +241,8 @@ impl DesktopBackend {
 
     /// Set the application-wide diagnostics level on this owner and
     /// read it back over the same connection. The owner persists the
-    /// setting, publishes the File Provider mirror, and applies the
-    /// level to subsequent operations; the read-back confirms the
+    /// setting, publishes the File Provider mirror, and reloads its
+    /// process-wide log filter; the read-back confirms the
     /// value the owner actually applied before the shell reports
     /// success. This is configuration, not a mutation — it enters
     /// neither the mutation queue nor the policy executor.
