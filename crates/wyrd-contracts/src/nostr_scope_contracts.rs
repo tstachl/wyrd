@@ -230,4 +230,62 @@ mod policy_tests {
             "unreadable file must surface: {violations:?}"
         );
     }
+
+    /// The architecture router must point at the contract, not become
+    /// an alternative architecture. `docs/contracts/trust.md` owns the
+    /// Nostr boundary; `architecture.md` links to it and names the
+    /// control-plane role. The manifest carries the same NIP features,
+    /// so the sentence cannot drift away from what the build declares.
+    #[test]
+    fn the_nostr_boundary_is_stated_in_the_contract_not_the_router() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let architecture =
+            fs::read_to_string(root.join("docs/architecture.md")).expect("architecture.md reads");
+        let trust =
+            fs::read_to_string(root.join("docs/contracts/trust.md")).expect("trust.md reads");
+        let manifest = fs::read_to_string(root.join("Cargo.toml")).expect("Cargo.toml reads");
+
+        // The withdrawn router claim must not return in any form.
+        for stale in [
+            "Nostr is identity and signatures only",
+            "No Nostr event formats",
+        ] {
+            assert!(
+                !architecture.contains(stale),
+                "architecture.md must not restate a withdrawn Nostr boundary: {stale}"
+            );
+        }
+
+        // The canonical statement stays in the normative contract.
+        assert!(
+            trust.contains("Nostr provides identity and asynchronous authenticated messaging"),
+            "trust.md owns the governing Nostr boundary"
+        );
+        assert!(
+            trust.contains("NIP-59 gift wrap"),
+            "trust.md owns the control-plane wire format"
+        );
+
+        // The router line names the transport role, keeps object
+        // encryption out of it, and points at the canonical home.
+        let boundary = architecture
+            .lines()
+            .find(|line| line.contains("NIP-44 and NIP-59"))
+            .expect("the router states the Nostr transport role");
+        assert!(
+            boundary.contains("contracts/trust.md"),
+            "the router points at the canonical Nostr boundary"
+        );
+        assert!(
+            boundary.contains("not object encryption"),
+            "the router keeps object encryption out of the Nostr boundary"
+        );
+
+        // The prose matches the declared build: the workspace carries
+        // the two control-plane NIP features the sentence names.
+        assert!(
+            manifest.contains("nip44") && manifest.contains("nip59"),
+            "the control-plane claim matches the declared Nostr features"
+        );
+    }
 }
