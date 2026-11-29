@@ -21,7 +21,7 @@ elif [[ -f "$SCRIPT_DIR/e2e-guard.sh" ]]; then
 else
   echo "  FAIL: e2e-guard.sh in neither checkout nor baked layout" >&2; exit 2
 fi
-e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/alpha-gate-entry.sh" \
+e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/guest-contract-entry.sh" \
   || { echo "  FAIL: unwrapped leg invocation refused" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/alpha-common.sh"

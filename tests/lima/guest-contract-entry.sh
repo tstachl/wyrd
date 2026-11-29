@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/lima/alpha-gate-entry.sh — gate-task entry for the wyrd-alpha leg.
+# tests/lima/guest-contract-entry.sh — gate-task entry for the guest-contract leg.
 #
 # The host built the peer-o image from this revision, provisioned one Incus
 # guest, booted it and waited. This entry reads the provision data (never
@@ -31,25 +31,25 @@ if [[ "${1:-}" == "--fresh" ]]; then
     case "$1" in
       --step)
         ONLY_STEP="${2:-}"
-        [[ -n "$ONLY_STEP" ]] || { echo "usage: alpha-gate-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2; exit 2; }
+        [[ -n "$ONLY_STEP" ]] || { echo "usage: guest-contract-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2; exit 2; }
         shift 2
         ;;
       --host-leg) HOST_LEG=1; shift ;;
-      *) echo "usage: alpha-gate-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2; exit 2 ;;
+      *) echo "usage: guest-contract-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2; exit 2 ;;
     esac
   done
 else
-  echo "usage: alpha-gate-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2
+  echo "usage: guest-contract-entry.sh --fresh [--step N[,N...]] [--host-leg]" >&2
   exit 2
 fi
-command -v flock >/dev/null || { echo "alpha-gate-entry.sh: flock is not on PATH" >&2; exit 1; }
-command -v jq >/dev/null || { echo "alpha-gate-entry.sh: jq is not on PATH" >&2; exit 1; }
-command -v timeout >/dev/null || { echo "alpha-gate-entry.sh: timeout is not on PATH" >&2; exit 1; }
+command -v flock >/dev/null || { echo "guest-contract-entry.sh: flock is not on PATH" >&2; exit 1; }
+command -v jq >/dev/null || { echo "guest-contract-entry.sh: jq is not on PATH" >&2; exit 1; }
+command -v timeout >/dev/null || { echo "guest-contract-entry.sh: timeout is not on PATH" >&2; exit 1; }
 
-PROVISION_DIR="${GATE_TASK_PROVISION_DIR:?alpha-gate-entry.sh: GATE_TASK_PROVISION_DIR is not set}"
-[ -d "$PROVISION_DIR" ] || { echo "alpha-gate-entry.sh: provision dir is missing" >&2; exit 1; }
-GUEST_BIN="${GATE_GUEST_BIN:?alpha-gate-entry.sh: GATE_GUEST_BIN is not set (host must publish the guest transport)}"
-[ -x "$GUEST_BIN" ] || { echo "alpha-gate-entry.sh: guest transport is not executable: $GUEST_BIN" >&2; exit 1; }
+PROVISION_DIR="${GATE_TASK_PROVISION_DIR:?guest-contract-entry.sh: GATE_TASK_PROVISION_DIR is not set}"
+[ -d "$PROVISION_DIR" ] || { echo "guest-contract-entry.sh: provision dir is missing" >&2; exit 1; }
+GUEST_BIN="${GATE_GUEST_BIN:?guest-contract-entry.sh: GATE_GUEST_BIN is not set (host must publish the guest transport)}"
+[ -x "$GUEST_BIN" ] || { echo "guest-contract-entry.sh: guest transport is not executable: $GUEST_BIN" >&2; exit 1; }
 # Elevation for the host-owned transport: the unit runs as the build user
 # while the daemon socket is root-only, so the caller elevates with -n.
 entry_sudo_bin() {
@@ -57,44 +57,44 @@ entry_sudo_bin() {
 }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REV="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "staged-tree (rev in task run record)")"
-echo "alpha-gate-entry.sh: revision under test: $REV"
+echo "guest-contract-entry.sh: revision under test: $REV"
 
 policy() { # <name>
   local file="$PROVISION_DIR/$1" value=""
-  [ -f "$file" ] || { echo "alpha-gate-entry.sh: provision datum is missing: $1" >&2; return 1; }
+  [ -f "$file" ] || { echo "guest-contract-entry.sh: provision datum is missing: $1" >&2; return 1; }
   value="$(cat "$file")"
-  [ -n "$value" ] || { echo "alpha-gate-entry.sh: provision datum is empty: $1" >&2; return 1; }
+  [ -n "$value" ] || { echo "guest-contract-entry.sh: provision datum is empty: $1" >&2; return 1; }
   printf '%s' "$value"
 }
 
 STATE_DIR="$(policy state-dir)" || exit 1
 LOCK_FILE="$(policy lock-file)" || exit 1
 RUN="$STATE_DIR/run"
-[ -d "$RUN" ] || { echo "alpha-gate-entry.sh: run tree is missing at $RUN (host provisions it)" >&2; exit 1; }
+[ -d "$RUN" ] || { echo "guest-contract-entry.sh: run tree is missing at $RUN (host provisions it)" >&2; exit 1; }
 
 # One guest. Its address comes from the validated image manifest the host
 # published, never from a derived subnet or a hardcoded role table. The
 # agent addresses the guest by the same role; the IP is the run-record proof
 # that the peer-o image was provisioned.
 MANIFESTS_DIR="$PROVISION_DIR/manifests"
-[ -d "$MANIFESTS_DIR" ] || { echo "alpha-gate-entry.sh: provision manifests are missing at $MANIFESTS_DIR" >&2; exit 1; }
+[ -d "$MANIFESTS_DIR" ] || { echo "guest-contract-entry.sh: provision manifests are missing at $MANIFESTS_DIR" >&2; exit 1; }
 GUEST_ROLE="peer-o"
 GUEST_IP=""
 for m in "$MANIFESTS_DIR"/*.json; do
-  [ -f "$m" ] || { echo "alpha-gate-entry.sh: no image manifests in $MANIFESTS_DIR" >&2; exit 1; }
+  [ -f "$m" ] || { echo "guest-contract-entry.sh: no image manifests in $MANIFESTS_DIR" >&2; exit 1; }
   role="$(jq -r '.role // empty' "$m" 2>/dev/null || true)"
   ip="$(jq -r '.ip // empty' "$m" 2>/dev/null || true)"
-  [[ "$role" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "alpha-gate-entry.sh: manifest role out of bounds in $m" >&2; exit 1; }
-  [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/24$ ]] || { echo "alpha-gate-entry.sh: manifest ip out of bounds in $m: $ip" >&2; exit 1; }
+  [[ "$role" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || { echo "guest-contract-entry.sh: manifest role out of bounds in $m" >&2; exit 1; }
+  [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/24$ ]] || { echo "guest-contract-entry.sh: manifest ip out of bounds in $m: $ip" >&2; exit 1; }
   ip="${ip%/*}"
   _o1="${ip%%.*}"; _rest="${ip#*.}"; _o2="${_rest%%.*}"; _rest="${_rest#*.}"; _o3="${_rest%%.*}"; _o4="${ip##*.}"
   for _o in "$_o1" "$_o2" "$_o3" "$_o4"; do
-    [ "$_o" -le 255 ] || { echo "alpha-gate-entry.sh: manifest ip octet out of bounds in $m: $ip" >&2; exit 1; }
+    [ "$_o" -le 255 ] || { echo "guest-contract-entry.sh: manifest ip octet out of bounds in $m: $ip" >&2; exit 1; }
   done
   unset _o1 _o2 _o3 _o4 _o _rest
   if [ "$role" = "$GUEST_ROLE" ]; then GUEST_IP="$ip"; fi
 done
-[ -n "$GUEST_IP" ] || { echo "alpha-gate-entry.sh: manifests name no $GUEST_ROLE role" >&2; exit 1; }
+[ -n "$GUEST_IP" ] || { echo "guest-contract-entry.sh: manifests name no $GUEST_ROLE role" >&2; exit 1; }
 
 # In-image binaries: the peer-o image carries wyrd, nak and the developer
 # host (plus nostr-rs-relay for the in-guest relay). Stable NixOS paths, same
@@ -115,7 +115,7 @@ for _ in $(seq 1 60); do
   if flock -n 9 2>/dev/null; then acquired=1; break; fi
   sleep 1
 done
-[[ -n "$acquired" ]] || { echo "alpha-gate-entry.sh: another run holds $LOCK_FILE" >&2; exit 2; }
+[[ -n "$acquired" ]] || { echo "guest-contract-entry.sh: another run holds $LOCK_FILE" >&2; exit 2; }
 unset _
 
 # Step grammar: alpha steps are 1-7. Reject a bad selection here (before
@@ -125,14 +125,14 @@ unset _
 source "$ROOT/tests/harness/step-grammar.sh"
 if [[ -n "$ONLY_STEP" ]]; then
   step_max 1 7 "$ONLY_STEP" >/dev/null \
-    || { echo "alpha-gate-entry.sh: --step: '$ONLY_STEP' is not a step (expected a comma list of 1-7)" >&2; exit 1; }
+    || { echo "guest-contract-entry.sh: --step: '$ONLY_STEP' is not a step (expected a comma list of 1-7)" >&2; exit 1; }
 fi
 
 # Minted after the lock: the token belongs to the run that holds it. The
 # guard parses this file; it is never sourced in-guest before the check.
 TOKEN="$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 {
-  echo "# Generated by tests/lima/alpha-gate-entry.sh; parsed by the wrapper guard."
+  echo "# Generated by tests/lima/guest-contract-entry.sh; parsed by the wrapper guard."
   printf 'WYRD_BIN=%q\n' "$WYRD_BIN"
   printf 'NAK_BIN=%q\n' "$NAK_BIN"
   if [[ $HOST_LEG -eq 1 ]]; then printf 'WYRD_HOST_BIN=%q\n' "$WYRD_HOST_BIN"; fi
@@ -156,16 +156,16 @@ chmod 0644 "$RUN/e2e-env.sh"
 # non-root), then the env file where the suite reads it. A guest that never
 # answers fails here, before the contract runs.
 timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- rm -rf "$E2E_ROOT" \
-  || { echo "alpha-gate-entry.sh: guest $GUEST_ROLE is unreachable (agent exec failed)" >&2; exit 1; }
+  || { echo "guest-contract-entry.sh: guest $GUEST_ROLE is unreachable (agent exec failed)" >&2; exit 1; }
 timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- mkdir -p \
   "$E2E_ROOT/drives" "$E2E_ROOT/creds" "$E2E_ROOT/mnt" "$E2E_ROOT/logs" "$E2E_ROOT/signals" \
-  || { echo "alpha-gate-entry.sh: guest state reset failed" >&2; exit 1; }
+  || { echo "guest-contract-entry.sh: guest state reset failed" >&2; exit 1; }
 timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- chown -R e2e:users "$E2E_ROOT" \
-  || { echo "alpha-gate-entry.sh: guest state handover failed" >&2; exit 1; }
+  || { echo "guest-contract-entry.sh: guest state handover failed" >&2; exit 1; }
 timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" push "$GUEST_ROLE" "$GUEST_ENV" <"$RUN/e2e-env.sh" \
-  || { echo "alpha-gate-entry.sh: env push to $GUEST_ROLE failed" >&2; exit 1; }
+  || { echo "guest-contract-entry.sh: env push to $GUEST_ROLE failed" >&2; exit 1; }
 timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- chown e2e:users "$GUEST_ENV" \
-  || { echo "alpha-gate-entry.sh: env handover to $GUEST_ROLE failed" >&2; exit 1; }
+  || { echo "guest-contract-entry.sh: env handover to $GUEST_ROLE failed" >&2; exit 1; }
 
 # Run the unchanged guest contract. Token and env path are supplied in the
 # caller environment for the wrapper guard; everything else comes from the
@@ -174,7 +174,7 @@ timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- chown e2e:
 SUITE="$GUEST_TESTS/alpha-lima.sh"
 if [[ $HOST_LEG -eq 1 ]]; then SUITE="$GUEST_TESTS/host-lima-leg.sh"; fi
 DURATION="${WYRD_ALPHA_TIMEOUT:-3600}"
-echo "alpha-gate-entry.sh: running $SUITE on $GUEST_ROLE ($GUEST_IP)"
+echo "guest-contract-entry.sh: running $SUITE on $GUEST_ROLE ($GUEST_IP)"
 set +e
 # The agent lands as root, but the suite must run as the unprivileged e2e
 # user: the credential-hardening negatives (wrong owner, group-readable)
@@ -202,10 +202,10 @@ if [[ $LOG_PULL -eq 0 ]]; then
 fi
 timeout 60 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- rm -f "$E2E_ROOT/logs.tar" 2>/dev/null || true
 if [[ $LOG_PULL -ne 0 ]]; then
-  echo "alpha-gate-entry.sh: warning: guest log pull failed (suite status unchanged)" >&2
+  echo "guest-contract-entry.sh: warning: guest log pull failed (suite status unchanged)" >&2
 else
-  echo "alpha-gate-entry.sh: logs collected under $RUN/logs"
+  echo "guest-contract-entry.sh: logs collected under $RUN/logs"
 fi
 
-echo "alpha-gate-entry.sh: suite status $STATUS"
+echo "guest-contract-entry.sh: suite status $STATUS"
 exit "$STATUS"

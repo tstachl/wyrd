@@ -141,7 +141,7 @@ guest_log_dir = "wyrd-e2e-live-mount"
 
 [tasks.live-mount.builds]
 img-peer-o = "images.peer-o"
-# The wyrd-alpha leg: the full seven-step guest contract in one Incus
+# The guest-contract leg: the full seven-step guest contract in one Incus
 # guest. Same peer-o image as the live-mount leg, so no new role, MAC or
 # host dnsmasq reservation is needed. Unlike the gated e2e suite this leg
 # runs one script (tests/lima/alpha-lima.sh) and starts its own relay
@@ -149,10 +149,10 @@ img-peer-o = "images.peer-o"
 # guest contract rides the image at /etc/wyrd-tests — no 9p share and no
 # host-built closure handoff. requires names jq, which parses the image
 # manifest; bash, flock, coreutils and timeout ride with the runner.
-[tasks.wyrd-alpha]
-entryPoint = "tests/lima/alpha-gate-entry.sh"
+[tasks.guest-contract]
+entryPoint = "tests/lima/guest-contract-entry.sh"
 requires = ["jq"]
-guest_log_dir = "wyrd-alpha"
+guest_log_dir = "guest-contract"
 
-[tasks.wyrd-alpha.builds]
+[tasks.guest-contract.builds]
 img-peer-o = "images.peer-o"
