@@ -5,7 +5,7 @@
 #
 # Each leg is a whole mount lifecycle (start, file ops, stop) so pid
 # files never cross pid namespaces. legs report via step/pass/die from
-# tests/lima/alpha-common.sh; the host counts PASS lines and fails on a
+# tests/guest-contract/alpha-common.sh; the host counts PASS lines and fails on a
 # non-zero agent exec exit.
 set -euo pipefail
 

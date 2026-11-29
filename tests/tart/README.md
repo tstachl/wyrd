@@ -2,7 +2,7 @@
 
 This scenario runs the packaged-app filesystem acceptance test on a real macOS
 27 guest. It is deliberately separate from the Linux/FUSE suite in
-`tests/lima`: File Provider callbacks, App Group containers and Finder's
+`tests/guest-contract`: File Provider callbacks, App Group containers and Finder's
 CloudStorage mount cannot be exercised by the Linux path.
 
 Tart owns the VM lifecycle. The patched Lima fork and its GUI DMG installer

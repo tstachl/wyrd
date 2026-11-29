@@ -8,7 +8,7 @@
 set -euo pipefail
 
 # Logs are collected into the guest state root; the entry pulls them out.
-# and the checkout rides the 9p share.
+# 
 HOST_LOGS="/tmp/guest-contract/logs/$(date +%Y%m%d-%H%M%S)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Wrapper-only entry, before alpha-common.sh sources the env file

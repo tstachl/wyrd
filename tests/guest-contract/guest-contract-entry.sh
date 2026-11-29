@@ -14,10 +14,10 @@
 # the suite starts and stops its own relay in this guest, so the contract
 # stays the mirror of the microVM path's external relay.
 #
-# The gate task runs the exact revision shipped with the request, so the
-# The old checkout-path guard has no counterpart here: there is no 9p share to
-# go stale. Gate's exact-source rule and approval binding refuse a run from
-# a different worktree or an unapproved revision before any guest is touched.
+# The old checkout-path guard has no counterpart here: there is no shared
+# checkout to go stale. Gate's exact-source rule and approval binding refuse
+# a run from a different worktree or an unapproved revision before any guest
+# is touched.
 #
 # There is no ssh and no shared filesystem; the Incus agent carries control
 # and files. Usage: run by the gate task unit (always --fresh), never by hand.

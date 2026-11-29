@@ -6,7 +6,7 @@
 # harness scripts.
 #
 # Layout (all guest-local disk, never a shared fs — FUSE mountpoints
-# and drive dirs over 9p are unsupported):
+# : the suite owns its own state tree)):
 #   $E2E_ROOT/drives/<name>   drive directories under test
 #   $E2E_ROOT/creds/<name>    identity/passphrase files (0600)
 #   $E2E_ROOT/mnt/<name>      FUSE mountpoints
@@ -110,7 +110,7 @@ collect_logs() {
   # Every step here is masked: this runs in EXIT traps under `set
   # -e`, on shares the guest may not be able to write, and a
   # teardown failure must never flip the run's verdict. The copy
-  # itself is time-boxed — an unwritable 9p share must not turn the
+  # itself is time-boxed — an unwritable guest filesystem must not turn the
   # bounded exit this trap exists for into a new hang. Report the
   # real outcome: a timeout (124) means slow, any other status
   # means failed, and the copy's own stderr carries the reason.
