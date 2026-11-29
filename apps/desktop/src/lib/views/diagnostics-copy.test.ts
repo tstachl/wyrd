@@ -2,7 +2,7 @@
 // (`./DiagnosticsCard.svelte`, `SettingsView.svelte`). T20 in
 // `docs/contracts/trust.md` fixes the wording obligations: opt-in,
 // local-only, never transmitted, detailed records may be sensitive,
-// subsequent operations only, and default as the genuine absence
+// process-wide filter semantics and default as the genuine absence
 // state. The card must show the persisted level, never an optimistic
 // override.
 //
@@ -21,10 +21,12 @@ test("the card states opt-in, local-only, and no transmission", () => {
   expect(card).toContain("Detailed records may be sensitive, so export needs a deliberate");
 });
 
-test("the card states subsequent-operations scope and keeps default errors", () => {
-  expect(card).toContain("They apply to subsequent operations, not to");
-  expect(card).toContain("Default error reporting keeps working when this is off.");
+test("the card states process-wide filter scope and keeps default errors", () => {
+  expect(card).toContain("they apply to events");
+  expect(card).toContain("emitted from the moment the level is applied, including work that started earlier");
+  expect(card).toContain("error reporting keeps working when this is off.");
   expect(card).toContain("Default is the genuine absence state — no detailed records are kept.");
+  expect(card).toContain("for events emitted from now on");
 });
 
 test("the card never claims an optimistic applied state", () => {

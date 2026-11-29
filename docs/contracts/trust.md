@@ -1208,13 +1208,15 @@ does.
    setting governs verbosity only. Safe default error reporting keeps
    working when diagnostics are off, and enabling them never suppresses
    a default-visible error.
-3. Activation is live for subsequent operations, not restart-to-apply.
-   The File Provider extension reads the setting from the shared
-   app-group configuration at callback boundaries; Rust workers receive
-   a live update through `diagnostics-set` and read it back with
-   `diagnostics-status` (shapes in `owner-interface.md`). Disabling
-   takes effect on subsequent operations. Desktop surfaces show the
-   persisted state, never an in-flight override.
+3. Activation is live, not restart-to-apply. The File Provider extension
+   reads the setting from the shared app-group configuration at callback
+   boundaries, so one callback keeps the level it started under. A Rust
+   worker uses one process-wide log filter: a live change through
+   `diagnostics-set`, read back with `diagnostics-status` (shapes in
+   `owner-interface.md`), governs every event emitted after the reload,
+   including events from work that started earlier. Disabling takes
+   effect for events emitted after the change. Desktop surfaces show
+   the persisted state, never a live override.
 4. Detailed mode uses the field-level allowlist below and does not widen
    the default-visible `warn` surface. A field is not public merely
    because diagnostics are on.
