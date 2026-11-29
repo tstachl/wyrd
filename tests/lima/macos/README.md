@@ -30,11 +30,26 @@ mount cannot be exercised by the Linux FUSE path.
 
 ## Creating the instance
 
-Create it with `limactl create --name macos27 macos-27.yaml`, start it with
-`limactl start macos27`, then restart once with `limactl stop macos27` and
-`limactl start macos27`. The first boot configures automatic login but still
-shows the login window; the second boot logs in without a password. A one-shot
+Use the patched `limactl` from the devshell (`nix/lima-patched.nix`); the
+stock binary cannot pass the macOS 27 first-login screens. Create with
+`limactl create --name macos-27 macos-27.yaml`, start with
+`limactl start macos-27`, then restart once with `limactl stop macos-27` and
+`limactl start macos-27`. Apple's first-boot guest provisioning creates the
+account, so the first boot still shows the login window and the second boot
+logs in without a password or Setup Assistant. A one-shot
 `limactl start macos-27.yaml` is deprecated for the same reason.
+
+## Automated Wyrd install
+
+Put the rehearsal image at `~/wyrd-stage/Wyrd-entitled.dmg` on the host before
+the guest's first login. The template mounts that folder read-only at
+`/Volumes/wyrd-stage`. A LaunchAgent in the guest then performs the install as
+a person would: it opens Finder at the share, opens the dmg, copies `Wyrd.app`
+into `/Applications`, verifies its signature and launches the app. It uses
+`cliclick` from a launchd-spawned session, with Accessibility pre-granted by
+the `cliclick-accessibility` TCC preset in the patched Lima. If the dmg is
+absent, the agent does nothing; if Wyrd is already installed, it exits.
+Progress is written to `/tmp/wyrd-guest-install.log` in the guest.
 
 ## One-time manual prerequisites
 
