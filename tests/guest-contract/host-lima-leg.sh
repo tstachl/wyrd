@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/guest-contract/host-lima-leg.sh — the desktop-host order-evidence leg. Runs INSIDE
-# the guest (via tests/guest-contract/run-alpha.sh --host-leg); every assertion here is the
+# the guest (via tests/guest-contract/guest-contract-entry.sh --host-leg); every assertion here is the
 # leg. The existing alpha suite cannot run unchanged against the host (it
 # asserts mount artifacts: mount.log truncation, FUSE mountpoints, serving
 # lines), so this leg asserts the host's own contract instead: boot as the

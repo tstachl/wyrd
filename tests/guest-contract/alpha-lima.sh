@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/guest-contract/alpha-lima.sh — the single-guest end-to-end contract. Runs INSIDE the NixOS guest
-# (via tests/guest-contract/run-alpha.sh); every assertion here is the suite. Steps mirror
+# (via tests/guest-contract/guest-contract-entry.sh); every assertion here is the suite. Steps mirror
 # the guest-contract issue's steps 1-7; each step function locks its invariants.
 #
 # Shared helpers live in tests/guest-contract/alpha-common.sh (also sourced by the
@@ -13,7 +13,7 @@ HOST_LOGS="/tmp/guest-contract/logs/$(date +%Y%m%d-%H%M%S)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Wrapper-only entry, before alpha-common.sh sources the env file
 # (sourcing first would install the published token into this shell
-# and make the comparison vacuous). tests/guest-contract/run-alpha.sh passes the run
+# and make the comparison vacuous). tests/guest-contract/guest-contract-entry.sh passes the run
 # token on invocation (microVM phases 1-5 arrive via the host
 # orchestrator the same way); anything else dies here.
 # shellcheck source=/dev/null
@@ -24,7 +24,7 @@ elif [[ -f "$SCRIPT_DIR/e2e-guard.sh" ]]; then
 else
   echo "  FAIL: e2e-guard.sh in neither checkout nor baked layout" >&2; exit 2
 fi
-e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/guest-contract/e2e-env.sh}" "./tests/guest-contract/run-alpha.sh" \
+e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/guest-contract/e2e-env.sh}" "./tests/guest-contract/guest-contract-entry.sh" \
   || { echo "  FAIL: unwrapped suite invocation refused" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/alpha-common.sh"
@@ -395,7 +395,7 @@ step6_relay() {
   local relay="ws://${RELAY_HOST}:$RELAY_PORT"
 
   command -v nostr-rs-relay >/dev/null \
-    || die "nostr-rs-relay missing in the guest (provision.sh installs it)"
+    || die "nostr-rs-relay missing in the guest (the image carries it)"
 
   # The demand assertions below read the loop's defer/timeout lines, so
   # the mounts run with the core trace on regardless of the outer
@@ -482,7 +482,7 @@ EOF
   # through. The member appends: the demand cannot be served, so the
   # commit must fail bounded (ETIMEDOUT at the prerequisite deadline),
   # never hang.
-  command -v tc >/dev/null || die "tc missing (provision.sh installs iproute2)"
+  command -v tc >/dev/null || die "tc missing (the image carries iproute2)"
   # Clear a qdisc stranded by a killed run before throttling.
   sudo tc qdisc del dev lo root 2>/dev/null || true
   sudo tc qdisc add dev lo root netem rate 4mbit delay 10ms
