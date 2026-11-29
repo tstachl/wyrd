@@ -17,6 +17,7 @@ import type {
   ProvisionReport,
   ProvisionResult,
   Served,
+  SocketResolution,
   WireAttr,
   WireDiagnosticLevel,
   WireDirEntry,
@@ -61,6 +62,42 @@ test("local bundle export result is internally tagged", () => {
   const failed: DiagnosticsExport = { state: "failed", reason: "no temp dir" };
   expect(written.state).toBe("written");
   expect(failed.state).toBe("failed");
+});
+
+// Copied from `result_shapes_serialize_verbatim` in commands/mod.rs.
+// Resolution carries only deployment facts, never secret material.
+test("socket resolution is internally tagged with deployment facts", () => {
+  const resolved: SocketResolution = {
+    state: "resolved",
+    group: "team.group.md.enesis.wyrd",
+    container: "/Users/me/Group Containers/g",
+    socket_path: "/Users/me/Group Containers/g/Sockets/399a8bbca022f440.sock",
+    drive_id: "a".repeat(64),
+  };
+  const unresolvable: SocketResolution = {
+    state: "unresolvable",
+    group: "team.group.md.enesis.wyrd",
+    container: null,
+    socket_path: null,
+    drive_id: "a".repeat(64),
+    failure_class: "aliasMissing",
+  };
+  const absent: SocketResolution = { state: "absent" };
+  expect(Object.keys(resolved).sort()).toEqual([
+    "container",
+    "drive_id",
+    "group",
+    "socket_path",
+    "state",
+  ]);
+  expect(
+    unresolvable.state === "unresolvable" ? unresolvable.failure_class : null,
+  ).toBe("aliasMissing");
+  expect(absent.state).toBe("absent");
+  const json = JSON.stringify([resolved, unresolvable, absent]);
+  for (const forbidden of ["passphrase", "ciphertext", "identity", "content"]) {
+    expect(json).not.toContain(forbidden);
+  }
 });
 
 test("persisted diagnostics view is internally tagged", () => {

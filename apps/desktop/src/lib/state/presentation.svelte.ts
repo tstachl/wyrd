@@ -41,6 +41,7 @@ import type {
   DriveSettingsState,
   FinderIntegration,
   RegistryState,
+  SocketResolution,
   WireFreshness,
   WireLiveness,
   WireSyncStatus,
@@ -96,6 +97,8 @@ let credentialReferences = $state<Record<string, CredentialReference>>({});
 let diagnosticsSnapshot = $state<Stamped<Diagnostics> | null>(null);
 /** Finder capability of this build. Null until first observed. */
 let finderIntegration = $state<FinderIntegration | null>(null);
+/** Latest structured socket resolution. Null until first observed. */
+let socketResolution = $state<SocketResolution | null>(null);
 
 function stamp<T>(data: T): Stamped<T> {
   return { data, observedAtMs: Date.now() };
@@ -156,6 +159,10 @@ export const presentation = {
   get finderIntegration(): FinderIntegration | null {
     return finderIntegration;
   },
+  /** The last observed socket resolution, or null before the first read. */
+  get socketResolution(): SocketResolution | null {
+    return socketResolution;
+  },
   /** This drive's availability: `unknown` where never probed this session. */
   availabilityFor(driveDir: string): OwnerAvailability {
     return availabilityByDrive[driveDir] ?? "unknown";
@@ -197,6 +204,9 @@ export const presentation = {
   },
   storeFinderIntegration(data: FinderIntegration): void {
     finderIntegration = data;
+  },
+  storeSocketResolution(data: SocketResolution): void {
+    socketResolution = data;
   },
   trackRequest(): void {
     pendingRequests += 1;

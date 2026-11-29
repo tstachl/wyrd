@@ -79,10 +79,16 @@ enum DiagnosticOperation: String, Equatable {
     case createItem
     case modifyItem
     case deleteItem
+    /// One socket-resolution observation at domain instantiation,
+    /// not an item mutation. Its stage is the closed failure class.
+    case resolveSocket
 }
 
 /// A validation or mutation stage, not a prose message. Each refusal
-/// in the three write callbacks names the stage it reached.
+/// in the three write callbacks names the stage it reached. The
+/// `resolveSocket` cases are the closed resolution failure classes;
+/// `resolved` means the socket path was computed and the probe
+/// connected.
 enum DiagnosticStage: String, Equatable {
     case cancelled
     case excluded
@@ -97,6 +103,28 @@ enum DiagnosticStage: String, Equatable {
     case missingStagedContents
     case contentWrite
     case completed
+    case resolved
+    case unreachable
+    case noGroupContainer
+    case aliasMissing
+    case aliasEscapes
+    case badTarget
+    case pathTooLong
+}
+
+/// Structured facts about one File Provider socket resolution. Every
+/// field is a deployment fact: the effective group, its container,
+/// the expected or resolved socket path, the registry drive id and a
+/// closed failure class. No identity, passphrase, ciphertext or file
+/// content has a place here.
+struct SocketResolutionFacts: Equatable {
+    let group: String
+    let container: String?
+    let socketPath: String?
+    let driveHex: String
+    /// `nil` when the socket resolved; otherwise a closed
+    /// `DiagnosticStage` raw value.
+    let failureClass: String?
 }
 
 enum DiagnosticVisibility: String, Equatable {
@@ -227,6 +255,52 @@ enum DiagnosticLineBuilder {
             summary: "\(event.operation.rawValue) \(outcome) stage=\(event.stage.rawValue)",
             details: details)
     }
+
+    /// Structured resolution line. `nil` in default mode, so default
+    /// reporting keeps exactly the error lines it emitted before.
+    /// The operation and stage are closed; the detail values are
+    /// deployment facts, never secret material. Group and drive id
+    /// are public; the container and socket paths are private in the
+    /// unified log and exportable on explicit request.
+    static func buildResolutionLine(
+        facts: SocketResolutionFacts,
+        level: DiagnosticLevel,
+        sessionID: String
+    ) -> DiagnosticLine? {
+        guard level == .detailed else { return nil }
+        let resolved = facts.failureClass == nil
+        let outcome = resolved ? "ok" : "failed"
+        let stage = facts.failureClass ?? DiagnosticStage.resolved.rawValue
+        var details: [DiagnosticDetail] = [
+            DiagnosticDetail(
+                key: "session", value: sessionID,
+                visibility: .public, exportable: true),
+            DiagnosticDetail(
+                key: "group", value: facts.group,
+                visibility: .public, exportable: true),
+            DiagnosticDetail(
+                key: "drive-id", value: facts.driveHex,
+                visibility: .public, exportable: true),
+        ]
+        if let container = facts.container {
+            details.append(DiagnosticDetail(
+                key: "container", value: container,
+                visibility: .private, exportable: true))
+        }
+        if let path = facts.socketPath {
+            details.append(DiagnosticDetail(
+                key: "socket-path", value: path,
+                visibility: .private, exportable: true))
+        }
+        if let failure = facts.failureClass {
+            details.append(DiagnosticDetail(
+                key: "failure-class", value: failure,
+                visibility: .public, exportable: true))
+        }
+        return DiagnosticLine(
+            summary: "resolveSocket \(outcome) stage=\(stage)",
+            details: details)
+    }
 }
 
 // MARK: - Field rendering helpers (pure)
@@ -353,6 +427,24 @@ struct DiagnosticRecorder {
         ) else {
             return
         }
+        emit(line)
+    }
+
+    /// Record one socket-resolution observation. Structured facts
+    /// reach the local sink and the unified log through the same
+    /// three authorizations as any other detail; no opaque error
+    /// text is parsed or forwarded.
+    func recordResolution(_ level: DiagnosticLevel, facts: SocketResolutionFacts) {
+        guard level == .detailed else { return }
+        guard let line = DiagnosticLineBuilder.buildResolutionLine(
+            facts: facts, level: level, sessionID: sessionID
+        ) else {
+            return
+        }
+        emit(line)
+    }
+
+    private func emit(_ line: DiagnosticLine) {
         sink?.append(line, sessionID: sessionID)
         log.notice("\(line.summary, privacy: .public)")
         for detail in line.details {

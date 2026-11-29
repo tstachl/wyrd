@@ -1250,6 +1250,7 @@ detailed-mode surface.
 | Credentials / cryptographic material | Never | Never |
 | Symlink target | Hidden | Allowed locally, subject to explicit policy |
 | Finder integration state | Hidden | Allowed locally (build fact, no drive data) |
+| Socket resolution facts (effective group, group container, expected/resolved socket path, registry drive id, closed failure class) | Hidden | Allowed locally: deployment facts, never secret material. Group and drive id are public in unified logging; container and paths are private and exportable on request |
 
 Three separate authorizations apply to every field: whether it is
 emitted, whether it is marked `.public` in unified logging, and whether
@@ -1273,6 +1274,19 @@ were present, whether a symlink target was involved, which validation or
 mutation stage failed, and the exact error returned to the provider.
 Stage and error are structured fields, not increasingly elaborate
 free-form messages.
+
+The extension also records one structured `resolveSocket` observation
+when a live domain instantiates: the effective App Group, its group
+container path, the expected or resolved socket path, the domain's
+registry drive id and a closed failure class (`resolved`,
+`unreachable`, `noGroupContainer`, `aliasMissing`, `aliasEscapes`,
+`badTarget`, `pathTooLong`). The class comes from the typed resolution
+error, never from parsing the default `socket unresolvable` log line,
+which keeps its existing default-visible wording. These fields are
+deployment facts, not identities or secret material, and travel to
+the app only through the exportable local record sink. The shell
+projects the latest complete record into a typed local query and never
+parses log text or contacts an owner for it.
 
 The export also carries a build-level `finder-state` from the desktop
 record — a field the exporter fixes in code, not one a source record

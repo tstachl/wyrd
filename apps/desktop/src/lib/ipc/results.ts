@@ -584,3 +584,32 @@ export type FinderIntegration =
 export type DiagnosticsExport =
   | { state: "written"; path: string; records: number; generated_at: number }
   | { state: "failed"; reason: string };
+
+/**
+ * The latest structured File Provider socket resolution, from
+ * `SocketResolution` in `crates/wyrd-desktop/src/diagnostics_bundle.rs`.
+ * The extension supplies every field; the shell reads its allowlisted
+ * record sink, never an opaque log line and never an owner. All fields
+ * are deployment facts, not secret material. Fields the extension
+ * had no value for are `null`, never guessed or rendered as prose.
+ */
+export type SocketResolution =
+  | {
+      state: "resolved";
+      group: string;
+      /** `null` when the entitlement granted no container. */
+      container: string | null;
+      socket_path: string;
+      drive_id: string;
+    }
+  | {
+      state: "unresolvable";
+      group: string;
+      /** `null` when there was no container or expected path to report. */
+      container: string | null;
+      socket_path: string | null;
+      drive_id: string;
+      /** Closed failure class, never rendered error prose. */
+      failure_class: string;
+    }
+  | { state: "absent" };

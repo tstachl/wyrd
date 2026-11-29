@@ -113,6 +113,24 @@ struct SocketConfig {
         return stem.count == 16
             && stem.allSatisfy({ $0.isHexDigit && !$0.isUppercase })
     }
+
+    /// The alias path the domain expects, from an explicit container
+    /// path. Pure string math so the Harness can pin it without an
+    /// entitlement. It is a deployment fact (no secret): the group
+    /// container and the 64-hex registry drive id are public to
+    /// Finder and to the daemon.
+    static func expectedAliasPath(container: String, driveHex: String) -> String {
+        "\(container)/Sockets/by-drive/\(driveHex).sock"
+    }
+
+    /// The resolved group container path, or `nil` when the
+    /// entitlement does not grant one. Reported as a deployment fact
+    /// in structured diagnostics, never taken from front-end input.
+    static func containerPath() -> String? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)?
+            .path
+    }
 }
 
 /// Why resolution failed. All cases are configuration or transport,
@@ -124,4 +142,18 @@ enum SocketConfigError: Error {
     case aliasEscapes(String)
     case badTarget(String)
     case pathTooLong(String)
+
+    /// A closed failure class for structured diagnostics. No message
+    /// text and no embedded path: the caller branches on this label,
+    /// never on the opaque `localizedDescription`. The values mirror
+    /// the Rust `DiagnosticStage` resolution cases.
+    var failureClass: String {
+        switch self {
+        case .noGroupContainer: return "noGroupContainer"
+        case .aliasMissing: return "aliasMissing"
+        case .aliasEscapes: return "aliasEscapes"
+        case .badTarget: return "badTarget"
+        case .pathTooLong: return "pathTooLong"
+        }
+    }
 }

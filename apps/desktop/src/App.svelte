@@ -16,6 +16,7 @@
     diagnosticsExport,
     diagnosticsLevel,
     diagnosticsSet,
+    diagnosticsSocketResolution,
     finderIntegration,
     driveSettings,
     driveUnlock,
@@ -65,6 +66,7 @@
     OnboardingReport,
     ProvisionReport,
     SettingsWriteReport,
+    SocketResolution,
     WireDiagnosticLevel,
   } from "$lib/ipc/results.js";
   import type { SparseUpdateArgs } from "$lib/ipc/results.js";
@@ -359,6 +361,23 @@
       (value) => {
         observed = value;
         presentation.storeFinderIntegration(value);
+      },
+    );
+    return observed;
+  }
+
+  /**
+   * Read the latest structured File Provider socket resolution from
+   * the extension's allowlisted sink. No owner connection, no drive
+   * identity, no opaque log parse; a missing record is `absent`.
+   */
+  async function refreshSocketResolution(): Promise<SocketResolution | null> {
+    let observed: SocketResolution | null = null;
+    await readLocal(
+      () => diagnosticsSocketResolution(),
+      (value) => {
+        observed = value;
+        presentation.storeSocketResolution(value);
       },
     );
     return observed;
@@ -719,6 +738,7 @@
           selectedDriveDir === null ? Promise.resolve() : refreshSettings(selectedDriveDir),
           refreshDiagnostics(),
           refreshFinderIntegration(),
+          refreshSocketResolution(),
         ]).then(() => undefined);
     }
   }
@@ -1474,6 +1494,7 @@
               onRefreshDrives={allDrives}
               diagnosticsSnapshot={presentation.diagnosticsSnapshot}
               finderIntegration={presentation.finderIntegration}
+              socketResolution={presentation.socketResolution}
               onRefreshDiagnostics={() => refreshDiagnostics()}
               onDiagnosticsSet={(level: WireDiagnosticLevel) => runDiagnosticsSet(level)}
               onExport={() => runDiagnosticsExport()}

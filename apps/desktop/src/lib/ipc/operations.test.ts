@@ -15,6 +15,7 @@ import {
   diagnosticsExport,
   diagnosticsLevel,
   diagnosticsSet,
+  diagnosticsSocketResolution,
   finderIntegration,
   provisionDelete,
   driveCredentialReference,
@@ -561,6 +562,17 @@ test("diagnosticsExport sends no arguments and returns the local state", async (
   });
   expect(await diagnosticsExport()).toEqual(report);
   expect(seen).toEqual([{ cmd: "diagnostics_export", args: {} }]);
+});
+
+test("diagnosticsSocketResolution is a local query with no drive identity", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  const report = { state: "absent" } as const;
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    return report;
+  });
+  expect(await diagnosticsSocketResolution()).toEqual(report);
+  expect(seen).toEqual([{ cmd: "diagnostics_socket_resolution", args: {} }]);
 });
 
 test("finderIntegration is a local query with no drive identity", async () => {
