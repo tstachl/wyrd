@@ -44,6 +44,33 @@ private final class Completion<T> {
 
 private func callbackTimeout() -> DispatchTime { .now() + 15 }
 
+/// A registrar restarted after teardown can add a domain while the
+/// remover is working from a snapshot. Re-read until the provider is
+/// empty or the bound is spent, with a short settle between passes so
+/// fileproviderd can publish its own state.
+private let maxPasses = 3
+private let settleSeconds = 0.25
+
+/// A clean exit requires a verified empty read, never just a removal
+/// that returned without an error. Re-read here so a pass that emptied
+/// the provider on its last removal still reports success. A failed
+/// read is never empty; a failed removal is never a clean reset.
+private func finishIfEmpty(failures: Int) {
+    switch domains() {
+    case .failed(let detail):
+        fputs("error: could not enumerate domains: \(detail)\n", stderr)
+        exit(1)
+    case .ok(let found):
+        guard found.isEmpty else { return }
+        if failures > 0 {
+            fputs("error: \(failures) domain removal(s) failed.\n", stderr)
+            exit(1)
+        }
+        print("domains: none registered")
+        exit(0)
+    }
+}
+
 /// An unreadable domain list is never the same as an empty one. Mapping
 /// either failure to "no domains" would make the uninstall report a
 /// clean reset when it did nothing.
@@ -86,28 +113,38 @@ guard args == ["--all"] else {
     exit(2)
 }
 
-private let read: DomainRead = domains()
-switch read {
-case .failed(let detail):
-    fputs("error: could not enumerate domains: \(detail)\n", stderr)
-    exit(1)
-case .ok(let found):
-    if found.isEmpty {
-        print("domains: none registered")
-        exit(0)
-    }
-    print("domains: removing \(found.count) registered domain(s)")
-    var failures = 0
-    for domain in found {
-        print("  \(domain.identifier.rawValue) \(domain.displayName)")
-        if !remove(domain) {
-            failures += 1
+var failures = 0
+for pass in 1...maxPasses {
+    // A fresh read every pass: the first snapshot is never proof of
+    // the final state, and a failed read is never an empty one.
+    switch domains() {
+    case .failed(let detail):
+        fputs("error: could not enumerate domains: \(detail)\n", stderr)
+        exit(1)
+    case .ok(let found):
+        if found.isEmpty {
+            finishIfEmpty(failures: failures)
+        }
+        print("domains: pass \(pass): removing \(found.count) registered domain(s)")
+        for domain in found {
+            print("  \(domain.identifier.rawValue) \(domain.displayName)")
+            if !remove(domain) {
+                failures += 1
+            }
         }
     }
-    if failures == 0 {
-        print("domains: all removed")
-        exit(0)
+    if pass < maxPasses {
+        Thread.sleep(forTimeInterval: settleSeconds)
     }
-    fputs("error: \(failures) domain removal(s) failed.\n", stderr)
-    exit(1)
 }
+// The last pass may have emptied the provider after its removals:
+// let fileproviderd publish those removals before the final read, so
+// a completed uninstall is not reported as failed by a stale list.
+Thread.sleep(forTimeInterval: settleSeconds)
+finishIfEmpty(failures: failures)
+// Domains are still registered: report failure, never a clean reset.
+fputs(
+    "error: domains still registered after \(maxPasses) passes; \(failures) removal(s) failed.\n",
+    stderr
+)
+exit(1)
