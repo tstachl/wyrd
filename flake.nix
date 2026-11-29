@@ -252,10 +252,6 @@
         # runs the wyrd image's own nak beside WYRD_BIN instead of
         # floating nixpkgs#nak.
         nak = (pkgsFor system).nak;
-      } // nixpkgs.lib.optionalAttrs (pkgsFor system).stdenv.isDarwin {
-        # Dev-only patched Lima for the macOS 27 rehearsal VM. It is not
-        # part of the release closure; see nix/lima-patched.nix.
-        limactl-patched = (pkgsUnstableFor system).callPackage ./nix/lima-patched.nix { };
       } // {
         default = self.packages.${system}.wyrd;
       });

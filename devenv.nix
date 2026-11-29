@@ -1,7 +1,7 @@
 { pkgs, inputs, config, ... }:
 let
   inherit (pkgs.lib) optionals optionalString makeSearchPath;
-  inherit (pkgs.stdenv.hostPlatform) isLinux isDarwin;
+  inherit (pkgs.stdenv.hostPlatform) isLinux isDarwin isAarch64;
   unstable = import inputs.nixpkgs-unstable { system = pkgs.stdenv.system; };
 in
 {
@@ -137,9 +137,14 @@ in
     # nixpkgs, fuse3.pc from our own stubs: nix/macfuse3-stubs.nix).
     macfuse-stubs
     (pkgs.callPackage ./nix/macfuse3-stubs.nix { })
-    # Patched limactl for the macOS 27 rehearsal VM. Dev-only: it carries
-    # Apple's first-boot guest provisioning and pre-boot TCC grants.
-    (unstable.callPackage ./nix/lima-patched.nix { })
+    # Stock limactl for the Linux wyrd-alpha legs. The macOS acceptance
+    # harness no longer needs the patched fork (Tart owns that lifecycle).
+    unstable.lima
+  ] ++ optionals (isDarwin && isAarch64) [
+    # Tart owns the macOS acceptance VM lifecycle. 2.42.0 exposes
+    # --provisioning-opts (Apple's VZMacGuestProvisioningOptions), which
+    # replaces the patched Lima first-boot path. Apple Silicon only.
+    unstable.tart
   ];
 
   # FUSE on darwin is a build/runtime split: the stubs above only cover

@@ -37,6 +37,19 @@ log "START revision=${REVISION:-efeab575} group=$GROUP"
 start_owner
 sleep 12
 
+# The CloudStorage folder is materialised asynchronously after the domain
+# is enabled. Wait here, at the point of use, so the host runner's timing
+# cannot race the driver.
+for _ in $(seq 1 90); do
+    [ -e "$M" ] && break
+    sleep 1
+done
+if [ -e "$M" ]; then
+    log "PASS mount materialised: $M"
+else
+    log "FAIL mount materialised: $M"
+fi
+
 # Navigation + root/nested enumeration
 /usr/bin/open -a Finder "$M"
 sleep 3
