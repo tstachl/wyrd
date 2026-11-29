@@ -22,7 +22,7 @@ EVID="${TMPDIR:-/private/var/folders/lw/hzz10xqd7wn18gzsnh4yp5pm0000gn/T/opencod
 mkdir -p "$EVID"
 
 FAILURES=0
-check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); fi; }
+check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); return 1; fi; }
 ax_has() { printf '%s\n' "$AX" | grep -qF "$1"; }
 
 set +e
@@ -68,9 +68,10 @@ SEED
   echo "=== selected AX"; printf '%s\n' "$AX" | grep -E 'AXButton|AXStaticText' | head -25
   check "unlock_view_reachable" ax_has "Unlock for this session"
   check "unlock_passphrase_field" ax_has "Drive passphrase"
+  exit "$FAILURES"
 } 2>&1 | tee "$EVID/leg.log"
 STATUS=${PIPESTATUS[0]}
 set -e
 
-tart_evidence "drive-unlock" "$STATUS" "$EVID" ",\"failures\":$FAILURES"
+tart_evidence "drive-unlock" "$STATUS" "$EVID" ",\"failures\":$STATUS"
 exit "$STATUS"

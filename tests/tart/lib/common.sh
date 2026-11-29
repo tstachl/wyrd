@@ -73,7 +73,8 @@ wyrd_click() {
   # quoting problems for labels containing apostrophes (e.g. "I've stored...").
   local encoded
   encoded="$(printf '%s' "$label" | base64 | tr -d '\n')"
-  ssh_vm "WYRD_LABEL_B64='$encoded' WYRD_ROLE='$role' /usr/bin/osascript -" <<'APPLESCRIPT'
+  local result
+  result="$(ssh_vm "WYRD_LABEL_B64='$encoded' WYRD_ROLE='$role' /usr/bin/osascript -" <<'APPLESCRIPT'
 on run argv
   set target to do shell script "printf '%s' \"$WYRD_LABEL_B64\" | /usr/bin/base64 -D"
   set wanted to do shell script "printf '%s' \"$WYRD_ROLE\""
@@ -104,6 +105,9 @@ on run argv
   end tell
 end run
 APPLESCRIPT
+)"
+  printf '%s\n' "$result"
+  [[ "$result" == "true" ]]
 }
 
 # Read a text field's value by its AX label/identifier.
@@ -156,7 +160,8 @@ wyrd_set_value() {
   local le ve
   le="$(printf '%s' "$label" | base64 | tr -d '\n')"
   ve="$(printf '%s' "$value" | base64 | tr -d '\n')"
-  ssh_vm "WYRD_LABEL_B64='$le' WYRD_VALUE_B64='$ve' /usr/bin/osascript -" <<'APPLESCRIPT'
+  local result
+  result="$(ssh_vm "WYRD_LABEL_B64='$le' WYRD_VALUE_B64='$ve' /usr/bin/osascript -" <<'APPLESCRIPT'
 on run argv
   set target to do shell script "printf '%s' \"$WYRD_LABEL_B64\" | /usr/bin/base64 -D"
   set val to do shell script "printf '%s' \"$WYRD_VALUE_B64\" | /usr/bin/base64 -D"
@@ -191,6 +196,9 @@ on run argv
   end tell
 end run
 APPLESCRIPT
+)"
+  printf '%s\n' "$result"
+  [[ "$result" == "true" ]]
 }
 
 # Type text into a named text field using real keystrokes. AX "set value"
@@ -201,7 +209,8 @@ wyrd_type_into() {
   local le ve
   le="$(printf '%s' "$label" | base64 | tr -d '\n')"
   ve="$(printf '%s' "$value" | base64 | tr -d '\n')"
-  ssh_vm "WYRD_LABEL_B64='$le' WYRD_VALUE_B64='$ve' /usr/bin/osascript -" <<'APPLESCRIPT'
+  local result
+  result="$(ssh_vm "WYRD_LABEL_B64='$le' WYRD_VALUE_B64='$ve' /usr/bin/osascript -" <<'APPLESCRIPT'
 on run argv
   set target to do shell script "printf '%s' \"$WYRD_LABEL_B64\" | /usr/bin/base64 -D"
   set val to do shell script "printf '%s' \"$WYRD_VALUE_B64\" | /usr/bin/base64 -D"
@@ -238,6 +247,9 @@ on run argv
   end tell
 end run
 APPLESCRIPT
+)"
+  printf '%s\n' "$result"
+  [[ "$result" == "true" ]]
 }
 
 tart_preflight() {

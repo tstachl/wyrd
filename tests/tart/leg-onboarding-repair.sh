@@ -22,7 +22,7 @@ EVID="${TMPDIR:-/private/var/folders/lw/hzz10xqd7wn18gzsnh4yp5pm0000gn/T/opencod
 mkdir -p "$EVID"
 
 FAILURES=0
-check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); fi; }
+check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); return 1; fi; }
 ax_has() { printf '%s\n' "$AX" | grep -qF "$1"; }
 
 set +e
@@ -51,9 +51,10 @@ SEED
 
   check "repair_view_reachable" ax_has "Verify again"
   check "repair_view_verify" ax_has "Verify"
+  exit "$FAILURES"
 } 2>&1 | tee "$EVID/leg.log"
 STATUS=${PIPESTATUS[0]}
 set -e
 
-tart_evidence "onboarding-repair" "$STATUS" "$EVID" ",\"failures\":$FAILURES"
+tart_evidence "onboarding-repair" "$STATUS" "$EVID" ",\"failures\":$STATUS"
 exit "$STATUS"

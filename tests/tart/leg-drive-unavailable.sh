@@ -22,7 +22,7 @@ EVID="${TMPDIR:-/private/var/folders/lw/hzz10xqd7wn18gzsnh4yp5pm0000gn/T/opencod
 mkdir -p "$EVID"
 
 FAILURES=0
-check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); fi; }
+check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); return 1; fi; }
 ax_has() { printf '%s\n' "$AX" | grep -qF "$1"; }
 
 set +e
@@ -56,9 +56,10 @@ SEED
   check "unavailable_overlay" ax_has "Unavailable"
   check "retry_action" ax_has "Retry connection"
   check "reinstall_action" ax_has "Reinstall service"
+  exit "$FAILURES"
 } 2>&1 | tee "$EVID/leg.log"
 STATUS=${PIPESTATUS[0]}
 set -e
 
-tart_evidence "drive-unavailable" "$STATUS" "$EVID" ",\"failures\":$FAILURES"
+tart_evidence "drive-unavailable" "$STATUS" "$EVID" ",\"failures\":$STATUS"
 exit "$STATUS"
