@@ -33,6 +33,7 @@ pub mod credential_ref;
 pub mod diagnostics_bundle;
 pub mod diagnostics_view;
 pub mod external_drives;
+pub mod finder_domain;
 pub mod finder_integration;
 pub mod onboarding;
 pub mod provision;

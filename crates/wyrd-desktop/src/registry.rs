@@ -178,6 +178,11 @@ pub struct DriveView {
     /// enable (managed-only toggle) or the manager did not answer.
     /// Observation only — never supervision.
     pub enablement: super::service::EnablementState,
+    /// The File Provider domain's observed readiness for this drive.
+    /// Observation only, written by the registrar; a pending domain
+    /// must not be displayed as ready on the human path. `Unknown`
+    /// when no observation exists, so the shell claims no verdict.
+    pub finder_domain: super::finder_domain::FinderDomainState,
     /// The per-session gate beside the transport verdict: locked
     /// vs unlocked for definition-less drives, `None` where a
     /// service definition exists (managed recovery owns that
@@ -524,6 +529,10 @@ pub fn list_drives_at(registry_path: &Path) -> RegistryState {
     }
     let mut drives = Vec::new();
     let mut skipped = Vec::new();
+    // One shared observation input for every drive in this list: the
+    // registrar publishes domain state in the App Group container,
+    // matched by registry name. No observation is an inert Unknown.
+    let domain_container = super::finder_domain::production_container();
     // One connection per drive needs one entry per directory: two
     // names for one drive_dir would key two map entries (and two
     // list rows under one key) for the same owner socket. The first
@@ -623,6 +632,10 @@ pub fn list_drives_at(registry_path: &Path) -> RegistryState {
                         availability,
                         service_state,
                         enablement,
+                        finder_domain: super::finder_domain::read_for_name(
+                            domain_container.as_deref(),
+                            &entry.name,
+                        ),
                         session,
                     }
                 })

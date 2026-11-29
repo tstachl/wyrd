@@ -237,6 +237,12 @@ test("drive view carries facts plus the live verdict", () => {
       enablement: "enabled",
       detail: "login start recorded",
     },
+    finder_domain: {
+      state: "pending",
+      detail: 'Click Enable in Finder for "Wyrd - alpha".',
+      url: null,
+      name: "alpha",
+    },
     session: {
       state: "unlocked",
       detail: "the owner answered this session — the drive is open",
@@ -257,6 +263,12 @@ test("drive view carries facts plus the live verdict", () => {
     enablement: {
       enablement: "enabled",
       detail: "login start recorded",
+    },
+    finder_domain: {
+      state: "pending",
+      detail: 'Click Enable in Finder for "Wyrd - alpha".',
+      url: null,
+      name: "alpha",
     },
     session: {
       state: "unlocked",
@@ -345,6 +357,12 @@ test("registry states flatten the status without stutter", () => {
         enablement: {
           enablement: "enabled",
           detail: "login start recorded",
+        },
+        finder_domain: {
+          state: "pending",
+          detail: 'Click Enable in Finder for "Wyrd - alpha".',
+          url: null,
+          name: "alpha",
         },
         session: {
           state: "unlocked",

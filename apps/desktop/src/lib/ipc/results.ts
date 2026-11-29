@@ -360,6 +360,19 @@ export type SessionState =
   | { state: "unlocked"; detail: string }
   | { state: "locked"; detail: string };
 
+/**
+ * The File Provider domain's observed readiness for one drive, written by
+ * the registrar and read from the App Group container. `pending` means the
+ * domain is registered but Finder has not enabled or materialised it, so the
+ * shell must not present the drive as ready. `unknown` is terminal and
+ * changes nothing. Source of truth: `FinderDomainState` in
+ * `crates/wyrd-desktop/src/finder_domain.rs`.
+ */
+export type FinderDomainState =
+  | { state: "ready"; detail: string; url: string | null; name: string }
+  | { state: "pending"; detail: string; url: string | null; name: string }
+  | { state: "unknown"; detail: string; url: string | null; name: string };
+
 /** One registered drive for the lifecycle view: facts plus the live verdict. No implicit active drive — the frontend's selection is presentation state, never an authorization boundary. `mountpoint` carries the FUSE mountpoint in `mount` mode (`null` in `vault` mode). */
 export interface DriveView {
   name: string;
@@ -371,6 +384,7 @@ export interface DriveView {
   availability: DriveAvailability;
   service_state: ServiceState;
   enablement: EnablementState;
+  finder_domain: FinderDomainState;
   session: SessionState | null;
 }
 

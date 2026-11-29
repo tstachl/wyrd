@@ -39,6 +39,12 @@ function readySnapshot(): Stamped<RegistryState> {
           availability: { state: "available" },
           service_state: { state: "unknown", detail: "probe" },
           enablement: { enablement: "unknown", detail: "probe" },
+          finder_domain: {
+            state: "unknown",
+            detail: "not observed",
+            url: null,
+            name: "alpha",
+          },
           session: null,
         },
       ],

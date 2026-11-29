@@ -141,6 +141,13 @@
       : presentation.availabilityFor(selectedDriveDir),
   );
 
+  // The owner can answer while Finder still holds the domain disabled.
+  // A pending domain is a presentation gate on the human path: the
+  // drive is not ready until the operator clicks Enable and the URL
+  // materialises. `unknown` is inert and never overrides availability.
+  const selectedFinderDomain = $derived(selectedDrive?.finder_domain ?? null);
+  const finderPending = $derived(selectedFinderDomain?.state === "pending");
+
   const selectedResult = $derived(
     selectedDriveDir === null
       ? null
@@ -1326,15 +1333,24 @@
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2.5">
               <h1 class="truncate text-2xl font-semibold tracking-tight">{selectedDriveName}</h1>
-              <AvailabilityBadge state={selectedAvailability} />
-              {#if selectedSession !== null}
+              {#if finderPending}
                 <span
-                  class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium {selectedSession.state === 'unlocked'
-                    ? 'border-ok/30 bg-ok/10 text-ok'
-                    : 'border-primary/40 bg-primary/10 text-foreground'}"
+                  class="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-foreground"
                 >
-                  {selectedSession.state === "unlocked" ? "Unlocked for this session" : "Locked — needs passphrase"}
+                  <span class="size-1.5 rounded-full bg-current" aria-hidden="true"></span>
+                  Pending — enable in Finder
                 </span>
+              {:else}
+                <AvailabilityBadge state={selectedAvailability} />
+                {#if selectedSession !== null}
+                  <span
+                    class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium {selectedSession.state === 'unlocked'
+                      ? 'border-ok/30 bg-ok/10 text-ok'
+                      : 'border-primary/40 bg-primary/10 text-foreground'}"
+                  >
+                    {selectedSession.state === "unlocked" ? "Unlocked for this session" : "Locked — needs passphrase"}
+                  </span>
+                {/if}
               {/if}
             </div>
             <div class="mt-1 flex min-w-0 items-center gap-1">
@@ -1378,7 +1394,15 @@
           {:else if selectedAvailability === "unavailable"}
             {@render unavailableOverlay(selectedDriveDir)}
           {:else}
-            {#if selectedSession !== null && selectedSession.state === "unlocked"}
+            {#if finderPending}
+              <Alert.Root class="mb-4">
+                <Alert.Title>Finder has not enabled this drive yet</Alert.Title>
+                <Alert.Description class="flex flex-col gap-1 text-foreground/80">
+                  <span>{selectedFinderDomain?.detail}</span>
+                  <span>The owner is running, but the File Provider domain is not serving. Click Enable in Finder, then this view advances without a refresh.</span>
+                </Alert.Description>
+              </Alert.Root>
+            {:else if selectedSession !== null && selectedSession.state === "unlocked"}
               <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ok/30 bg-ok/10 px-4 py-3 text-sm">
                 <span class="text-foreground">Unlocked for this session — the drive is answering. Lock from the header to end the session; unlocking needs the passphrase to open it again, and rebooting this device or locking the drive also ends the session. Quitting the app leaves the drive running.</span>
               </div>

@@ -967,6 +967,11 @@ mod tests {
             enablement: EnablementState::Enabled {
                 detail: "login start recorded".to_string(),
             },
+            finder_domain: super::super::finder_domain::FinderDomainState::Ready {
+                detail: "the domain serves".to_string(),
+                url: Some("/CloudStorage/Wyrd-alpha".to_string()),
+                name: "alpha".to_string(),
+            },
             session: Some(super::super::SessionState::Unlocked {
                 detail: "the owner answered this session — the drive is open".to_string(),
             }),
@@ -983,6 +988,7 @@ mod tests {
                 "availability": {"state": "available"},
                 "service_state": {"state": "running", "detail": "the service manager reports the owner running"},
                 "enablement": {"enablement": "enabled", "detail": "login start recorded"},
+                "finder_domain": {"state": "ready", "detail": "the domain serves", "url": "/CloudStorage/Wyrd-alpha", "name": "alpha"},
                 "session": {"state": "unlocked", "detail": "the owner answered this session — the drive is open"},
             })
         );
@@ -1008,7 +1014,8 @@ mod tests {
                     "availability": {"state": "available"},
                     "service_state": {"state": "running", "detail": "the service manager reports the owner running"},
                     "enablement": {"enablement": "enabled", "detail": "login start recorded"},
-                    "session": {"state": "unlocked", "detail": "the owner answered this session — the drive is open"},
+                    "finder_domain": {"state": "ready", "detail": "the domain serves", "url": "/CloudStorage/Wyrd-alpha", "name": "alpha"},
+                "session": {"state": "unlocked", "detail": "the owner answered this session — the drive is open"},
                 }],
                 "skipped": ["entry \"bad\": key \"bad\" does not match entry name \"other\""],
             })
