@@ -33,6 +33,21 @@ on:
       - "nix/**"
       - "tests/**"
       - ".ngit/nix/**"
+      # Slow-profile and doctest inputs: the profile, aliases and the
+      # docs read by contract tests all feed this master-only gate.
+      - ".cargo/config.toml"
+      - ".config/nextest.toml"
+      - ".pre-commit-config.yaml"
+      - "apps/desktop/**"
+      - "devenv.nix"
+      - "devenv.yaml"
+      - "devenv.lock"
+      - "docs/**"
+      - "gate.toml"
+      - "vendor/**"
+      - ".ngit/release.yaml"
+      - "packaging/linux/md.enesis.wyrd.yaml"
+      - "packaging/macos/fileprovider/Sources/**"
 
 jobs:
   # Slow profile as a pure build: compiles against the shared

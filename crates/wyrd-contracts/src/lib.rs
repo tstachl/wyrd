@@ -379,3 +379,5 @@ mod upgrade_contracts;
 mod vault_contracts;
 #[cfg(test)]
 mod view_contracts;
+#[cfg(test)]
+mod workflow_contracts;
