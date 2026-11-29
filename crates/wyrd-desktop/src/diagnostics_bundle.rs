@@ -28,6 +28,11 @@ use wyrd_settings::app_group_identifier;
 /// input.
 const RECORD_RELATIVE_PATH: &str = "Diagnostics/records.jsonl";
 
+/// The previous sink file. The Swift sink rotates the current file
+/// here once appending would exceed its bound, so a resolution record
+/// can live in either file. The query reads both, oldest first.
+const ROTATED_RECORD_RELATIVE_PATH: &str = "Diagnostics/records.1.jsonl";
+
 /// The two gates every *source* field must pass: the Swift builder
 /// marked it `exportable`, and this allowlist names it explicitly.
 /// The exporter's own desktop record is not a source record; its
@@ -198,11 +203,23 @@ fn level_name(view: &Diagnostics) -> String {
 /// keys, malformed lines, missing sessions, and fields that are not
 /// strings are dropped, never carried through as raw text.
 fn records_from_jsonl(bytes: &[u8], export_session: &str) -> Vec<BundleRecord> {
+    records_from_jsonl_limited(bytes, export_session, MAX_RECORDS)
+}
+
+/// The same parser with an explicit record cap. The bundle keeps its
+/// 200-record bound; the resolution query needs every record in a
+/// bounded sink file so a newest resolution cannot be hidden behind
+/// later callback records.
+fn records_from_jsonl_limited(
+    bytes: &[u8],
+    export_session: &str,
+    max_records: usize,
+) -> Vec<BundleRecord> {
     let text = String::from_utf8_lossy(bytes);
     let mut used = 0usize;
     let mut records = Vec::new();
     for line in text.lines() {
-        if records.len() >= MAX_RECORDS || used > MAX_SOURCE_BYTES {
+        if records.len() >= max_records || used > MAX_SOURCE_BYTES {
             break;
         }
         used = used.saturating_add(line.len().saturating_add(1));
@@ -307,6 +324,19 @@ const RESOLUTION_STAGES: &[&str] = &[
     "pathTooLong",
 ];
 
+/// The closed classes a failed resolution may report. `resolved` is
+/// an outcome, not a class, and is deliberately absent. A hand-edited
+/// `failure-class` outside this set is skipped, never rendered as an
+/// authoritative class in the app.
+const FAILURE_CLASSES: &[&str] = &[
+    "unreachable",
+    "noGroupContainer",
+    "aliasMissing",
+    "aliasEscapes",
+    "badTarget",
+    "pathTooLong",
+];
+
 /// The builder emits exactly `operation outcome stage=<closed stage>`.
 /// A closed shape keeps this field from carrying unrelated user text.
 fn valid_summary(value: &str) -> bool {
@@ -382,13 +412,19 @@ pub fn socket_resolution_from_records(records: &[BundleRecord]) -> SocketResolut
         if failed {
             // The field is the primary signal; the closed summary
             // stage is the fallback so a record missing the field
-            // still names a class, never a healthy relabel.
+            // still names a class, never a healthy relabel. A field
+            // outside the closed set is refused, not rendered.
+            let failure_class = match field("failure-class") {
+                Some(value) if FAILURE_CLASSES.contains(&value.as_str()) => value,
+                Some(_) => continue,
+                None => stage.to_string(),
+            };
             return SocketResolution::Unresolvable {
                 group,
                 container,
                 socket_path,
                 drive_id,
-                failure_class: field("failure-class").unwrap_or_else(|| stage.to_string()),
+                failure_class,
             };
         }
         if stage == "resolved" {
@@ -424,20 +460,27 @@ pub fn socket_resolution_at(container: Option<&Path>) -> SocketResolution {
     let Some(container) = container else {
         return SocketResolution::Absent;
     };
-    let sink = container.join(RECORD_RELATIVE_PATH);
-    let Ok(mut file) = std::fs::File::open(&sink) else {
-        return SocketResolution::Absent;
-    };
-    let mut bytes = Vec::new();
-    if file
-        .by_ref()
-        .take(MAX_SOURCE_BYTES as u64)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return SocketResolution::Absent;
+    // The sink rotates its current file into `records.1.jsonl`. Read
+    // the older file first so the combined order, newest-first, puts
+    // current-file records ahead of rotated ones. Each read is bound
+    // by the sink's own 512 KiB ceiling; no unbounded allocation.
+    let session = new_session_id();
+    let mut records = Vec::new();
+    for relative in [ROTATED_RECORD_RELATIVE_PATH, RECORD_RELATIVE_PATH] {
+        let Ok(mut file) = std::fs::File::open(container.join(relative)) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file
+            .by_ref()
+            .take(MAX_SOURCE_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .is_ok()
+        {
+            records.extend(records_from_jsonl_limited(&bytes, &session, usize::MAX));
+        }
     }
-    socket_resolution_from_records(&records_from_jsonl(&bytes, &new_session_id()))
+    socket_resolution_from_records(&records)
 }
 
 /// Production half of [`socket_resolution_at`], resolving the sink
@@ -834,6 +877,89 @@ mod tests {
                 failure_class: "aliasMissing".to_string(),
             }
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A resolution behind 200 later callback records is still found:
+    /// the query does not inherit the bundle export's record cap.
+    #[test]
+    fn resolution_query_reads_past_the_bundle_record_cap() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "g", "drive-id": "a".repeat(64)}),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        let sink = dir.join(RECORD_RELATIVE_PATH);
+        let mut all = std::fs::read_to_string(&sink).unwrap();
+        for index in 0..(MAX_RECORDS + 20) {
+            all.push_str(&format!(
+                "{}\n",
+                serde_json::json!({
+                    "version": 1,
+                    "timestamp": format!("2026-01-02T00:00:{index:02}Z"),
+                    "summary": "createItem ok stage=completed",
+                    "fields": {"session": format!("s{index}")},
+                })
+            ));
+        }
+        std::fs::write(&sink, all).unwrap();
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Unresolvable {
+                group: "g".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: "a".repeat(64),
+                failure_class: "aliasMissing".to_string(),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Rotation must not hide the resolution: a record in the older
+    /// file is still reported, and a newer record in the current file
+    /// wins over it.
+    #[test]
+    fn resolution_query_reads_the_rotated_sink() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "old", "drive-id": "a".repeat(64), "failure-class": "pathTooLong"}),
+            "resolveSocket failed stage=pathTooLong",
+        );
+        let current = dir.join(RECORD_RELATIVE_PATH);
+        let rotated = dir.join(ROTATED_RECORD_RELATIVE_PATH);
+        std::fs::rename(&current, &rotated).unwrap();
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Unresolvable {
+                group: "old".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: "a".repeat(64),
+                failure_class: "pathTooLong".to_string(),
+            }
+        );
+        let newer = serde_json::json!({
+            "version": 1,
+            "timestamp": "2026-02-01T00:00:00Z",
+            "summary": "resolveSocket failed stage=badTarget",
+            "fields": {"session": "s", "group": "new", "drive-id": "b".repeat(64), "failure-class": "badTarget"},
+        });
+        std::fs::write(&current, format!("{newer}\n")).unwrap();
+        match socket_resolution_at(Some(&dir)) {
+            SocketResolution::Unresolvable { group, .. } => assert_eq!(group, "new"),
+            other => panic!("expected the current file's resolution, got {other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A hand-edited failure class outside the closed set is skipped,
+    /// never rendered as an authoritative class in the card.
+    #[test]
+    fn an_unclosed_failure_class_is_skipped() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "g", "drive-id": "a".repeat(64), "failure-class": "attacker prose"}),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        assert_eq!(socket_resolution_at(Some(&dir)), SocketResolution::Absent);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

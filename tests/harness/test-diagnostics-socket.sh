@@ -69,6 +69,12 @@ need 'pub fn socket_resolution_from_records' "$RUST_BUNDLE" \
     "Rust: no pure resolution projection"
 need 'pub fn socket_resolution()' "$RUST_BUNDLE" \
     "Rust: no production resolution query"
+need 'records.1.jsonl' "$RUST_BUNDLE" \
+    "Rust: rotated sink not read by the query"
+need 'usize::MAX' "$RUST_BUNDLE" \
+    "Rust: query inherits the bundle record cap"
+need 'FAILURE_CLASSES' "$RUST_BUNDLE" \
+    "Rust: failure class not constrained to the closed set"
 need 'SocketResolution' "$RUST_LIB" \
     "Rust: typed resolution not re-exported"
 need 'diagnostics_socket_resolution' "$RUST_CMD" \
