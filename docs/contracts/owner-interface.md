@@ -40,15 +40,15 @@ from the platform convention
 effective `WYRD_APP_GROUP`: a runtime override wins, otherwise the
 value baked at build time from `WYRD_APP_GROUP` or a derived
 `APPLE_TEAM_ID`, otherwise a generic local placeholder that is
-never a team id — the real group is a local deployment input.
-Before an owner can publish the socket, the CLI refuses a
-disagreement with the installed extension's rendered group (naming
-both values) and a group socket path that cannot fit `sun_path`
-(naming the path and its length); verified for development signing
-only — Developer ID and notarized paths are unverified, see the
-packaging note) and the drive
+never a team id — the real group is a local deployment input;
+verified for development signing only — Developer ID and notarized
+paths are unverified, see the packaging note) and the drive
 from the served drive itself, then publishes the alias the domain
-resolves through; it is compiled on every
+resolves through. Before that bind, the CLI preflight and the
+production group bind both refuse a disagreement with the
+extension's rendered group (naming both values) and a group socket
+path that cannot fit `sun_path` (naming the path and its length).
+It is compiled on every
 platform but binds the group socket only where the container
 exists, so the "macOS" scoping is the consumer plus the container,
 not a platform gate in the framing code. Absent container means a

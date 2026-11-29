@@ -36,11 +36,12 @@ pub use host::{
     PoisonCounts, ResourceBudgets, RunningSettings, RuntimeMaterialization, SyncReport, WyrdNode,
 };
 pub use settings::{
-    app_group_identifier, app_group_identifier_from, apply_diagnostics_update, apply_sparse_update,
-    default_diagnostics_mirror_container, default_settings_path, diagnostics_level_at,
-    diagnostics_mirror_container_for, diagnostics_mirror_path_in, overrides_for,
-    overrides_for_path, publish_diagnostics_mirror, read_settings, settings_key_for,
-    split_file_overrides, validate_deployment, write_settings, AppGroupValidationError,
+    app_group_identifier, app_group_identifier_from, appex_info_plist_from_exe,
+    apply_diagnostics_update, apply_sparse_update, default_diagnostics_mirror_container,
+    default_settings_path, diagnostics_level_at, diagnostics_mirror_container_for,
+    diagnostics_mirror_path_in, overrides_for, overrides_for_path, publish_diagnostics_mirror,
+    read_settings, representative_fingerprint, settings_key_for, split_file_overrides,
+    validate_deployment, validate_running_deployment, write_settings, AppGroupValidationError,
     AppSettingsFile, DiagnosticLevel, DiagnosticSettingsSection, DiagnosticsUpdate,
     DiagnosticsUpdateError, DriveSettingsSection, GroupMismatch, SettingsWriteError,
     SocketBudgetError, APPEX_GROUP_KEY, APP_GROUP_ENV, APP_SETTINGS_VERSION,

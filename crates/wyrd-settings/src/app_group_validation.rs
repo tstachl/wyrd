@@ -199,6 +199,7 @@ pub fn validate_deployment(
     cli_group: &str,
     appex_plist: Option<(&[u8], &str)>,
     home: Option<&Path>,
+    fingerprint_hex: &str,
 ) -> Result<PathBuf, AppGroupValidationError> {
     if let Some((bytes, source)) = appex_plist {
         let rendered = rendered_group_from_plist(bytes).ok_or_else(|| {
@@ -214,7 +215,7 @@ pub fn validate_deployment(
             }));
         }
     }
-    validate_socket_budget(cli_group, home, &representative_fingerprint())
+    validate_socket_budget(cli_group, home, fingerprint_hex)
         .map_err(AppGroupValidationError::Budget)
 }
 
@@ -265,6 +266,7 @@ mod tests {
                 "/App/PlugIns/WyrdFileProvider.appex/Contents/Info.plist",
             )),
             Some(Path::new("/Users/short")),
+            &representative_fingerprint(),
         )
         .unwrap_err();
         match error {
@@ -287,6 +289,7 @@ mod tests {
             "dev.group.md.enesis.wyrd",
             Some((&bytes, "/App/Info.plist")),
             Some(Path::new("/Users/short")),
+            &representative_fingerprint(),
         )
         .unwrap_err();
         assert!(matches!(error, AppGroupValidationError::Unreadable(_)));
@@ -294,7 +297,13 @@ mod tests {
 
     #[test]
     fn no_bundle_skips_agreement_but_keeps_the_budget_check() {
-        let path = validate_deployment("g", None, Some(Path::new("/Users/short"))).unwrap();
+        let path = validate_deployment(
+            "g",
+            None,
+            Some(Path::new("/Users/short")),
+            &representative_fingerprint(),
+        )
+        .unwrap();
         assert!(path.ends_with(format!(
             "g/{GROUP_SOCKET_RELATIVE}/{}.sock",
             representative_fingerprint()

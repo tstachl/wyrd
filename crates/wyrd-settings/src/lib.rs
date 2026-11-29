@@ -32,9 +32,9 @@
 mod app_group_validation;
 
 pub use app_group_validation::{
-    rendered_group_from_plist, socket_path_for, validate_deployment, validate_socket_budget,
-    AppGroupValidationError, GroupMismatch, SocketBudgetError, APPEX_GROUP_KEY,
-    FINGERPRINT_HEX_LEN, GROUP_SOCKET_RELATIVE, SUN_PATH_LIMIT,
+    rendered_group_from_plist, representative_fingerprint, socket_path_for, validate_deployment,
+    validate_socket_budget, AppGroupValidationError, GroupMismatch, SocketBudgetError,
+    APPEX_GROUP_KEY, FINGERPRINT_HEX_LEN, GROUP_SOCKET_RELATIVE, SUN_PATH_LIMIT,
 };
 
 use std::collections::BTreeMap;

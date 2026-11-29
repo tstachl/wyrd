@@ -22,6 +22,8 @@ HELPER="$ROOT/packaging/macos/app-group.sh"
 SWIFT="$ROOT/packaging/macos/fileprovider/Sources/AppGroup.swift"
 PREFLIGHT="$ROOT/crates/wyrd-cli/src/preflight.rs"
 DAEMON="$ROOT/crates/wyrd-cli/src/lib.rs"
+DAEMON_SETTINGS="$ROOT/crates/wyrd-daemon/src/settings.rs"
+BIND="$ROOT/crates/wyrd-daemon/src/owner/server/service.rs"
 GROUP='dev.group.md.enesis.wyrd'
 
 # 1. No team-specific id is committed as a default, anywhere. A team
@@ -61,14 +63,25 @@ need 'AppGroup.identifier' \
     "registrar: group does not use the one accessor"
 pass "CLI, appex, registrar and diagnostics use the one accessor"
 
-# 3. Runtime agreement: the CLI preflight reads the installed appex
-# plist and refuses a mismatch naming both values.
-need 'fn appex_info_plist_from_exe' "$PREFLIGHT" \
-    "preflight: no appex plist locator"
+# 3. Runtime agreement: the shared daemon helper reads the appex plist
+# from the running binary's bundle, and both the CLI preflight and the
+# production group bind call it. The bind point is the enforcement:
+# unlock, store-backed bootstrap, wyrd-host and direct composition all
+# reach it, so no owner path can skip the refusal.
+need 'fn appex_info_plist_from_exe' "$DAEMON_SETTINGS" \
+    "daemon: no appex plist locator"
+need 'fn validate_running_deployment' "$DAEMON_SETTINGS" \
+    "daemon: no shared validation helper"
+need 'validate_deployment(&group, rendered, home.as_deref(), drive_hex)' "$DAEMON_SETTINGS" \
+    "daemon: helper does not delegate to the pure validator"
+need 'validate_running_deployment(' "$BIND" \
+    "production group bind: validation not called"
+need 'fileprovider_socket_fingerprint()' "$BIND" \
+    "production group bind: budget does not use the bound path"
 need 'fn app_group_preflight' "$PREFLIGHT" \
-    "preflight: no App Group validation hook"
-need 'validate_deployment' "$PREFLIGHT" \
-    "preflight: deployment validation not called"
+    "preflight: no early App Group validation hook"
+need 'validate_running_deployment(&wyrd_daemon::representative_fingerprint())' "$PREFLIGHT" \
+    "preflight: does not call the shared validator"
 need 'CliError::AppGroup' "$PREFLIGHT" \
     "preflight: refusal not mapped to a CLI error"
 need 'app_group_preflight()?' "$DAEMON" \
