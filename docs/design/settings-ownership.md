@@ -119,8 +119,10 @@ rejected (new runtime transition, in-flight-work semantics,
 owner-interface expansion). The app-wide `diagnostics` level is the one
 exception (§9 / T20): its live delivery is `diagnostics-set` with a
 `diagnostics-status` read-back in `docs/contracts/owner-interface.md`,
-with no durable fact, mutation or policy entry, and in-flight work
-keeping the level it started under.
+with no durable fact, mutation or policy entry. The Rust log filter is
+process-wide: the live change governs events emitted after the reload,
+including those from work that started earlier; the extension keeps
+one callback at the level it started under.
 Saving and applying are separate outcomes: saved /
 restart-required / restarting / applied-on-restartup / saved-but-
 restart-failed. Never report application from restart acceptance.

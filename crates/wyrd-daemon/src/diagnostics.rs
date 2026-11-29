@@ -138,7 +138,8 @@ impl DiagnosticsController {
     }
 
     /// The level `diagnostics-status` reports. It changes only after a
-    /// committed settings write and an accepted filter reload.
+    /// committed settings write and, when a sink is installed, an
+    /// accepted filter reload.
     pub fn level(&self) -> DiagnosticLevel {
         // The only writer stores `as_u8` of the closed enum.
         from_u8(self.level.load(Ordering::Acquire))
