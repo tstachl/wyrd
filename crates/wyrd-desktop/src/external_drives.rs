@@ -95,7 +95,7 @@ impl ExternalDrivesState {
 /// resolver, which prefers the runtime override and otherwise uses
 /// the value baked at build time — the same id the owner, the appex
 /// and the registrar use.
-fn group_container_with_home(group: &str, home: &Path) -> Option<PathBuf> {
+pub(crate) fn group_container_with_home(group: &str, home: &Path) -> Option<PathBuf> {
     // A group id must stay one directory component inside Group
     // Containers, mirroring the registrar's own refusal.
     if group.is_empty() || group.contains('/') || group == "." || group == ".." {

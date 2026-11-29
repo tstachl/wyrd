@@ -112,6 +112,7 @@ in
       bash tests/harness/test-macos-link-order.sh
       bash tests/harness/test-dev-install.sh
       bash tests/harness/test-uninstall-dev.sh
+      bash tests/harness/test-registrar.sh
       bash tests/harness/test-deadwood.sh
       bash tests/harness/test-build-dmg.sh
       bash tests/harness/test-desktop-frontend-gate.sh
