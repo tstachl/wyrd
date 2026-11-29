@@ -5,24 +5,34 @@
 # path (App Group container, `fileproviderd`, Finder CloudStorage mount) is
 # exercised rather than the Linux/FUSE path used by wyrd-alpha.yaml.
 #
-# Provisioning is idempotent: Lima can run it again on restart. It establishes
-# an Aqua session via automatic login (without one the App Group container is
-# never materialized and `open -a` fails) and stages a PPPC profile granting
-# Full Disk Access to the processes that own the acceptance run. macOS 27 no
-# longer supports `profiles install`, so the profile must be installed once
-# through System Settings → Profiles; the script refuses to pretend it can do
-# that silently.
+# Provisioning is idempotent: Lima can run it again on restart. Lima 2.3
+# skips the first-login Setup Assistant screens via
+# `osOpts.Darwin.suppressFirstLoginSetup`; the account and its auto-login
+# still come from the guest image and the kcpassword block below. An Aqua
+# session is required (without one the App Group container is never
+# materialized and `open -a` fails). The script also stages a PPPC profile
+# granting Full Disk Access to the processes that own the acceptance run.
+# macOS 27 no longer supports `profiles install`, so the profile must be
+# installed once through System Settings → Profiles; the script refuses to
+# pretend it can do that silently.
 #
-# Use `limactl create --name macos27 <template>`, `limactl start macos27`,
-# then `limactl stop macos27` and `limactl start macos27`. The first boot
+# Use `limactl create --name macos-27 <template>`, `limactl start macos-27`,
+# then `limactl stop macos-27` and `limactl start macos-27`. The first boot
 # configures automatic login but still shows the login window; the second
-# boot logs in without a password. A one-shot `limactl start <template>` is
-# deprecated.
+# boot logs in without a password and skips the Setup Assistant wizard.
+# macOS 27 still shows a first-login Apple Account pane that needs one
+# click. A one-shot `limactl start <template>` is deprecated.
 
-minimumLimaVersion: 2.1.0
+minimumLimaVersion: 2.3.0
 vmType: vz
 os: Darwin
 arch: aarch64
+# Skip the first-login wizard. This writes the Setup Assistant preference
+# plists before any GUI session starts; it does not create the account or
+# grant FDA, so the kcpassword and PPPC blocks below still apply.
+osOpts:
+  Darwin:
+    suppressFirstLoginSetup: true
 images:
 - location: https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/UniversalMac_27.2.1_26B131_Restore.ipsw
   arch: aarch64
@@ -55,10 +65,12 @@ containerd:
     digest: sha256:2322f29f451189dd790b5d7c599b4600c210ff0f2c10244308a8e6a024274066
 guestInstallPrefix: /usr/local
 message: |
-  Use `limactl create --name macos27 <template>`, `limactl start macos27`,
-  then `limactl stop macos27` and `limactl start macos27`. The first boot
+  Use `limactl create --name macos-27 <template>`, `limactl start macos-27`,
+  then `limactl stop macos-27` and `limactl start macos-27`. The first boot
   configures automatic login but still shows the login window; the second
-  boot logs in without a password.
+  boot logs in without a password and skips the Setup Assistant wizard.
+  macOS 27 still shows a first-login Apple Account pane, which needs one
+  click ("Other Sign-In Options"); it is not suppressed by the template.
   The user password for the GUI session is stored in `~/password` in the guest.
   Automatic login is regenerated from that file on every provisioning pass.
   After first boot, install /etc/wyrd/lima-fda.mobileconfig once in
