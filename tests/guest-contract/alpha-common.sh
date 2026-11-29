@@ -5,8 +5,7 @@
 # helper here is the suite in both harnesses; steps live in the
 # harness scripts.
 #
-# Layout (all guest-local disk, never a shared fs — FUSE mountpoints
-# : the suite owns its own state tree)):
+# Layout (all guest-local disk; the suite owns its own state tree):
 #   $E2E_ROOT/drives/<name>   drive directories under test
 #   $E2E_ROOT/creds/<name>    identity/passphrase files (0600)
 #   $E2E_ROOT/mnt/<name>      FUSE mountpoints

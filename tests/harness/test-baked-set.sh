@@ -20,8 +20,8 @@ die() { echo "  FAIL: $1" >&2; exit 1; }
 # image. Directory prefixes may be variables ($SCRIPT_DIR, /etc/...), so
 # the basename is taken first and only it must be a strict filename;
 # anything dynamic (the generated env file, shellcheck directives) fails
-# the character class and is excluded. Both the $SCRIPT_DIR form (the baked-layout form
-# share) and the /etc/wyrd-tests form (microVM image) resolve to the same
+# the character class and is excluded. Both the $SCRIPT_DIR form (checkout
+# or baked layout) and the /etc/wyrd-tests form (microVM image) resolve to the same
 # basename, so one list covers both harnesses.
 required_from() {
   {
