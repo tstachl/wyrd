@@ -9,7 +9,7 @@ Wyrd is an encrypted, content-addressed, append-only filesystem whose snapshots 
 - **Immutable, content-addressed objects.** ContentId names the canonical payload; StorageId names its ciphertext. Writing the same content twice is a no-op. There is no garbage collection in v0.
 - **Logical identity vs physical storage.** Snapshots describe the drive; devices hold whatever subset local policy pins. Pin/evict changes what a device holds, never what the drive contains.
 - **Signed, append-only history.** Snapshots are signed by the author's Nostr identity key and bound to the DriveId and the authorizing membership transition. Conflicts keep both heads; there is no automatic merge.
-- **Nostr is identity and signatures only.** No Nostr event formats, no social-Nostr dependencies. Membership state is always encrypted.
+- **Nostr supplies identity and control-plane transport, not object encryption.** Wyrd uses secp256k1 keys and BIP-340 signatures. NIP-44 and NIP-59 carry control-plane messages, never object bytes. Membership state is always encrypted. The canonical boundary is `contracts/trust.md`.
 
 ## Crate boundaries
 
