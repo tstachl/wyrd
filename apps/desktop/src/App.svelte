@@ -147,6 +147,18 @@
   // materialises. `unknown` is inert and never overrides availability.
   const selectedFinderDomain = $derived(selectedDrive?.finder_domain ?? null);
   const finderPending = $derived(selectedFinderDomain?.state === "pending");
+  const finderReadyToPresent = $derived(finderPending && selectedAvailability === "available");
+
+  // The registrar republishes domain state every five seconds. While
+  // the selected drive is pending, re-read the lifecycle on the same
+  // cadence so clicking Enable in Finder advances the view without
+  // a manual refresh. The timer is torn down as soon as the state
+  // leaves pending or the selection changes.
+  $effect(() => {
+    if (!finderPending) return;
+    const timer = setInterval(() => void refreshLifecycle(), 5000);
+    return () => clearInterval(timer);
+  });
 
   const selectedResult = $derived(
     selectedDriveDir === null
@@ -1333,7 +1345,7 @@
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2.5">
               <h1 class="truncate text-2xl font-semibold tracking-tight">{selectedDriveName}</h1>
-              {#if finderPending}
+              {#if finderReadyToPresent}
                 <span
                   class="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-foreground"
                 >
@@ -1394,7 +1406,7 @@
           {:else if selectedAvailability === "unavailable"}
             {@render unavailableOverlay(selectedDriveDir)}
           {:else}
-            {#if finderPending}
+            {#if finderReadyToPresent}
               <Alert.Root class="mb-4">
                 <Alert.Title>Finder has not enabled this drive yet</Alert.Title>
                 <Alert.Description class="flex flex-col gap-1 text-foreground/80">

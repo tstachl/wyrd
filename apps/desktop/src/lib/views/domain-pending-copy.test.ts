@@ -17,7 +17,7 @@ test("pending domain is derived from the registrar observation", () => {
 });
 
 test("the header replaces Available and Unlocked while pending", () => {
-  const start = app.indexOf("{#if finderPending}");
+  const start = app.indexOf("{#if finderReadyToPresent}");
   const end = app.indexOf('<Tabs.List>');
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
@@ -26,6 +26,17 @@ test("the header replaces Available and Unlocked while pending", () => {
   expect(header).toContain("{:else}");
   expect(header).toContain("<AvailabilityBadge state={selectedAvailability} />");
   expect(header).toContain("Unlocked for this session");
+});
+
+test("a pending domain is re-observed until Finder enables it", () => {
+  expect(app).toContain("setInterval(() => void refreshLifecycle(), 5000)");
+  expect(app).toContain("return () => clearInterval(timer)");
+  expect(app).toContain('if (!finderPending) return;');
+  // The pending badge needs a live availability verdict: a stale
+  // pending record must not hide Unavailable or Locked.
+  expect(app).toContain(
+    'const finderReadyToPresent = $derived(finderPending && selectedAvailability === "available");',
+  );
 });
 
 test("the status view explains Enable and withholds the answering claim", () => {

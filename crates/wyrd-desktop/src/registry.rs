@@ -482,6 +482,13 @@ fn probe_drive(drive_dir: &Path) -> DriveAvailability {
 /// entry. The explicit path exists for tests; production passes the
 /// default derivation.
 pub fn list_drives_at(registry_path: &Path) -> RegistryState {
+    list_drives_at_in(registry_path, super::finder_domain::production_container())
+}
+
+/// The same read with an injected domain-state container, for
+/// hermetic tests: no macOS container and no live owner are needed
+/// to pin that a registrar observation reaches the drive view.
+pub fn list_drives_at_in(registry_path: &Path, domain_container: Option<PathBuf>) -> RegistryState {
     let bytes = match std::fs::read(registry_path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -532,7 +539,6 @@ pub fn list_drives_at(registry_path: &Path) -> RegistryState {
     // One shared observation input for every drive in this list: the
     // registrar publishes domain state in the App Group container,
     // matched by registry name. No observation is an inert Unknown.
-    let domain_container = super::finder_domain::production_container();
     // One connection per drive needs one entry per directory: two
     // names for one drive_dir would key two map entries (and two
     // list rows under one key) for the same owner socket. The first
@@ -1803,4 +1809,44 @@ mod tests {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// The registrar's observation reaches the drive view by registry
+    /// name. An injected container pins the wiring without a macOS App
+    /// Group or a live owner.
+    #[test]
+    fn registrar_domain_observation_reaches_the_drive_view() {
+        let dir = std::env::temp_dir().join(format!(
+            "wyrd-desktop-domain-view-{}-{}",
+            std::process::id(),
+            NEXT_DOMAIN_VIEW_DIR.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("drive/alpha")).unwrap();
+        let path = dir.join("drives.json");
+        write_registry_at(&path, &write_map(&dir, ["alpha"])).unwrap();
+        let container = dir.join("container");
+        let state_dir = container.join(super::super::finder_domain::STATE_DIR);
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(
+            state_dir.join("deadbeef.json"),
+            r#"{"state":"pending","detail":"Click Enable in Finder for \"Wyrd - alpha\".","url":null,"name":"alpha"}"#,
+        )
+        .unwrap();
+
+        let state = list_drives_at_in(&path, Some(container));
+        assert_eq!(state.drives.len(), 1, "{:?}", state.skipped);
+        assert!(state.drives[0].finder_domain.needs_enable());
+        assert_eq!(
+            state.drives[0].finder_domain,
+            super::super::finder_domain::FinderDomainState::Pending {
+                detail: "Click Enable in Finder for \"Wyrd - alpha\".".to_string(),
+                url: None,
+                name: "alpha".to_string(),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    static NEXT_DOMAIN_VIEW_DIR: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(0);
 }

@@ -114,27 +114,20 @@ pub fn read_for_name(container: Option<&Path>, name: &str) -> FinderDomainState 
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
+        // One stray or future-version file must not poison other
+        // drives: skip unreadable or malformed files and keep looking
+        // for this drive's record. `Unknown` is returned only when no
+        // valid observation for this name exists.
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) => {
-                return FinderDomainState::Unknown {
-                    detail: format!("cannot read a domain observation: {error}"),
-                    url: None,
-                    name: name.to_string(),
-                }
-            }
+            Err(_) => continue,
         };
         // Require all four fields explicitly. Serde would otherwise
         // fill a missing `url` with None and turn a truncated record
         // into a seemingly authoritative verdict.
-        let invalid = || FinderDomainState::Unknown {
-            detail: format!("malformed domain observation: {}", path.display()),
-            url: None,
-            name: name.to_string(),
-        };
         let value: serde_json::Value = match serde_json::from_slice(&bytes) {
             Ok(value) => value,
-            Err(_) => return invalid(),
+            Err(_) => continue,
         };
         let fields = match value.as_object() {
             Some(fields)
@@ -144,12 +137,12 @@ pub fn read_for_name(container: Option<&Path>, name: &str) -> FinderDomainState 
             {
                 fields
             }
-            _ => return invalid(),
+            _ => continue,
         };
         let state: FinderDomainState =
             match serde_json::from_value(serde_json::Value::Object(fields.clone())) {
                 Ok(state) => state,
-                Err(_) => return invalid(),
+                Err(_) => continue,
             };
         let observed_name = match &state {
             FinderDomainState::Ready { name, .. }
@@ -247,6 +240,19 @@ mod tests {
         let state = read_for_name(Some(&container), "alpha");
         assert!(matches!(state, FinderDomainState::Unknown { .. }));
         assert!(!state.needs_enable());
+    }
+
+    #[test]
+    fn a_stray_bad_file_does_not_poison_other_drives() {
+        let container = temp_dir().join("container");
+        let dir = container.join(STATE_DIR);
+        write_state(&dir, "0.json", r#"{"state":"ready","name":"alpha"}"#);
+        write_state(
+            &dir,
+            "a.json",
+            r#"{"state":"pending","detail":"enable","url":null,"name":"alpha"}"#,
+        );
+        assert!(read_for_name(Some(&container), "alpha").needs_enable());
     }
 
     #[test]

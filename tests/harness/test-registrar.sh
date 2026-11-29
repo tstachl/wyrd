@@ -131,6 +131,10 @@ need(
     "pending detail does not name the display drive",
 )
 need("isDirectory", "ready is not gated on an existing directory")
+need(
+    "contentsOfDirectory(atPath: url.path)",
+    "ready does not probe that the domain root can be enumerated"
+)
 
 # 6. A failed domain read never becomes ready or pending: both the
 #    error and timeout branches publish unknown for every drive.

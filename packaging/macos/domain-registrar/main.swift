@@ -241,7 +241,18 @@ private func observeDomain(_ domain: NSFileProviderDomain) -> DomainObservation 
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var isDirectory: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-        return .url(url, isDirectory: exists && isDirectory.boolValue)
+        guard exists, isDirectory.boolValue else {
+            return .url(url, isDirectory: false)
+        }
+        // A CloudStorage placeholder can still stat as a directory.
+        // Enumerating the root is the cheapest available serving
+        // probe: a domain fileproviderd cannot serve refuses a read.
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: url.path)
+            return .url(url, isDirectory: true)
+        } catch {
+            return .url(url, isDirectory: false)
+        }
     }
 }
 
