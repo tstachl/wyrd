@@ -334,8 +334,8 @@ an ad-hoc identity, and signs the app, bundled CLI, registrar, appex
 and the image itself with that one free-team Apple Development
 identity. Set `APPLE_TEAM_ID` (or a full `WYRD_APP_GROUP`) when your free team is not the generic placeholder: the App Group is
 team-prefixed, so the derived value must match the signing team or
-the build fails closed. Use a short team-prefixed group such as
-`JU2RFHWQPH.g.wyrd` in a macOS acceptance VM: a long home path plus
+the build fails closed. Use a short team-prefixed group in a macOS
+acceptance VM: a long home path plus
 the default long group pushes the owner's AF_UNIX socket path past
 the platform limit; the CLI now refuses such a deployment before the
 owner starts, naming the path and its length. The image carries an `Applications` symlink
