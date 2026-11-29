@@ -39,6 +39,18 @@ account, so the first boot still shows the login window and the second boot
 logs in without a password or Setup Assistant. A one-shot
 `limactl start macos-27.yaml` is deprecated for the same reason.
 
+## Automated Wyrd install
+
+Put the rehearsal image at `~/wyrd-stage/Wyrd-entitled.dmg` on the host before
+the guest's first login. The template mounts that folder read-only at
+`/Volumes/wyrd-stage`. A LaunchAgent in the guest then performs the install as
+a person would: it opens Finder at the share, opens the dmg, copies `Wyrd.app`
+into `/Applications`, verifies its signature and launches the app. It uses
+`cliclick` from a launchd-spawned session, with Accessibility pre-granted by
+the `cliclick-accessibility` TCC preset in the patched Lima. If the dmg is
+absent, the agent does nothing; if Wyrd is already installed, it exits.
+Progress is written to `/tmp/wyrd-guest-install.log` in the guest.
+
 ## One-time manual prerequisites
 
 macOS 27 removed `profiles install`: the provisioning script stages

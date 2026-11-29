@@ -4,7 +4,7 @@
 # Apple's VZMacGuestProvisioningOptions first-boot path (P1), auto-login
 # (A1) and pre-boot TCC entries (B2). This is a dev-only package: the
 # release closure never resolves it.
-{ fetchFromGitHub, lima }:
+{ fetchFromGitHub, lima, perl }:
 
 lima.overrideAttrs (old: {
   pname = "lima-patched";
@@ -18,4 +18,13 @@ lima.overrideAttrs (old: {
   };
 
   vendorHash = "sha256-RNAPjuspt8PYRtPanoqWjoNHlgfJ+ypziX44EdvAyOI=";
+  nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ perl ];
+
+  # Upstream fork has no preset for cliclick. Add one so the guest installer
+  # can send real mouse and keyboard events from a LaunchAgent. In place of
+  # a checked-in .patch (whose context lines trip git diff --check), patch
+  # the Go source directly during the Nix patch phase.
+  postPatch = (old.postPatch or "") + ''
+    perl -0pi -e 's/(\t"lima-guestagent-full-disk-access": \{.*?\n\t\},\n)/$1\t"cliclick-accessibility": {\n\t\t{\n\t\t\tservice: "kTCCServiceAccessibility",\n\t\t\tclient:  "\/opt\/local\/bin\/cliclick",\n\t\t},\n\t},\n/s' pkg/guestpatch/macos/tcc_darwin.go
+  '';
 })
