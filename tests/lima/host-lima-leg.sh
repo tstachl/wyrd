@@ -14,8 +14,14 @@ set -euo pipefail
 HOST_LOGS="/tmp/lima/logs/$(date +%Y%m%d-%H%M%S)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/../harness/e2e-guard.sh"
-e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/run-alpha.sh" \
+if [[ -f "$SCRIPT_DIR/../harness/e2e-guard.sh" ]]; then
+  source "$SCRIPT_DIR/../harness/e2e-guard.sh"
+elif [[ -f "$SCRIPT_DIR/e2e-guard.sh" ]]; then
+  source "$SCRIPT_DIR/e2e-guard.sh"
+else
+  echo "  FAIL: e2e-guard.sh in neither checkout nor baked layout" >&2; exit 2
+fi
+e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/alpha-gate-entry.sh" \
   || { echo "  FAIL: unwrapped leg invocation refused" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/alpha-common.sh"

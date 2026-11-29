@@ -410,10 +410,19 @@
                   # live-mount task runs it in-guest; adding it
                   # to this image needs no second role, address or host
                   # policy change. No toolchain is needed in-guest.
+                  # The wyrd-alpha leg runs its full contract on this
+                  # same role: it starts its own relay (RELAY_MANAGED=1)
+                  # and its --host-leg needs the developer host binary,
+                  # so both ride here rather than in a fourth role that
+                  # would need a host-side dnsmasq reservation.
                   environment.systemPackages =
                     [ wyrdPkg pkgs.nak ]
                       ++ nixpkgs.lib.optionals (role == "peer-o")
-                      [ self.packages.x86_64-linux.wyrd-live-mount-tests ];
+                      [
+                        self.packages.x86_64-linux.wyrd-live-mount-tests
+                        self.packages.x86_64-linux.wyrd-host
+                        pkgs.nostr-rs-relay
+                      ];
                 })
               ] ++ extraModules;
             };

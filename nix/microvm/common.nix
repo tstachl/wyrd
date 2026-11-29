@@ -129,6 +129,7 @@
     environment.etc = {
       "wyrd-tests/alpha-common.sh".source = ../../tests/lima/alpha-common.sh;
       "wyrd-tests/alpha-lima.sh".source = ../../tests/lima/alpha-lima.sh;
+      "wyrd-tests/host-lima-leg.sh".source = ../../tests/lima/host-lima-leg.sh;
       "wyrd-tests/alpha-microvm-legs.sh".source = ../../tests/microvm/alpha-microvm-legs.sh;
       "wyrd-tests/owner-socket.py".source = ../../tests/microvm/owner-socket.py;
       "wyrd-tests/alpha-lima-matrix.py".source = ../../tests/lima/alpha-lima-matrix.py;
