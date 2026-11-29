@@ -66,8 +66,11 @@ own App Group entitlement and needs no user-facing FDA grant.
 Pass the App Group explicitly with `WYRD_APP_GROUP` when building the RC and
 `--group` when running the scenario. Use a short, team-prefixed group: a long
 group plus the default `/Users/<user>.guest` home makes the owner's AF_UNIX
-socket path exceed macOS's 104-byte limit. The team identifier is a local
-deployment input; it is never checked into this repository.
+socket path exceed macOS's 104-byte limit. The CLI now refuses such a
+deployment before the owner starts and names the path and its length, and
+refuses a group that disagrees with the installed extension's rendered
+group, naming both values. The team identifier is a local deployment
+input; it is never checked into this repository.
 
 ## Run
 

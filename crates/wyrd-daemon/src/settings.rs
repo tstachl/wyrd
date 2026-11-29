@@ -585,8 +585,10 @@ fn apply_update_to_file(
 }
 
 pub use wyrd_settings::{
-    app_group_identifier, app_group_identifier_from, APP_GROUP_ENV, APP_TEAM_ENV,
-    DEFAULT_APP_GROUP_IDENTIFIER,
+    app_group_identifier, app_group_identifier_from, rendered_group_from_plist, socket_path_for,
+    validate_deployment, validate_socket_budget, AppGroupValidationError, GroupMismatch,
+    SocketBudgetError, APPEX_GROUP_KEY, APP_GROUP_ENV, APP_TEAM_ENV, DEFAULT_APP_GROUP_IDENTIFIER,
+    FINGERPRINT_HEX_LEN, GROUP_SOCKET_RELATIVE, SUN_PATH_LIMIT,
 };
 /// Mirror location inside the App Group container, relative to its
 /// root. The extension reads exactly this path

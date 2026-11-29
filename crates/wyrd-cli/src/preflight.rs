@@ -1,9 +1,7 @@
 //! macOS mount preflight: macFUSE runtime and mountpoint probes.
 //! Typed outcomes (not rendered strings) so callers branch on
 //! variants; the mount composer is the only production caller.
-#[cfg(all(target_os = "macos", feature = "mount"))]
 use crate::CliError;
-#[cfg(any(test, all(target_os = "macos", feature = "mount")))]
 use std::path::{Path, PathBuf};
 
 #[cfg(all(target_os = "macos", feature = "mount"))]
@@ -145,6 +143,65 @@ pub(crate) fn check_mountpoint(mountpoint: &Path) -> Result<(), String> {
 /// stale regular file at macfuse0 passes here and fails at mount, where
 /// the mount error stays authoritative.
 ///
+/// Locate the installed appex `Info.plist` from a running CLI path.
+/// Both the app binary (`Contents/MacOS/Wyrd`) and the bundled CLI
+/// (`Contents/Resources/wyrd`) resolve to the same `Contents`, so the
+/// walk checks two ancestors and never guesses further. A CLI outside
+/// an app bundle has no extension to compare against.
+pub(crate) fn appex_info_plist_from_exe(exe: &Path) -> Option<PathBuf> {
+    let mut ancestor = exe.parent();
+    for _ in 0..2 {
+        let dir = ancestor?;
+        if dir.file_name().is_some_and(|name| name == "Contents") {
+            return Some(
+                dir.join("PlugIns")
+                    .join("WyrdFileProvider.appex")
+                    .join("Contents")
+                    .join("Info.plist"),
+            );
+        }
+        ancestor = dir.parent();
+    }
+    None
+}
+
+/// Refuse a deployment where the CLI and the installed extension
+/// disagree about the App Group, or where the bound group socket path
+/// cannot fit `sun_path`. Both refusals name what is wrong: the two
+/// group values, or the path and its measured length.
+///
+/// No bundle means no extension to compare against (a headless
+/// launchd owner); the socket budget is still checked. A present but
+/// unrendered or unreadable plist is a refusal, never a skip.
+pub(crate) fn app_group_preflight() -> Result<(), CliError> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let group = wyrd_daemon::app_group_identifier();
+    let plist = std::env::current_exe()
+        .ok()
+        .and_then(|exe| appex_info_plist_from_exe(&exe));
+    let input = match plist.as_ref() {
+        None => None,
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|error| {
+                CliError::AppGroup(format!(
+                    "cannot read the installed extension's group from {}: {error}",
+                    path.display()
+                ))
+            })?;
+            Some((bytes, path.display().to_string()))
+        }
+    };
+    let rendered = input
+        .as_ref()
+        .map(|(bytes, source)| (bytes.as_slice(), source.as_str()));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    wyrd_daemon::validate_deployment(&group, rendered, home.as_deref())
+        .map(|_| ())
+        .map_err(|error| CliError::AppGroup(error.to_string()))
+}
+
 /// Test-only single-bundle renderer over [`probe_macfuse_runtime`];
 /// production selects pairs with [`select_macfuse_runtime`].
 #[cfg(test)]
@@ -161,5 +218,35 @@ pub(crate) fn check_macfuse_runtime(bundle: &Path, dev_dir: &Path) -> Result<(),
             "macFUSE kext is not loaded (no {}/macfuse0): load it, approve \"Benjamin Fleischer\" in Privacy & Security, and reboot per the README",
             dev_dir.display()
         )),
+    }
+}
+
+#[cfg(test)]
+mod app_group_tests {
+    use super::*;
+
+    #[test]
+    fn a_bundled_cli_finds_the_appex_plist() {
+        let exe = Path::new("/Applications/Wyrd.app/Contents/Resources/wyrd");
+        assert_eq!(
+            appex_info_plist_from_exe(exe),
+            Some(PathBuf::from(
+                "/Applications/Wyrd.app/Contents/PlugIns/WyrdFileProvider.appex/Contents/Info.plist"
+            ))
+        );
+        let app_exe = Path::new("/Applications/Wyrd.app/Contents/MacOS/Wyrd");
+        assert_eq!(
+            appex_info_plist_from_exe(app_exe),
+            appex_info_plist_from_exe(exe)
+        );
+    }
+
+    #[test]
+    fn a_loose_binary_has_no_extension_to_compare() {
+        assert_eq!(
+            appex_info_plist_from_exe(Path::new("/usr/local/bin/wyrd")),
+            None
+        );
+        assert_eq!(appex_info_plist_from_exe(Path::new("wyrd")), None);
     }
 }

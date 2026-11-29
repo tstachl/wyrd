@@ -39,8 +39,12 @@ from the platform convention
 (`~/Library/Group Containers/<group>`, where `<group>` is the
 effective `WYRD_APP_GROUP`: a runtime override wins, otherwise the
 value baked at build time from `WYRD_APP_GROUP` or a derived
-`APPLE_TEAM_ID`, otherwise the team-prefixed default
-`JU2RFHWQPH.group.md.enesis.wyrd`; verified for development signing
+`APPLE_TEAM_ID`, otherwise a generic local placeholder that is
+never a team id — the real group is a local deployment input.
+Before an owner can publish the socket, the CLI refuses a
+disagreement with the installed extension's rendered group (naming
+both values) and a group socket path that cannot fit `sun_path`
+(naming the path and its length); verified for development signing
 only — Developer ID and notarized paths are unverified, see the
 packaging note) and the drive
 from the served drive itself, then publishes the alias the domain

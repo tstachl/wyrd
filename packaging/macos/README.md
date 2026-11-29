@@ -103,15 +103,16 @@ mode, or leave it unset and the wrapper infers it from the signing inputs
 so a direct build matches the signature it made.
 
 Bundle identities: app `md.enesis.wyrd` (from `tauri.conf.json`),
-extension `md.enesis.wyrd.fileprovider`, group default
-`JU2RFHWQPH.group.md.enesis.wyrd`. The group id is one
-environment-configurable value: `WYRD_APP_GROUP` overrides the
-default at build time (rendered into the entitlements, the appex
-`Info.plist` and the registrar launch agent) and at runtime (Rust
-path derivation). The default is team-prefixed so a free Personal
-Team can resolve the container without registering a group, and
-distribution with the same team needs no change; a future signing
-team sets the one variable. The resolved container is
+extension `md.enesis.wyrd.fileprovider`, group default a generic
+local placeholder (`dev.group.md.enesis.wyrd`). The group id is one
+environment-configurable value: `WYRD_APP_GROUP` (or a team id
+derived from `APPLE_TEAM_ID`) overrides the default at build time
+(rendered into the entitlements, the appex `Info.plist` and the
+registrar launch agent) and at runtime (Rust path derivation). A
+team id is a local deployment input and is never committed as the
+default. A team-prefixed id lets a free Personal Team resolve the
+container without registering a group; a future signing team sets
+the one variable. The resolved container is
 `~/Library/Group Containers/<group-id>` with the id spelled verbatim,
 team prefix included. A signed probe on macOS 15.8.3 (24H241) confirmed
 this for both an ad-hoc and an Apple Development identity, sandboxed and
@@ -122,11 +123,13 @@ was that build's id, not a prefix-stripping rule. Developer ID and
 notarised distribution remain unverified. The group id is part of every
 group-socket path:
 `<account home>/Library/Group Containers/<group>/Sockets/<16 hex>.sock`.
-With the team-prefixed default this is 94 bytes plus the short account
+With a team-prefixed group this is 94 bytes plus the short account
 name, against 103 usable bytes of `sun_path`, so accounts of ten
-characters or more exceed the ceiling. The bind fails closed with an
-error naming `WYRD_APP_GROUP`; choose a shorter override for such an
-account. Accordingly: the extension resolves through `containerURL` and
+characters or more exceed the ceiling. The CLI refuses the run before
+an owner starts, naming the offending path and its byte length;
+choose a shorter `WYRD_APP_GROUP` for such an account. A CLI whose
+effective group differs from the installed extension's rendered group
+is refused at the same point, naming both values. Accordingly: the extension resolves through `containerURL` and
 never hardcodes; the unsandboxed daemon derives the same directory
 from the configured id. A socket-path disagreement is therefore
 not explained by the group id alone. Check plugin registration
@@ -176,8 +179,8 @@ embedded appex's identifier, team, entitlement, and profile, plus the
 domain registrar, before the app reaches /Applications.
 
 `WYRD_APP_GROUP` selects the App Group id for the whole build; the
-default is the team-prefixed `JU2RFHWQPH.group.md.enesis.wyrd`. The
-build renders it into the entitlements, the appex `Info.plist` and
+default is a generic local placeholder. The build renders the
+effective value into the entitlements, the appex `Info.plist` and
 the registrar launch agent. A future signing team changes one value,
 not 37 literals.
 
@@ -297,13 +300,13 @@ packaging/macos/install-dev.sh \
 
 `WYRD_SIGN_APPEX=1` in the environment is equivalent. This signs the appex
 with the same identity as the app, CLI and registrar. No provisioning
-profile is involved: the default group id is the unprovisioned macOS
+profile is involved: the group id is the unprovisioned macOS
 form. Apple distinguishes two macOS App Group forms: a
 `group.`-prefixed id needs a profile and portal registration, while a
 `<team-id>.`-prefixed id needs neither — the system checks that the team
-prefix matches the signing team. The default
-`JU2RFHWQPH.group.md.enesis.wyrd` is the second form, so a team-signed
-appex can resolve its container. The extension then writes detailed
+prefix matches the signing team. Supplying `APPLE_TEAM_ID` derives
+the second form, so a team-signed appex can resolve its container.
+The extension then writes detailed
 records to `<container>/Diagnostics/records.jsonl` and a user-requested
 export can carry them.
 
@@ -329,13 +332,13 @@ packaging/macos/build-dmg.sh --out /path/to/Wyrd.dmg
 It reads `APPLE_IDENTITY` from SecretSpec (or `--identity`), refuses
 an ad-hoc identity, and signs the app, bundled CLI, registrar, appex
 and the image itself with that one free-team Apple Development
-identity. Set `APPLE_TEAM_ID` too when your free team is not the
-baked `JU2RFHWQPH` default: the App Group is team-prefixed, so a
-different signing team otherwise fails closed. `WYRD_APP_GROUP`
-overrides the derived value. Use a short team-prefixed group such as
-`JU2RFHWQPH.g` in a macOS Lima guest: its `/Users/<user>.guest` home
-plus the default long group pushes the owner's AF_UNIX socket path
-past the platform limit. The image carries an `Applications` symlink
+identity. Set `APPLE_TEAM_ID` (or a full `WYRD_APP_GROUP`) when your free team is not the generic placeholder: the App Group is
+team-prefixed, so the derived value must match the signing team or
+the build fails closed. Use a short
+team-prefixed group in a macOS guest: a `/Users/<user>.guest` home
+plus a long group pushes the owner's AF_UNIX socket path past the
+platform limit; the CLI now refuses such a deployment before the
+owner starts, naming the path and its length. The image carries an `Applications` symlink
 to `/Applications`, so the install is one drag. It builds through
 `build-bundle.sh` in the same profile-free posture as
 `--stable-identity --sign-appex`, stages one `Wyrd.app`, creates a
@@ -518,10 +521,10 @@ The scheme, therefore:
   login (`RunAtLoad`); the full Finder observable (domain
   registered from the registry, clean machine shows drives) stays
   pending the signing-owner verification below, not claimed here.
-  `<group>` is the `WYRD_APP_GROUP` value (default
-  `JU2RFHWQPH.group.md.enesis.wyrd`; the historical observation
-  used the then-current unprefixed id — see Bundle identities above
-  for the qualification). Stage 1 probed the container directory form
+  `<group>` is the effective `WYRD_APP_GROUP` value (a generic
+  local placeholder by default; the historical observation used an
+  earlier team-prefixed id — see Bundle identities above for the
+  qualification). Stage 1 probed the container directory form
   with the stub name `wyrd-probe.sock` under a team-signed build
   and recorded the team and build type; the per-drive filename
   form is decided in the Stage 2 design contract below, which
@@ -799,8 +802,8 @@ machine to add a domain, and per the Stage 1 rule an ad-hoc build
 has no effective group-container entitlement, so there is no path
 to listen on. Team-signed deltas for the distribution run: a
 Developer ID identity for Gatekeeper trust, a provisioning
-profile carrying the App Group (`WYRD_APP_GROUP`, default
-`JU2RFHWQPH.group.md.enesis.wyrd`), a
+profile carrying the App Group (the effective `WYRD_APP_GROUP`,
+a local deployment input), a
 containing app to register the domain, and notarization — then
 the Stage 1 procedure above applies. The notarized
 `fileproviderd` load check itself stays with the signing owner.
@@ -1055,8 +1058,8 @@ reasoning stands on its own terms and is preserved here:
 
 ### Decisions (this PR)
 
-1. **Wyrd.app joins the configured App Group** (default
-   `JU2RFHWQPH.group.md.enesis.wyrd`). It stays unsandboxed;
+1. **Wyrd.app joins the configured App Group** (effective
+   `WYRD_APP_GROUP`, a local deployment input). It stays unsandboxed;
    the only new key is `com.apple.security.application-groups`. The
    direct-path registry, socket, and provisioning design is unchanged.
 2. **The app initializes the App Group container at launch.** The
@@ -1114,8 +1117,8 @@ stays nested-first, one Developer ID, `--options runtime`.
 unrestricted entitlement in Apple's docs, and a team-prefixed group
 id (`<TEAM_ID>.…`) can be used without registering the group. That
 allows a free Personal Team to exercise the real container
-lifecycle, which is why the default is now team-prefixed
-(`JU2RFHWQPH.group.md.enesis.wyrd`). Personal Team profiles expire
+lifecycle, which is why a team-prefixed id is supplied through
+`APPLE_TEAM_ID` rather than committed. Personal Team profiles expire
 after seven days. `WYRD_APP_GROUP` changes the id in one setting
 (the build renders the entitlements, Info.plist and registrar
 agent; Rust reads it at runtime) if a different team signs a

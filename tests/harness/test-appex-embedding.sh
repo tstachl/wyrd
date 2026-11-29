@@ -28,7 +28,7 @@ pass "README pins the accepted embedded layout"
 # 2. One App Group default, declared once per language; every other
 # consumer reads it. A comment mentioning the group must not satisfy
 # the check. Build-time files carry a token that the build renders.
-GROUP='JU2RFHWQPH.group.md.enesis.wyrd'
+GROUP='dev.group.md.enesis.wyrd'
 HELPER="$ROOT/packaging/macos/app-group.sh"
 grep -F >/dev/null "WYRD_APP_GROUP_DEFAULT='$GROUP'" "$HELPER" \
   || die "app-group.sh: default drifted"

@@ -18,7 +18,7 @@ pass() { PASS=$((PASS + 1)); echo "  PASS: $1"; }
 die() { echo "  FAIL: $1" >&2; exit 1; }
 
 APPEX="$ROOT/packaging/macos/fileprovider/WyrdFileProvider.entitlements"
-GROUP='JU2RFHWQPH.group.md.enesis.wyrd'
+GROUP='dev.group.md.enesis.wyrd'
 TOKEN='@WYRD_APP_GROUP@'
 
 # 1. The reopened decision is recorded: the unsandboxed app keeps its

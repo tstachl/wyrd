@@ -12,9 +12,11 @@ import Foundation
 private final class AppGroupBundleFinder {}
 
 enum AppGroup {
-    /// The built-in default. Keep in step with the Rust accessor and
-    /// the shell helper; the Harness pins the cross-language agreement.
-    static let defaultIdentifier = "JU2RFHWQPH.group.md.enesis.wyrd"
+    /// Generic, non-deployable local placeholder. An Apple Team ID is
+    /// a personal deployment input rendered at build time, never a
+    /// committed default. Keep in step with the Rust accessor and the
+    /// shell helper; the Harness pins cross-language agreement.
+    static let defaultIdentifier = "dev.group.md.enesis.wyrd"
     static let environmentKey = "WYRD_APP_GROUP"
 
     /// Pure resolution so the Harness can exercise the override and

@@ -1,6 +1,47 @@
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
 use wyrd_daemon::LiveError;
+
+/// The App Group preflight runs only where an owner could publish a
+/// group socket. Status and other queries must never be refused for
+/// a deployment they do not take part in.
+#[test]
+fn app_group_preflight_is_scoped_to_owner_starting_commands() {
+    let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
+    let owner_start = parse(&[
+        "wyrd",
+        "owner",
+        "/srv/drive",
+        "--identity-file",
+        "/tmp/id",
+        "--passphrase-file",
+        "/tmp/pp",
+    ]);
+    assert!(starts_owner(&owner_start));
+    let owner_status = parse(&[
+        "wyrd",
+        "owner",
+        "/srv/drive",
+        "--identity-file",
+        "/tmp/id",
+        "--passphrase-file",
+        "/tmp/pp",
+        "status",
+    ]);
+    assert!(!starts_owner(&owner_status));
+    let sync_status = parse(&[
+        "wyrd",
+        "sync",
+        "/srv/drive",
+        "--identity-file",
+        "/tmp/id",
+        "--passphrase-file",
+        "/tmp/pp",
+        "status",
+    ]);
+    assert!(!starts_owner(&sync_status));
+}
+
 #[test]
 fn init_command_creates_a_reopenable_drive() {
     let temp = TempDir::new();
