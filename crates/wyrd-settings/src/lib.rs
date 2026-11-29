@@ -21,10 +21,21 @@
 //! rather than guessing. Absent keys leave the compiled defaults
 //! in place — the schema never materializes defaults.
 //!
-//! This crate also owns the macOS App Group id default and its
-//! `WYRD_APP_GROUP` override: one value the daemon, the desktop
-//! export and the build-time rendering all read. It is a string
-//! setting, not path resolution or filesystem access.
+//! This crate also owns the macOS App Group id accessor and its
+//! `WYRD_APP_GROUP` override: one value the daemon, the CLI, the
+//! desktop export and the build-time rendering all read. The
+//! fallback is a generic local placeholder, never a Team ID. The
+//! validation half refuses a CLI/appex disagreement and a group
+//! socket path that exceeds `sun_path`; both are pure functions here,
+//! with the CLI preflight owning the process and file reads.
+
+mod app_group_validation;
+
+pub use app_group_validation::{
+    rendered_group_from_plist, representative_fingerprint, socket_path_for, validate_deployment,
+    validate_socket_budget, AppGroupValidationError, GroupMismatch, SocketBudgetError,
+    APPEX_GROUP_KEY, FINGERPRINT_HEX_LEN, GROUP_SOCKET_RELATIVE, SUN_PATH_LIMIT,
+};
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -51,11 +62,14 @@ pub const APP_GROUP_ENV: &str = "WYRD_APP_GROUP";
 pub const APP_TEAM_ENV: &str = "APPLE_TEAM_ID";
 /// Effective App Group id baked at build time by `build.rs`: the
 /// runtime default a launchd-spawned owner and the desktop export
-/// use when no runtime override is set. Keep in step with the Swift
-/// and shell helpers; the Harness pins the cross-language agreement.
+/// use when no runtime override is set. The fallback is a generic,
+/// non-deployable local placeholder — never an Apple Team ID, which
+/// is a personal deployment input supplied at build or run time.
+/// Keep in step with the Swift and shell helpers; the Harness pins
+/// the cross-language agreement.
 pub const DEFAULT_APP_GROUP_IDENTIFIER: &str = match option_env!("WYRD_EFFECTIVE_APP_GROUP") {
     Some(value) if !value.is_empty() => value,
-    _ => "JU2RFHWQPH.group.md.enesis.wyrd",
+    _ => "dev.group.md.enesis.wyrd",
 };
 
 /// Resolve the group id from an explicit override, for pure tests.
@@ -598,9 +612,10 @@ mod tests {
     }
 
     /// The baked default comes from `build.rs`, which mirrors the
-    /// shell helper. In a plain build (no identity env) it equals the
-    /// historical team-prefixed constant; the constant is never an
-    /// empty string even if a toolchain fails to pass the env.
+    /// shell helper. In a plain build (no identity env) it is the
+    /// generic local placeholder, never a team-prefixed id; the
+    /// constant is never empty even if a toolchain fails to pass the
+    /// env.
     #[test]
     fn app_group_default_is_baked_and_nonempty() {
         // build.rs trims and filters empty identity inputs, so a
@@ -609,9 +624,16 @@ mod tests {
             DEFAULT_APP_GROUP_IDENTIFIER.ends_with(".group.md.enesis.wyrd"),
             "the baked default carries the group suffix"
         );
+        if option_env!("WYRD_EFFECTIVE_APP_GROUP").is_none() {
+            assert_eq!(
+                DEFAULT_APP_GROUP_IDENTIFIER.split('.').next(),
+                Some("dev"),
+                "the plain-build default is a generic placeholder, never a team id"
+            );
+        }
         assert_eq!(
             DEFAULT_APP_GROUP_IDENTIFIER,
-            option_env!("WYRD_EFFECTIVE_APP_GROUP").unwrap_or("JU2RFHWQPH.group.md.enesis.wyrd"),
+            option_env!("WYRD_EFFECTIVE_APP_GROUP").unwrap_or("dev.group.md.enesis.wyrd"),
             "the runtime default equals what build.rs baked"
         );
         assert_eq!(

@@ -53,7 +53,7 @@ pass "dev env bootstrap stays dev-only"
 # carrying its own literal. The Rust default is baked at build time
 # (build.rs) so a launchd-spawned owner agrees with the appex; its
 # source holds the fallback literal inside the option_env match.
-GROUP='JU2RFHWQPH.group.md.enesis.wyrd'
+GROUP='dev.group.md.enesis.wyrd'
 grep -F >/dev/null "\"$GROUP\"" \
   "$ROOT/crates/wyrd-settings/src/lib.rs" \
   || die "wyrd-settings: fallback default drifted"

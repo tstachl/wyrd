@@ -585,9 +585,73 @@ fn apply_update_to_file(
 }
 
 pub use wyrd_settings::{
-    app_group_identifier, app_group_identifier_from, APP_GROUP_ENV, APP_TEAM_ENV,
-    DEFAULT_APP_GROUP_IDENTIFIER,
+    app_group_identifier, app_group_identifier_from, rendered_group_from_plist,
+    representative_fingerprint, socket_path_for, validate_deployment, validate_socket_budget,
+    AppGroupValidationError, GroupMismatch, SocketBudgetError, APPEX_GROUP_KEY, APP_GROUP_ENV,
+    APP_TEAM_ENV, DEFAULT_APP_GROUP_IDENTIFIER, FINGERPRINT_HEX_LEN, GROUP_SOCKET_RELATIVE,
+    SUN_PATH_LIMIT,
 };
+
+/// Locate the appex plist relative to a running binary. Both the app
+/// binary (`Contents/MacOS/Wyrd`) and the bundled CLI
+/// (`Contents/Resources/wyrd`) resolve to the same `Contents`, so the
+/// walk checks two ancestors and never guesses further.
+pub fn appex_info_plist_from_exe(exe: &Path) -> Option<PathBuf> {
+    let mut ancestor = exe.parent();
+    for _ in 0..2 {
+        let dir = ancestor?;
+        if dir.file_name().is_some_and(|name| name == "Contents") {
+            return Some(
+                dir.join("PlugIns")
+                    .join("WyrdFileProvider.appex")
+                    .join("Contents")
+                    .join("Info.plist"),
+            );
+        }
+        ancestor = dir.parent();
+    }
+    None
+}
+
+/// Validate this process's group deployment before an owner can bind
+/// a group socket. The side-effecting half of [`validate_deployment`]:
+/// it resolves the running binary, the installed extension and the
+/// home, then delegates the verdict to the pure function. Every owner
+/// path — CLI, `wyrd-host`, direct daemon composition — funnels
+/// through this so none can skip the refusal.
+///
+/// Off macOS there is no group socket to bind, so the check is inert.
+pub fn validate_running_deployment(drive_hex: &str) -> Result<PathBuf, AppGroupValidationError> {
+    if !cfg!(target_os = "macos") {
+        return Ok(PathBuf::new());
+    }
+    let group = app_group_identifier();
+    // Only a bundle the running binary belongs to is authoritative.
+    // A PATH-invoked CLI may be paired with no app at all, and an
+    // unrelated install in /Applications is not evidence of its
+    // group — comparing against one would refuse correct dev runs.
+    let plist = std::env::current_exe()
+        .ok()
+        .and_then(|exe| appex_info_plist_from_exe(&exe));
+    let input = match plist.as_ref() {
+        None => None,
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|error| {
+                AppGroupValidationError::Unreadable(format!(
+                    "cannot read the installed extension's group from {}: {error}",
+                    path.display()
+                ))
+            })?;
+            Some((bytes, path.display().to_string()))
+        }
+    };
+    let rendered = input
+        .as_ref()
+        .map(|(bytes, source)| (bytes.as_slice(), source.as_str()));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    validate_deployment(&group, rendered, home.as_deref(), drive_hex)
+}
+
 /// Mirror location inside the App Group container, relative to its
 /// root. The extension reads exactly this path
 /// (`Sources/Diagnostics.swift`), so the two spellings must agree.

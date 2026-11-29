@@ -17,13 +17,17 @@
 //! Resolution order mirrors `packaging/macos/app-group.sh`:
 //!   WYRD_APP_GROUP       full id, explicit override (wins)
 //!   APPLE_TEAM_ID   derives <team>.group.md.enesis.wyrd
-//!   built-in default     the team-prefixed default
+//!   built-in default     a generic local placeholder, never a team id
 //!
 //! Re-runs only when an identity input changes. The raw identity
 //! inputs are never emitted into the artifact — only the resulting
 //! group id, which the runtime needs.
 
-const DEFAULT_GROUP: &str = "JU2RFHWQPH.group.md.enesis.wyrd";
+// A generic, non-deployable local placeholder. An Apple Team ID is a
+// personal deployment input and must be supplied through
+// APPLE_TEAM_ID (or a full id through WYRD_APP_GROUP); it is never
+// committed as the default.
+const DEFAULT_GROUP: &str = "dev.group.md.enesis.wyrd";
 const GROUP_SUFFIX: &str = "group.md.enesis.wyrd";
 const TEAM_LEN: usize = 10;
 

@@ -16,11 +16,14 @@
 #   WYRD_APP_GROUP        full id, explicit override (wins)
 #   APPLE_TEAM_ID    a developer's 10-character Apple Team ID;
 #                         derives <team>.group.md.enesis.wyrd
-# With neither set, the built-in team-prefixed default stands. A
-# third party only has to set their team id; the group suffix is an
-# app invariant shared with the Rust and Swift helpers.
+# With neither set, the generic local placeholder stands — never a
+# team id. A third party only has to set their team id; the group
+# suffix is an app invariant shared with the Rust and Swift helpers.
 
-WYRD_APP_GROUP_DEFAULT='JU2RFHWQPH.group.md.enesis.wyrd'
+# Generic, non-deployable local placeholder. An Apple Team ID is a
+# personal deployment input: pass APPLE_TEAM_ID (or a full id in
+# WYRD_APP_GROUP) at build and run time. It is never committed here.
+WYRD_APP_GROUP_DEFAULT='dev.group.md.enesis.wyrd'
 WYRD_APP_GROUP_SUFFIX='group.md.enesis.wyrd'
 
 # Derive the group id from APPLE_TEAM_ID when WYRD_APP_GROUP is

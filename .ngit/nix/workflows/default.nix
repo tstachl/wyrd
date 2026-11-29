@@ -107,6 +107,7 @@ in
       bash tests/harness/test-cli-vocabulary.sh
       bash tests/harness/test-appex-embedding.sh
       bash tests/harness/test-entitlements.sh
+      bash tests/harness/test-app-group.sh
       bash tests/harness/test-bundler-hook.sh
       bash tests/harness/test-switchover.sh
       bash tests/harness/test-macos-link-order.sh

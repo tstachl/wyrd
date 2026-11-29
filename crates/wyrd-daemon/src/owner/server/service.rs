@@ -354,6 +354,15 @@ impl OwnerService {
                     return;
                 }
                 if let Some(container) = production_group_container() {
+                    // The late bind uses the same production group.
+                    // A deployment the initial bind would refuse must
+                    // not slip through here once the container appears.
+                    if let Err(error) = crate::settings::validate_running_deployment(
+                        &drive.fileprovider_socket_fingerprint(),
+                    ) {
+                        tracing::warn!(%error, "App Group deployment refused; no late group bind");
+                        return;
+                    }
                     match bind_group_endpoints(&container, &drive, &retry_drive_dir) {
                         Ok((group_path, link_path, label_path, group_listener)) => {
                             let group_thread = {
@@ -434,6 +443,22 @@ impl OwnerService {
         match group_container_from_env() {
             None => match production_group_container() {
                 Some(container) => {
+                    // The production group bind is the one place
+                    // every owner path reaches before it can publish
+                    // a socket: the CLI (including `unlock` and
+                    // store-backed `bootstrap`), `wyrd-host` and
+                    // direct daemon composition. Refuse a group
+                    // deployment that would otherwise degrade into
+                    // `socket unresolvable`. With no container there
+                    // is no group socket to bind, so no budget applies.
+                    if let Err(error) = crate::settings::validate_running_deployment(
+                        &served.fileprovider_socket_fingerprint(),
+                    ) {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            error.to_string(),
+                        ));
+                    }
                     Self::bind_with_group_container(handles, drive_dir, &served, &container)
                 }
                 // The app is expected to have created the container

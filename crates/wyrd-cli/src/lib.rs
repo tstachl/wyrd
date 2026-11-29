@@ -273,6 +273,11 @@ pub enum CliError {
     #[error("macOS FUSE preflight failed: {0}")]
     #[cfg(any(test, all(target_os = "macos", feature = "mount")))]
     Preflight(String),
+    /// App Group deployment validation refused the run. The message
+    /// names both group values on a disagreement, or the offending
+    /// socket path and its length when it exceeds `sun_path`.
+    #[error("App Group deployment refused: {0}")]
+    AppGroup(String),
     /// FUSE mount failed.
     #[error("FUSE mount failed: {0}")]
     Mount(#[from] std::io::Error),
@@ -366,6 +371,14 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
     // means the command needs the shared credential prelude below.
     if let Some(result) = dispatch_secretless(&cli) {
         return result;
+    }
+
+    // Before any owner publishes a socket the registrar could turn
+    // into a domain, refuse a CLI/appex group disagreement or a
+    // group socket path that cannot be bound. Status and one-shot
+    // commands never register a drive, so they skip it.
+    if starts_owner(&cli.command) {
+        preflight::app_group_preflight()?;
     }
 
     // Every credential-bearing command loads through this one match,
@@ -637,6 +650,23 @@ pub fn command(args: Vec<String>) -> Result<(), CliError> {
         | Command::Supervise { .. } => {
             unreachable!("secretless command reached the credential dispatch")
         }
+    }
+}
+
+/// Whether this command starts a persistent owner that could publish
+/// a group socket. `owner` defaults to start when it has no
+/// subcommand, and `status` is a query. `drive bootstrap` records a
+/// drive and starts its supervised owner, so it belongs here too.
+fn starts_owner(command: &Command) -> bool {
+    match command {
+        #[cfg(feature = "mount")]
+        Command::Mount { .. } => true,
+        Command::Owner { action, .. } => !matches!(action, Some(OwnerAction::Status)),
+        Command::Drive {
+            action: crate::args::DriveAction::Bootstrap { .. },
+            ..
+        } => true,
+        _ => false,
     }
 }
 
