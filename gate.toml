@@ -144,13 +144,13 @@ img-peer-o = "images.peer-o"
 # The guest-contract leg: the full seven-step guest contract in one Incus
 # guest. Same peer-o image as the live-mount leg, so no new role, MAC or
 # host dnsmasq reservation is needed. Unlike the gated e2e suite this leg
-# runs one script (tests/lima/alpha-lima.sh) and starts its own relay
+# runs one script (tests/guest-contract/alpha-lima.sh) and starts its own relay
 # in-guest (RELAY_MANAGED=1); there is no relay box or relayRole. The
 # guest contract rides the image at /etc/wyrd-tests — no 9p share and no
 # host-built closure handoff. requires names jq, which parses the image
 # manifest; bash, flock, coreutils and timeout ride with the runner.
 [tasks.guest-contract]
-entryPoint = "tests/lima/guest-contract-entry.sh"
+entryPoint = "tests/guest-contract/guest-contract-entry.sh"
 requires = ["jq"]
 guest_log_dir = "guest-contract"
 

@@ -30,7 +30,7 @@ required_from() {
   } | sed -E 's#["'"'"']$##; s#^.*[/"'"'"']##' | grep -E '^[A-Za-z0-9_.-]+\.(sh|py)$' || true
 }
 
-GUEST_SCRIPTS="../lima/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../lima/alpha-common.sh"
+GUEST_SCRIPTS="../guest-contract/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../guest-contract/alpha-common.sh"
 REQUIRED=""
 for _s in $GUEST_SCRIPTS; do
   REQUIRED="$REQUIRED

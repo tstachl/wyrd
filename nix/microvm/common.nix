@@ -71,7 +71,7 @@
       gzip
     ];
     security.sudo.enable = true;
-    # The suite runs as e2e, mirroring the Lima guest's unprivileged
+    # The suite runs as e2e, mirroring the single-guest contract's unprivileged
     # user: the credential-hardening negatives (wrong owner,
     # group-readable) only mean anything as non-root. The uid is
     # pinned, not auto-allocated, to keep file ownership stable
@@ -127,12 +127,12 @@
     # so nothing can be fetched after boot. Paths are relative to
     # this file (nix/microvm/) into the repo's tests/.
     environment.etc = {
-      "wyrd-tests/alpha-common.sh".source = ../../tests/lima/alpha-common.sh;
-      "wyrd-tests/alpha-lima.sh".source = ../../tests/lima/alpha-lima.sh;
-      "wyrd-tests/host-lima-leg.sh".source = ../../tests/lima/host-lima-leg.sh;
+      "wyrd-tests/alpha-common.sh".source = ../../tests/guest-contract/alpha-common.sh;
+      "wyrd-tests/alpha-lima.sh".source = ../../tests/guest-contract/alpha-lima.sh;
+      "wyrd-tests/host-lima-leg.sh".source = ../../tests/guest-contract/host-lima-leg.sh;
       "wyrd-tests/alpha-microvm-legs.sh".source = ../../tests/microvm/alpha-microvm-legs.sh;
       "wyrd-tests/owner-socket.py".source = ../../tests/microvm/owner-socket.py;
-      "wyrd-tests/alpha-lima-matrix.py".source = ../../tests/lima/alpha-lima-matrix.py;
+      "wyrd-tests/alpha-lima-matrix.py".source = ../../tests/guest-contract/alpha-lima-matrix.py;
       # Sourced at runtime by alpha-lima.sh (step selection); without it
       # every microVM phase 1 dies on a missing file before the first
       # check. Keep this set in sync with what the guest-run scripts

@@ -56,7 +56,7 @@ required_from() {
   } | sed -E 's#["'"'"']$##; s#^.*[/"'"'"']##' | grep -E '^[A-Za-z0-9_.-]+\.(sh|py)$' || true
 }
 REQUIRED=""
-for _s in ../lima/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../lima/alpha-common.sh; do
+for _s in ../guest-contract/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../guest-contract/alpha-common.sh; do
   REQUIRED="$REQUIRED
 $(required_from "$SCRIPT_DIR/$_s")"
 done

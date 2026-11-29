@@ -97,7 +97,7 @@
           version = manifest.workspace.package.version or manifest.package.version or (throw "wyrdSrc Cargo.toml has neither [workspace.package] nor [package] version: ${toString src}");
           # One binary per package: the user-facing CLI and the
           # developer-run desktop host (06, headless owner process for
-          # the Linux Lima/Incus order-evidence leg). Library crates ride along as
+          # the Linux guest-contract order-evidence leg). Library crates ride along as
           # dependencies; nothing else installs a binary.
           binFor = pname: mainProgram: cargoExtraArgs: description:
             craneLib.buildPackage {
@@ -233,7 +233,7 @@
       packages = forAllSystems (system: {
         wyrd = wyrdFor system ./. { };
         # Developer-run desktop host (06): the headless owner process
-        # for the Linux Lima/Incus order-evidence leg. Never distributed (07 owns
+        # for the Linux guest-contract order-evidence leg. Never distributed (07 owns
         # the shipped artifact); the flake contract pins only that
         # `-p wyrd-cli` stays the distribution build.
         wyrd-host = wyrdFor system ./. {

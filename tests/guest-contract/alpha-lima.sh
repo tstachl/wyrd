@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# tests/lima/alpha-lima.sh — the Lima e2e contract. Runs INSIDE the NixOS guest
-# (via tests/lima/run-alpha.sh); every assertion here is the suite. Steps mirror
-# the Lima issue's scope 1-6; each step function locks its invariants.
+# tests/guest-contract/alpha-lima.sh — the single-guest end-to-end contract. Runs INSIDE the NixOS guest
+# (via tests/guest-contract/run-alpha.sh); every assertion here is the suite. Steps mirror
+# the guest-contract issue's steps 1-7; each step function locks its invariants.
 #
-# Shared helpers live in tests/lima/alpha-common.sh (also sourced by the
-# microVM legs); this file holds the Lima steps and main.
+# Shared helpers live in tests/guest-contract/alpha-common.sh (also sourced by the
+# microVM legs); this file holds the steps and main.
 set -euo pipefail
 
-# Lima specifics: logs are collected back to the host share on exit,
+# Logs are collected into the guest state root; the entry pulls them out.
 # and the checkout rides the 9p share.
-HOST_LOGS="/tmp/lima/logs/$(date +%Y%m%d-%H%M%S)"
+HOST_LOGS="/tmp/guest-contract/logs/$(date +%Y%m%d-%H%M%S)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Wrapper-only entry, before alpha-common.sh sources the env file
 # (sourcing first would install the published token into this shell
-# and make the comparison vacuous). tests/lima/run-alpha.sh passes the run
+# and make the comparison vacuous). tests/guest-contract/run-alpha.sh passes the run
 # token on invocation (microVM phases 1-5 arrive via the host
 # orchestrator the same way); anything else dies here.
 # shellcheck source=/dev/null
@@ -24,7 +24,7 @@ elif [[ -f "$SCRIPT_DIR/e2e-guard.sh" ]]; then
 else
   echo "  FAIL: e2e-guard.sh in neither checkout nor baked layout" >&2; exit 2
 fi
-e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/run-alpha.sh" \
+e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/guest-contract/e2e-env.sh}" "./tests/guest-contract/run-alpha.sh" \
   || { echo "  FAIL: unwrapped suite invocation refused" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/alpha-common.sh"
@@ -402,7 +402,7 @@ step6_relay() {
   # default (the CLI's own lines are plain stderr, unaffected).
   export E2E_RUST_LOG="${E2E_RUST_LOG:-wyrd_core=debug}"
 
-  # The suite owns the port when it manages the relay (Lima): a
+  # The suite owns the port when it manages the relay (single-guest path): a
   # previous --keep run may have stranded a relay, and two relays
   # cannot share the port. With RELAY_MANAGED=0 (microVM) the relay
   # is an external service and is left alone. Exact-name match only.
@@ -415,7 +415,7 @@ step6_relay() {
 [info]
 relay_url = "$relay/"
 name = "wyrd-e2e"
-description = "Lima e2e relay; guest-local, one run."
+description = "guest-contract e2e relay; guest-local, one run."
 
 [network]
 address = "$RELAY_BIND"
@@ -661,7 +661,7 @@ main() {
   # then unmounts, reaps, and collects the logs. Order is the fix:
   # the relay is a background job of this shell, so
   # cleanup_mounts' bare `wait` would block on it forever if it
-  # were still alive, and the host's `limactl shell` would wait on
+  # were still alive, and the host's agent exec would wait on
   # a pipe that never closes. Mounts and the relay are the two job
   # classes the suite starts: a new background job must join this
   # reap order, or it re-creates the hang.
