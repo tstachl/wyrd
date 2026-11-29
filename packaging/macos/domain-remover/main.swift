@@ -138,7 +138,9 @@ for pass in 1...maxPasses {
     }
 }
 // The last pass may have emptied the provider after its removals:
-// verify once more before declaring the bound exhausted.
+// let fileproviderd publish those removals before the final read, so
+// a completed uninstall is not reported as failed by a stale list.
+Thread.sleep(forTimeInterval: settleSeconds)
 finishIfEmpty(failures: failures)
 // Domains are still registered: report failure, never a clean reset.
 fputs(

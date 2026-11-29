@@ -93,8 +93,10 @@ match 'finishIfEmpty(failures: failures)' "$REMOVER_CODE" \
   || die "success requires a verified empty read after the removals"
 match 'guard found.isEmpty else { return }' "$REMOVER_CODE" \
   || die "the empty-read gate must be reachable from the final read"
+match 'failures += 1' "$REMOVER_CODE" \
+  || die "each failed removal must be counted on its own pass"
 match 'failures > 0' "$REMOVER_CODE" \
-  || die "a removal failure must be counted on its own pass"
+  || die "a counted failure must block a clean reset"
 match 'APPLE_IDENTITY' "$(code "$BUILDER")" \
   || die "the builder must use the SecretSpec signing identity"
 pass "domain removal is supervised, re-read and fails closed"
