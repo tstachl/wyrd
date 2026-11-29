@@ -51,6 +51,26 @@ private func callbackTimeout() -> DispatchTime { .now() + 15 }
 private let maxPasses = 3
 private let settleSeconds = 0.25
 
+/// A clean exit requires a verified empty read, never just a removal
+/// that returned without an error. Re-read here so a pass that emptied
+/// the provider on its last removal still reports success. A failed
+/// read is never empty; a failed removal is never a clean reset.
+private func finishIfEmpty(failures: Int) {
+    switch domains() {
+    case .failed(let detail):
+        fputs("error: could not enumerate domains: \(detail)\n", stderr)
+        exit(1)
+    case .ok(let found):
+        guard found.isEmpty else { return }
+        if failures > 0 {
+            fputs("error: \(failures) domain removal(s) failed.\n", stderr)
+            exit(1)
+        }
+        print("domains: none registered")
+        exit(0)
+    }
+}
+
 /// An unreadable domain list is never the same as an empty one. Mapping
 /// either failure to "no domains" would make the uninstall report a
 /// clean reset when it did nothing.
@@ -103,12 +123,7 @@ for pass in 1...maxPasses {
         exit(1)
     case .ok(let found):
         if found.isEmpty {
-            if failures > 0 {
-                fputs("error: \(failures) domain removal(s) failed.\n", stderr)
-                exit(1)
-            }
-            print("domains: none registered")
-            exit(0)
+            finishIfEmpty(failures: failures)
         }
         print("domains: pass \(pass): removing \(found.count) registered domain(s)")
         for domain in found {
@@ -122,8 +137,10 @@ for pass in 1...maxPasses {
         Thread.sleep(forTimeInterval: settleSeconds)
     }
 }
-// The bound is spent with domains still registered (or with a read
-// that never proved empty): report failure, never a clean reset.
+// The last pass may have emptied the provider after its removals:
+// verify once more before declaring the bound exhausted.
+finishIfEmpty(failures: failures)
+// Domains are still registered: report failure, never a clean reset.
 fputs(
     "error: domains still registered after \(maxPasses) passes; \(failures) removal(s) failed.\n",
     stderr

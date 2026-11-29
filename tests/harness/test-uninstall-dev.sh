@@ -89,6 +89,10 @@ match 'Thread.sleep' "$REMOVER_CODE" \
   || die "a settle delay is needed for fileproviderd propagation"
 match 'still registered after' "$REMOVER_CODE" \
   || die "bound exhaustion must fail instead of claiming a clean reset"
+match 'finishIfEmpty(failures: failures)' "$REMOVER_CODE" \
+  || die "success requires a verified empty read after the removals"
+match 'guard found.isEmpty else { return }' "$REMOVER_CODE" \
+  || die "the empty-read gate must be reachable from the final read"
 match 'failures > 0' "$REMOVER_CODE" \
   || die "a removal failure must be counted on its own pass"
 match 'APPLE_IDENTITY' "$(code "$BUILDER")" \
