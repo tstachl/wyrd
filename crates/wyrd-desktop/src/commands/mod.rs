@@ -38,7 +38,7 @@ use wyrd_owner_client::{
 use wyrd_settings::SparseUpdate;
 
 use crate::credential_ref::CredentialReference;
-use crate::diagnostics_bundle::{self, DiagnosticsExport};
+use crate::diagnostics_bundle::{self, DiagnosticsExport, SocketResolution};
 use crate::diagnostics_view::{self, Diagnostics};
 use crate::external_drives::{self, ExternalDriveStatus, ExternalDrivesState};
 use crate::finder_integration::{self, FinderIntegration};
@@ -339,6 +339,15 @@ pub async fn diagnostics_export<R: Runtime>(app: AppHandle<R>) -> DiagnosticsExp
     .await
 }
 
+/// The latest structured File Provider socket resolution. A local
+/// query like [`diagnostics_export`]: it reads the extension's
+/// allowlisted record sink, never an opaque log line, an owner, or a
+/// network path. `Absent` means no resolution record is observable.
+#[tauri::command]
+pub fn diagnostics_socket_resolution() -> SocketResolution {
+    diagnostics_bundle::socket_resolution()
+}
+
 /// Finder integration state of this installed build. A local query
 /// like [`diagnostics_level`]: it reads the bundled appex's profile and
 /// the installer's staged capability fact, not a drive, an owner or a
@@ -629,6 +638,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         diagnostics_level,
         diagnostics_set,
         diagnostics_export,
+        diagnostics_socket_resolution,
         finder_integration,
         list_drives,
         external_drives,
@@ -852,6 +862,48 @@ mod tests {
             })
             .unwrap(),
             serde_json::json!({"state": "failed", "reason": "no temp dir"})
+        );
+
+        // Socket resolution is an internally tagged local state with
+        // deployment-fact fields only. Mirrored in `results.test.ts`.
+        assert_eq!(
+            serde_json::to_value(SocketResolution::Resolved {
+                group: "team.group.md.enesis.wyrd".to_string(),
+                container: Some("/Users/me/Group Containers/g".to_string()),
+                socket_path: "/Users/me/Group Containers/g/Sockets/399a8bbca022f440.sock"
+                    .to_string(),
+                drive_id: String::from_utf8(vec![b'a'; 64]).unwrap(),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "state": "resolved",
+                "group": "team.group.md.enesis.wyrd",
+                "container": "/Users/me/Group Containers/g",
+                "socket_path": "/Users/me/Group Containers/g/Sockets/399a8bbca022f440.sock",
+                "drive_id": "a".repeat(64),
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(SocketResolution::Unresolvable {
+                group: "team.group.md.enesis.wyrd".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: String::from_utf8(vec![b'a'; 64]).unwrap(),
+                failure_class: "aliasMissing".to_string(),
+            })
+            .unwrap(),
+            serde_json::json!({
+                "state": "unresolvable",
+                "group": "team.group.md.enesis.wyrd",
+                "container": null,
+                "socket_path": null,
+                "drive_id": "a".repeat(64),
+                "failure_class": "aliasMissing",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(SocketResolution::Absent).unwrap(),
+            serde_json::json!({"state": "absent"})
         );
     }
 

@@ -18,6 +18,7 @@ import type {
   Diagnostics,
   DiagnosticsExport,
   FinderIntegration,
+  SocketResolution,
   WireDiagnosticLevel,
 } from "$lib/ipc/results.js";
 import type { IpcResult } from "$lib/ipc/types.js";
@@ -50,6 +51,7 @@ function props(overrides: Record<string, unknown> = {}) {
   return {
     snapshot: snapshot("default"),
     finderIntegration: "provisioned" as FinderIntegration,
+    socketResolution: null,
     driveDir: "/drives/alpha",
     pending: false,
     onRefresh: async () => observed("detailed"),
@@ -250,6 +252,60 @@ test("a provisioned build shows no signing warning", async () => {
     props: props({ finderIntegration: "provisioned" as FinderIntegration }),
   });
   expect(rendered.queryByText("Finder integration needs an App Group container")).toBeNull();
+});
+
+// One test drives all four states: this file's happy-dom loader
+// cannot reliably re-register a fresh DOM between tests whose first
+// render carried structured resolution facts. Explicit `cleanup()`
+// between mounts inside one test is stable.
+test("socket resolution shows deployment facts, health and absence", () => {
+  const unresolvable: SocketResolution = {
+    state: "unresolvable",
+    group: "team.group.md.enesis.wyrd",
+    container: "/Users/me/Library/Group Containers/team.group.md.enesis.wyrd",
+    socket_path:
+      "/Users/me/Library/Group Containers/team.group.md.enesis.wyrd/Sockets/by-drive/aaaa.sock",
+    drive_id: "b".repeat(64),
+    failure_class: "aliasMissing",
+  };
+  const failed = render(DiagnosticsCard, {
+    props: props({ socketResolution: unresolvable }),
+  });
+  expect(failed.getByText("File Provider socket resolution")).toBeTruthy();
+  expect(failed.getByText(/Socket resolution failed: aliasMissing/)).toBeTruthy();
+  expect(failed.getByText("team.group.md.enesis.wyrd")).toBeTruthy();
+  expect(
+    failed.getByText("/Users/me/Library/Group Containers/team.group.md.enesis.wyrd"),
+  ).toBeTruthy();
+  expect(failed.getByText(/Sockets\/by-drive\/aaaa\.sock/)).toBeTruthy();
+  expect(failed.getByText("b".repeat(64))).toBeTruthy();
+  expect(failed.getByText("Expected socket")).toBeTruthy();
+  cleanup();
+
+  const resolved: SocketResolution = {
+    state: "resolved",
+    group: "g",
+    container: null,
+    socket_path: "/tmp/Sockets/399a8bbca022f440.sock",
+    drive_id: "c".repeat(64),
+  };
+  const healthy = render(DiagnosticsCard, { props: props({ socketResolution: resolved }) });
+  expect(healthy.getByText(/The socket resolved and the probe connected/)).toBeTruthy();
+  expect(healthy.queryByText(/Socket resolution failed/)).toBeNull();
+  expect(healthy.getByText("/tmp/Sockets/399a8bbca022f440.sock")).toBeTruthy();
+  expect(healthy.getByText("Socket")).toBeTruthy();
+  expect(healthy.queryByText("Container")).toBeNull();
+  cleanup();
+
+  const absent = render(DiagnosticsCard, {
+    props: props({ socketResolution: { state: "absent" } }),
+  });
+  expect(absent.getByText(/No structured resolution recorded/)).toBeTruthy();
+  expect(absent.queryByText(/Socket resolution failed/)).toBeNull();
+  cleanup();
+
+  const unread = render(DiagnosticsCard, { props: props({ socketResolution: null }) });
+  expect(unread.getByText(/No resolution observed yet/)).toBeTruthy();
 });
 
 test("no drive selected disables the toggle with an explicit hint", async () => {

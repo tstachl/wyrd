@@ -39,6 +39,11 @@ struct DiagnosticsRecordSink {
         "error-domain",
         "error-code",
         "error-detail",
+        "group",
+        "container",
+        "socket-path",
+        "drive-id",
+        "failure-class",
     ]
     /// The exporter's desktop-only `finder-state` build fact is not a
     /// source field: this sink never writes it and the allowlist above

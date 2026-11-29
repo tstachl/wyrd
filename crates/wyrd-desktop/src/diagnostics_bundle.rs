@@ -28,6 +28,11 @@ use wyrd_settings::app_group_identifier;
 /// input.
 const RECORD_RELATIVE_PATH: &str = "Diagnostics/records.jsonl";
 
+/// The previous sink file. The Swift sink rotates the current file
+/// here once appending would exceed its bound, so a resolution record
+/// can live in either file. The query reads both, oldest first.
+const ROTATED_RECORD_RELATIVE_PATH: &str = "Diagnostics/records.1.jsonl";
+
 /// The two gates every *source* field must pass: the Swift builder
 /// marked it `exportable`, and this allowlist names it explicitly.
 /// The exporter's own desktop record is not a source record; its
@@ -46,6 +51,15 @@ pub const ALLOWED_FIELDS: &[&str] = &[
     "error-domain",
     "error-code",
     "error-detail",
+    // File Provider socket-resolution facts. Deployment facts, not
+    // secrets: the effective group, its container, the expected or
+    // resolved socket path, the registry drive id and a closed
+    // failure class. All are public to Finder or to the daemon.
+    "group",
+    "container",
+    "socket-path",
+    "drive-id",
+    "failure-class",
 ];
 
 // The desktop record is produced here, not read from a source sink, so
@@ -120,6 +134,43 @@ pub enum DiagnosticsExport {
     },
 }
 
+/// The latest structured File Provider socket resolution the app has
+/// observed, read from the extension's allowlisted record sink. The
+/// extension supplies the facts; this shell never parses an opaque
+/// log line or asks an owner. Every field is a deployment fact — no
+/// identity, passphrase, ciphertext or file content has a field here.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum SocketResolution {
+    /// The socket path was resolved and the probe connected.
+    Resolved {
+        /// Effective group the extension used.
+        group: String,
+        /// Group container path, when the entitlement granted one.
+        container: Option<String>,
+        /// Resolved socket path the probe connected to.
+        socket_path: String,
+        /// Registry drive id the domain carried.
+        drive_id: String,
+    },
+    /// Resolution or connection failed; the closed class names why.
+    Unresolvable {
+        /// Effective group the extension used.
+        group: String,
+        /// Group container path, when the entitlement granted one.
+        container: Option<String>,
+        /// Expected socket path, when one could be computed.
+        socket_path: Option<String>,
+        /// Registry drive id the domain carried.
+        drive_id: String,
+        /// Closed failure class, never rendered error prose.
+        failure_class: String,
+    },
+    /// No resolution record yet: detailed mode never ran, or no live
+    /// domain instantiated the extension.
+    Absent,
+}
+
 /// Random, ephemeral local correlation id. The same audited leaf the
 /// owner uses: no protocol identity, never entered into a network
 /// message. The clock/pid fallback only separates runs; nothing
@@ -152,11 +203,23 @@ fn level_name(view: &Diagnostics) -> String {
 /// keys, malformed lines, missing sessions, and fields that are not
 /// strings are dropped, never carried through as raw text.
 fn records_from_jsonl(bytes: &[u8], export_session: &str) -> Vec<BundleRecord> {
+    records_from_jsonl_limited(bytes, export_session, MAX_RECORDS)
+}
+
+/// The same parser with an explicit record cap. The bundle keeps its
+/// 200-record bound; the resolution query needs every record in a
+/// bounded sink file so a newest resolution cannot be hidden behind
+/// later callback records.
+fn records_from_jsonl_limited(
+    bytes: &[u8],
+    export_session: &str,
+    max_records: usize,
+) -> Vec<BundleRecord> {
     let text = String::from_utf8_lossy(bytes);
     let mut used = 0usize;
     let mut records = Vec::new();
     for line in text.lines() {
-        if records.len() >= MAX_RECORDS || used > MAX_SOURCE_BYTES {
+        if records.len() >= max_records || used > MAX_SOURCE_BYTES {
             break;
         }
         used = used.saturating_add(line.len().saturating_add(1));
@@ -221,7 +284,7 @@ fn valid_timestamp(value: &str) -> bool {
 
 /// Closed operation names mirrored from the Swift `DiagnosticOperation`
 /// enum. The compile-time parity test keeps the two in step.
-const OPERATIONS: &[&str] = &["createItem", "modifyItem", "deleteItem"];
+const OPERATIONS: &[&str] = &["createItem", "modifyItem", "deleteItem", "resolveSocket"];
 
 /// Closed stage names mirrored from the Swift `DiagnosticStage` enum.
 const STAGES: &[&str] = &[
@@ -238,6 +301,40 @@ const STAGES: &[&str] = &[
     "missingStagedContents",
     "contentWrite",
     "completed",
+    // `resolveSocket` stages. `resolved` means the path was computed
+    // and the probe connected; the rest are closed failure classes.
+    "resolved",
+    "unreachable",
+    "noGroupContainer",
+    "aliasMissing",
+    "aliasEscapes",
+    "badTarget",
+    "pathTooLong",
+];
+
+/// The subset of [`STAGES`] a `resolveSocket` line may use. A
+/// hand-edited sink cannot borrow an item stage for a resolution line.
+const RESOLUTION_STAGES: &[&str] = &[
+    "resolved",
+    "unreachable",
+    "noGroupContainer",
+    "aliasMissing",
+    "aliasEscapes",
+    "badTarget",
+    "pathTooLong",
+];
+
+/// The closed classes a failed resolution may report. `resolved` is
+/// an outcome, not a class, and is deliberately absent. A hand-edited
+/// `failure-class` outside this set is skipped, never rendered as an
+/// authoritative class in the app.
+const FAILURE_CLASSES: &[&str] = &[
+    "unreachable",
+    "noGroupContainer",
+    "aliasMissing",
+    "aliasEscapes",
+    "badTarget",
+    "pathTooLong",
 ];
 
 /// The builder emits exactly `operation outcome stage=<closed stage>`.
@@ -278,6 +375,118 @@ fn default_container() -> Option<PathBuf> {
             .join("Library/Group Containers")
             .join(app_group_identifier()),
     )
+}
+
+/// Project the latest `resolveSocket` record, if any, into a typed
+/// resolution. Pure over already-collected records so fixtures never
+/// need an installed extension. A record with an unknown stage or a
+/// missing group/drive is ignored: an older or hand-edited sink must
+/// not be reported as a resolution we did not observe.
+pub fn socket_resolution_from_records(records: &[BundleRecord]) -> SocketResolution {
+    // Walk newest first and return the first *complete* record. A
+    // later record with a missing group or an unknown stage is
+    // ignored rather than hiding an earlier valid observation.
+    for record in records.iter().rev() {
+        if !record.summary.starts_with("resolveSocket ") {
+            continue;
+        }
+        let Some(stage) = resolution_stage(&record.summary) else {
+            continue;
+        };
+        if !RESOLUTION_STAGES.contains(&stage) {
+            continue;
+        }
+        let failed = record.summary.contains(" failed stage=");
+        let field = |key: &str| {
+            record
+                .fields
+                .get(key)
+                .cloned()
+                .filter(|value| !value.is_empty())
+        };
+        let (Some(group), Some(drive_id)) = (field("group"), field("drive-id")) else {
+            continue;
+        };
+        let container = field("container");
+        let socket_path = field("socket-path");
+        if failed {
+            // The field is the primary signal; the closed summary
+            // stage is the fallback so a record missing the field
+            // still names a class, never a healthy relabel. A field
+            // outside the closed set is refused, not rendered.
+            let failure_class = match field("failure-class") {
+                Some(value) if FAILURE_CLASSES.contains(&value.as_str()) => value,
+                Some(_) => continue,
+                None => stage.to_string(),
+            };
+            return SocketResolution::Unresolvable {
+                group,
+                container,
+                socket_path,
+                drive_id,
+                failure_class,
+            };
+        }
+        if stage == "resolved" {
+            if let Some(socket_path) = socket_path {
+                return SocketResolution::Resolved {
+                    group,
+                    container,
+                    socket_path,
+                    drive_id,
+                };
+            }
+        }
+    }
+    SocketResolution::Absent
+}
+
+/// The closed stage of a structured resolution summary. Keeps the
+/// projection independent of summary wording beyond the fixed shape
+/// `resolveSocket <ok|failed> stage=<name>`.
+fn resolution_stage(summary: &str) -> Option<&str> {
+    let rest = summary.strip_prefix("resolveSocket ")?;
+    let stage = rest
+        .strip_prefix("ok stage=")
+        .or_else(|| rest.strip_prefix("failed stage="))?;
+    (!stage.is_empty()).then_some(stage)
+}
+
+/// Read the extension's structured sink for the latest resolution.
+/// Like the other local queries: no owner connection, no drive
+/// identity and no network path. `None` container means no extension
+/// records are observable, which is `Absent`, not an error.
+pub fn socket_resolution_at(container: Option<&Path>) -> SocketResolution {
+    let Some(container) = container else {
+        return SocketResolution::Absent;
+    };
+    // The sink rotates its current file into `records.1.jsonl`. Read
+    // the older file first so the combined order, newest-first, puts
+    // current-file records ahead of rotated ones. Each read is bound
+    // by the sink's own 512 KiB ceiling; no unbounded allocation.
+    let session = new_session_id();
+    let mut records = Vec::new();
+    for relative in [ROTATED_RECORD_RELATIVE_PATH, RECORD_RELATIVE_PATH] {
+        let Ok(mut file) = std::fs::File::open(container.join(relative)) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file
+            .by_ref()
+            .take(MAX_SOURCE_BYTES as u64)
+            .read_to_end(&mut bytes)
+            .is_ok()
+        {
+            records.extend(records_from_jsonl_limited(&bytes, &session, usize::MAX));
+        }
+    }
+    socket_resolution_from_records(&records)
+}
+
+/// Production half of [`socket_resolution_at`], resolving the sink
+/// from the running user's home and the one App Group accessor.
+pub fn socket_resolution() -> SocketResolution {
+    socket_resolution_at(default_container().as_deref())
 }
 
 /// Build one bundle from explicit local paths. Kept pure over its
@@ -512,6 +721,246 @@ mod tests {
             .find(|record| record.source == "desktop")
             .unwrap();
         assert_eq!(desktop.fields.get("finder-state").unwrap(), "provisioned");
+    }
+
+    /// Stage a resolution line in an extension sink, the way the
+    /// Swift `DiagnosticsRecordSink` writes it, and return its dir.
+    fn resolution_sink(fields: serde_json::Value, summary: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "wyrd-resolution-sink-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let sink = dir.join(RECORD_RELATIVE_PATH);
+        std::fs::create_dir_all(sink.parent().unwrap()).unwrap();
+        let line = serde_json::json!({
+            "version": 1,
+            "timestamp": "2026-01-01T00:00:00Z",
+            "summary": summary,
+            "fields": fields,
+        });
+        std::fs::write(&sink, format!("{line}\n")).unwrap();
+        dir
+    }
+
+    /// The extension's structured resolution facts reach both the
+    /// exported bundle and the typed query, and no secret material
+    /// has a field in either.
+    #[test]
+    fn resolution_facts_reach_the_bundle_and_the_typed_query() {
+        let dir = resolution_sink(
+            serde_json::json!({
+                "session": "ext-session",
+                "group": "team.group.md.enesis.wyrd",
+                "container": "/Users/me/Group Containers/team.group.md.enesis.wyrd",
+                "socket-path": "/Users/me/Group Containers/team.group.md.enesis.wyrd/Sockets/399a8bbca022f440.sock",
+                "drive-id": "a".repeat(64),
+                "failure-class": "aliasMissing",
+                "identity": "device-key",
+                "passphrase": "must-not-appear",
+                "ciphertext": "must-not-appear",
+            }),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        let settings = dir.join("settings.json");
+        std::fs::write(&settings, r#"{"version":2,"drives":{}}"#).unwrap();
+        let bundle = build_bundle_at(Some(&dir), Some(&settings), FinderIntegration::Provisioned);
+        let extension = bundle
+            .records
+            .iter()
+            .find(|record| record.source == "fileprovider")
+            .expect("the resolution record was collected");
+        assert_eq!(
+            extension.fields.get("group").unwrap(),
+            "team.group.md.enesis.wyrd"
+        );
+        assert_eq!(extension.fields.get("drive-id").unwrap(), &"a".repeat(64));
+        assert_eq!(
+            extension.fields.get("failure-class").unwrap(),
+            "aliasMissing"
+        );
+        let json = bundle_json(&bundle);
+        for forbidden in ["identity", "passphrase", "ciphertext", "device-key"] {
+            assert!(!json.contains(forbidden), "{forbidden} must not appear");
+        }
+
+        let query = socket_resolution_at(Some(&dir));
+        assert_eq!(
+            query,
+            SocketResolution::Unresolvable {
+                group: "team.group.md.enesis.wyrd".to_string(),
+                container: Some(
+                    "/Users/me/Group Containers/team.group.md.enesis.wyrd".to_string()
+                ),
+                socket_path: Some(
+                    "/Users/me/Group Containers/team.group.md.enesis.wyrd/Sockets/399a8bbca022f440.sock".to_string()
+                ),
+                drive_id: "a".repeat(64),
+                failure_class: "aliasMissing".to_string(),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A healthy resolution reports the connected socket with no
+    /// failure class; a missing record is `Absent`, not an error.
+    #[test]
+    fn resolution_query_reports_healthy_and_absent() {
+        let dir = resolution_sink(
+            serde_json::json!({
+                "session": "ext-session",
+                "group": "g",
+                "socket-path": "/tmp/Sockets/399a8bbca022f440.sock",
+                "drive-id": "b".repeat(64),
+            }),
+            "resolveSocket ok stage=resolved",
+        );
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Resolved {
+                group: "g".to_string(),
+                container: None,
+                socket_path: "/tmp/Sockets/399a8bbca022f440.sock".to_string(),
+                drive_id: "b".repeat(64),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(socket_resolution_at(None), SocketResolution::Absent);
+        assert_eq!(
+            socket_resolution_at(Some(Path::new("/no/such/container"))),
+            SocketResolution::Absent
+        );
+    }
+
+    /// The latest resolution wins. A hand-edited record with an
+    /// unknown stage or missing group/drive is ignored, not reported
+    /// as a resolution we did not observe.
+    #[test]
+    fn resolution_query_takes_the_latest_valid_record_and_fails_closed() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "g", "drive-id": "c".repeat(64)}),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        let sink = dir.join(RECORD_RELATIVE_PATH);
+        let mut all = std::fs::read_to_string(&sink).unwrap();
+        // An unknown stage cannot pass `valid_summary`; a malformed
+        // group on a valid stage is dropped by the projection.
+        all.push_str(&format!(
+            "{}\n",
+            serde_json::json!({
+                "version": 1,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "summary": "resolveSocket failed stage=completed",
+                "fields": {"session": "s", "group": "g", "drive-id": "d".repeat(64), "failure-class": "smuggled"},
+            })
+        ));
+        all.push_str(&format!(
+            "{}\n",
+            serde_json::json!({
+                "version": 1,
+                "timestamp": "2026-01-01T00:00:01Z",
+                "summary": "resolveSocket failed stage=pathTooLong",
+                "fields": {"session": "s", "drive-id": "e".repeat(64), "failure-class": "pathTooLong"},
+            })
+        ));
+        std::fs::write(&sink, all).unwrap();
+        // The latest valid record is the `pathTooLong` one; the
+        // `completed` stage and the group-less record are both
+        // dropped, so the good earlier record still wins.
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Unresolvable {
+                group: "g".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: "c".repeat(64),
+                failure_class: "aliasMissing".to_string(),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A resolution behind 200 later callback records is still found:
+    /// the query does not inherit the bundle export's record cap.
+    #[test]
+    fn resolution_query_reads_past_the_bundle_record_cap() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "g", "drive-id": "a".repeat(64)}),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        let sink = dir.join(RECORD_RELATIVE_PATH);
+        let mut all = std::fs::read_to_string(&sink).unwrap();
+        for index in 0..(MAX_RECORDS + 20) {
+            all.push_str(&format!(
+                "{}\n",
+                serde_json::json!({
+                    "version": 1,
+                    "timestamp": format!("2026-01-02T00:00:{index:02}Z"),
+                    "summary": "createItem ok stage=completed",
+                    "fields": {"session": format!("s{index}")},
+                })
+            ));
+        }
+        std::fs::write(&sink, all).unwrap();
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Unresolvable {
+                group: "g".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: "a".repeat(64),
+                failure_class: "aliasMissing".to_string(),
+            }
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Rotation must not hide the resolution: a record in the older
+    /// file is still reported, and a newer record in the current file
+    /// wins over it.
+    #[test]
+    fn resolution_query_reads_the_rotated_sink() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "old", "drive-id": "a".repeat(64), "failure-class": "pathTooLong"}),
+            "resolveSocket failed stage=pathTooLong",
+        );
+        let current = dir.join(RECORD_RELATIVE_PATH);
+        let rotated = dir.join(ROTATED_RECORD_RELATIVE_PATH);
+        std::fs::rename(&current, &rotated).unwrap();
+        assert_eq!(
+            socket_resolution_at(Some(&dir)),
+            SocketResolution::Unresolvable {
+                group: "old".to_string(),
+                container: None,
+                socket_path: None,
+                drive_id: "a".repeat(64),
+                failure_class: "pathTooLong".to_string(),
+            }
+        );
+        let newer = serde_json::json!({
+            "version": 1,
+            "timestamp": "2026-02-01T00:00:00Z",
+            "summary": "resolveSocket failed stage=badTarget",
+            "fields": {"session": "s", "group": "new", "drive-id": "b".repeat(64), "failure-class": "badTarget"},
+        });
+        std::fs::write(&current, format!("{newer}\n")).unwrap();
+        match socket_resolution_at(Some(&dir)) {
+            SocketResolution::Unresolvable { group, .. } => assert_eq!(group, "new"),
+            other => panic!("expected the current file's resolution, got {other:?}"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A hand-edited failure class outside the closed set is skipped,
+    /// never rendered as an authoritative class in the card.
+    #[test]
+    fn an_unclosed_failure_class_is_skipped() {
+        let dir = resolution_sink(
+            serde_json::json!({"session": "s", "group": "g", "drive-id": "a".repeat(64), "failure-class": "attacker prose"}),
+            "resolveSocket failed stage=aliasMissing",
+        );
+        assert_eq!(socket_resolution_at(Some(&dir)), SocketResolution::Absent);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn bundle_json(bundle: &Bundle) -> String {

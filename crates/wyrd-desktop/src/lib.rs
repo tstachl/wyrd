@@ -53,7 +53,7 @@ mod tests_provision;
 
 pub use backend::{BackendError, DesktopBackend};
 pub use credential_ref::CredentialReference;
-pub use diagnostics_bundle::{Bundle as DiagnosticsBundle, DiagnosticsExport};
+pub use diagnostics_bundle::{Bundle as DiagnosticsBundle, DiagnosticsExport, SocketResolution};
 pub use diagnostics_view::Diagnostics;
 pub use external_drives::{
     ExternalDriveSource, ExternalDriveStatus, ExternalDriveView, ExternalDrivesState,

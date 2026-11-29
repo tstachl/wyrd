@@ -244,6 +244,77 @@ check(SocketConfig.domainDrive("short") == nil, "short domain ids are rejected")
 check(SocketConfig.domainDrive(String(repeating: "0", count: 64)) == nil, "zero domain ids are rejected")
 check(SocketConfig.domainDrive(driveHex.uppercased()) == driveHex, "domain ids normalize case")
 
+// MARK: - Structured socket-resolution facts (no opaque log parsing)
+
+checkEqual(
+    SocketConfig.expectedAliasPath(container: "/Users/me/Group Container", driveHex: driveHex),
+    "/Users/me/Group Container/Sockets/by-drive/\(driveHex).sock",
+    "the expected alias is pure path math over deployment facts")
+for (error, expectedClass) in [
+    (SocketConfigError.noGroupContainer("g"), "noGroupContainer"),
+    (SocketConfigError.aliasMissing("/alias"), "aliasMissing"),
+    (SocketConfigError.aliasEscapes("../x"), "aliasEscapes"),
+    (SocketConfigError.badTarget("x.sock"), "badTarget"),
+    (SocketConfigError.pathTooLong("/long"), "pathTooLong"),
+] {
+    checkEqual(error.failureClass, expectedClass, "each resolution error has a closed class")
+}
+
+do {
+    let facts = SocketResolutionFacts(
+        group: "team.group.md.enesis.wyrd",
+        container: "/Users/me/Library/Group Containers/team.group.md.enesis.wyrd",
+        socketPath: "/Users/me/Library/Group Containers/team.group.md.enesis.wyrd/Sockets/399a8bbca022f440.sock",
+        driveHex: driveHex,
+        failureClass: nil)
+    let detailed = DiagnosticLineBuilder.buildResolutionLine(
+        facts: facts, level: .detailed, sessionID: "s1")
+    check(detailed != nil, "detailed mode emits a resolution line")
+    let line = detailed!
+    checkEqual(line.summary, "resolveSocket ok stage=resolved", "a resolved line has a closed summary")
+    let keys = Set(line.details.map { $0.key })
+    for key in ["session", "group", "drive-id", "container", "socket-path"] {
+        check(keys.contains(key), "the resolved line carries \(key)")
+    }
+    check(!keys.contains("failure-class"), "a resolved line carries no failure class")
+    check(
+        line.details.first { $0.key == "socket-path" }?.exportable == true,
+        "the socket path is exportable on explicit request")
+    check(
+        line.details.first { $0.key == "socket-path" }?.visibility == .private,
+        "the socket path is private in unified logging")
+    check(
+        DiagnosticLineBuilder.buildResolutionLine(
+            facts: facts, level: .default, sessionID: "s1") == nil,
+        "default mode emits no new resolution line")
+
+    let failed = SocketResolutionFacts(
+        group: "team.group.md.enesis.wyrd",
+        container: nil,
+        socketPath: SocketConfig.expectedAliasPath(
+            container: "/Users/me/Library/Group Containers/team.group.md.enesis.wyrd",
+            driveHex: driveHex),
+        driveHex: driveHex,
+        failureClass: "aliasMissing")
+    let failedLine = DiagnosticLineBuilder.buildResolutionLine(
+        facts: failed, level: .detailed, sessionID: "s2")!
+    checkEqual(
+        failedLine.summary, "resolveSocket failed stage=aliasMissing",
+        "a failed line names the closed class in its summary")
+    let failedKeys = Set(failedLine.details.map { $0.key })
+    check(failedKeys.contains("group"), "a failed line names the group")
+    check(failedKeys.contains("drive-id"), "a failed line names the registry drive id")
+    check(failedKeys.contains("socket-path"), "a failed line names the expected socket path")
+    check(failedKeys.contains("failure-class"), "a failed line carries the failure class")
+    check(!failedKeys.contains("container"), "no container is reported when there is none")
+    let record = DiagnosticsRecordSink.record(from: failedLine, timestamp: "t", sessionID: "s2")
+    let recordFields = record["fields"] as? [String: String] ?? [:]
+    checkEqual(recordFields["failure-class"], "aliasMissing", "the sink keeps the closed class")
+    checkEqual(recordFields["drive-id"], driveHex, "the sink keeps the registry drive id")
+    check(recordFields["identity"] == nil && recordFields["ciphertext"] == nil,
+          "the record has no secret material")
+}
+
 // MARK: - Alias resolution against a scratch container
 
 do {

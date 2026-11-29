@@ -20,6 +20,7 @@ them never suppresses a default-visible error. -->
     Diagnostics,
     DiagnosticsExport,
     FinderIntegration,
+    SocketResolution,
     WireDiagnosticLevel,
   } from "$lib/ipc/results.js";
   import type { Stamped } from "$lib/state/presentation.svelte.js";
@@ -29,6 +30,8 @@ them never suppresses a default-visible error. -->
     snapshot: Stamped<Diagnostics> | null;
     /** This build's Finder capability. Null until first observed. */
     finderIntegration: FinderIntegration | null;
+    /** Latest structured socket resolution. Null until first observed. */
+    socketResolution: SocketResolution | null;
     /** The drive whose owner receives the live update. Null until one is selected. */
     driveDir: string | null;
     pending: boolean;
@@ -40,7 +43,7 @@ them never suppresses a default-visible error. -->
     onExport: () => Promise<DiagnosticsExport>;
   }
 
-  let { snapshot, finderIntegration, driveDir, pending, onRefresh, onSet, onExport }: Props = $props();
+  let { snapshot, finderIntegration, socketResolution = null, driveDir, pending, onRefresh, onSet, onExport }: Props = $props();
 
   const persisted = $derived(snapshot?.data ?? null);
   const level = $derived<WireDiagnosticLevel | null>(
@@ -229,6 +232,60 @@ them never suppresses a default-visible error. -->
       </p>
     {/if}
 
+  </Card.Content>
+</Card.Root>
+
+<Card.Root class="mt-4">
+  <Card.Header>
+    <Card.Title class="text-sm">File Provider socket resolution</Card.Title>
+    <Card.Description>
+      Structured facts the extension recorded when it last resolved its owner socket: the effective
+      App Group, its container, the socket path and the domain's registry drive id. These are
+      deployment facts. No identity, passphrase, ciphertext or file content is included.
+    </Card.Description>
+  </Card.Header>
+  <Card.Content>
+    {#if socketResolution === null}
+      <p class="text-sm text-muted-foreground">No resolution observed yet — refresh to read it.</p>
+    {:else if socketResolution.state === "absent"}
+      <p class="text-xs leading-relaxed text-muted-foreground">
+        No structured resolution recorded. Enable detailed diagnostics, then let Finder open a drive
+        to record one.
+      </p>
+    {:else}
+      {#if socketResolution.state === "unresolvable"}
+        <Alert.Root variant="destructive">
+          <p class="font-medium">Socket resolution failed: {socketResolution.failure_class}</p>
+          <p class="text-xs leading-relaxed">Finder cannot reach this drive's owner socket.</p>
+        </Alert.Root>
+      {:else}
+        <p class="text-xs leading-relaxed">The socket resolved and the probe connected.</p>
+      {/if}
+      <dl class="text-xs">
+        <div class="flex gap-2">
+          <dt class="w-28 shrink-0 text-muted-foreground">App Group</dt>
+          <dd class="break-all font-mono">{socketResolution.group}</dd>
+        </div>
+        {#if socketResolution.container}
+          <div class="flex gap-2">
+            <dt class="w-28 shrink-0 text-muted-foreground">Container</dt>
+            <dd class="break-all font-mono">{socketResolution.container}</dd>
+          </div>
+        {/if}
+        {#if socketResolution.socket_path}
+          <div class="flex gap-2">
+            <dt class="w-28 shrink-0 text-muted-foreground">
+              {socketResolution.state === "resolved" ? "Socket" : "Expected socket"}
+            </dt>
+            <dd class="break-all font-mono">{socketResolution.socket_path}</dd>
+          </div>
+        {/if}
+        <div class="flex gap-2">
+          <dt class="w-28 shrink-0 text-muted-foreground">Drive id</dt>
+          <dd class="break-all font-mono">{socketResolution.drive_id}</dd>
+        </div>
+      </dl>
+    {/if}
   </Card.Content>
 </Card.Root>
 

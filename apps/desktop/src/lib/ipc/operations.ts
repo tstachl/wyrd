@@ -29,6 +29,7 @@ import type {
   ProvisionReport,
   RegistryState,
   Served,
+  SocketResolution,
   SettingsWriteReport,
   SparseUpdateArgs,
   WireAttr,
@@ -179,6 +180,16 @@ export function diagnosticsSet(
  */
 export function diagnosticsExport(): Promise<DiagnosticsExport> {
   return invokeValue<DiagnosticsExport>("diagnostics_export");
+}
+
+/**
+ * Latest structured socket resolution from the File Provider
+ * extension's allowlisted sink. A local query: no drive, no owner,
+ * no network, and no parse of an opaque unified-log line. `absent`
+ * means no detailed resolution record is observable yet.
+ */
+export function diagnosticsSocketResolution(): Promise<SocketResolution> {
+  return invokeValue<SocketResolution>("diagnostics_socket_resolution");
 }
 
 /**

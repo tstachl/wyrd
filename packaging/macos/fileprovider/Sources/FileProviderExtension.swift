@@ -52,7 +52,18 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
 
     private func probeLive(store: LiveStore) {
         let log = self.log
+        let recorder = self.diagnostics
         let config = store.config
+        let driveHex = store.driveHex
+        let group = SocketConfig.groupIdentifier
+        // Deployment facts for the structured record, captured before
+        // the async probe: the container may exist even when the alias
+        // or the connect fails.
+        let container = SocketConfig.containerPath()
+        let expected = container.map {
+            SocketConfig.expectedAliasPath(container: $0, driveHex: driveHex)
+        }
+        let level = DiagnosticConfig.currentLevel()
         DispatchQueue.global(qos: .utility).async {
             do {
                 let path = try config.socketPath()
@@ -62,6 +73,21 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                 } else {
                     log.error("\(outcome.message, privacy: .public)")
                 }
+                // The path resolved; record it and the closed probe
+                // class. `unreachable` is a transport fact, not a
+                // synthesized deletion, and carries no error prose.
+                recorder.recordResolution(level, facts: SocketResolutionFacts(
+                    group: group, container: container, socketPath: path,
+                    driveHex: driveHex,
+                    failureClass: outcome.isReachable ? nil : DiagnosticStage.unreachable.rawValue))
+            } catch let error as SocketConfigError {
+                // Default-visible error text is unchanged. The
+                // detailed sink gets the structured class instead of
+                // a parse of that text.
+                log.error("socket unresolvable: \(String(describing: error))")
+                recorder.recordResolution(level, facts: SocketResolutionFacts(
+                    group: group, container: container, socketPath: expected,
+                    driveHex: driveHex, failureClass: error.failureClass))
             } catch {
                 log.error("socket unresolvable: \(String(describing: error))")
             }

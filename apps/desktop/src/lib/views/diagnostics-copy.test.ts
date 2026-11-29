@@ -64,6 +64,22 @@ test("the card names the signing cause instead of Finder's generic banner", () =
   expect(settings).toContain("{finderIntegration}");
 });
 
+test("the socket resolution card shows deployment facts and no secrets", () => {
+  expect(card).toContain("File Provider socket resolution");
+  expect(card).toContain("the effective");
+  expect(card).toContain("App Group, its container, the socket path and the domain's registry drive id");
+  expect(card).toContain("No identity, passphrase, ciphertext or file content is included.");
+  expect(card).toContain('socketResolution.state === "unresolvable"');
+  expect(card).toContain("Socket resolution failed: {socketResolution.failure_class}");
+  expect(card).toContain("Expected socket");
+  expect(card).toContain("The socket resolved and the probe connected.");
+  expect(card).toContain("No structured resolution recorded.");
+  expect(card).toContain("No resolution observed yet");
+  expect(card).toContain("App Group");
+  expect(card).toContain("Expected socket");
+  expect(settings).toContain("{socketResolution}");
+});
+
 test("the four diagnostics refusals stay in the typed code set", () => {
   for (const code of [
     "InvalidDiagnosticLevel",
