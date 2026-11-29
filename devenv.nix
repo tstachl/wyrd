@@ -47,7 +47,7 @@ in
   # Same rev for nodejs: the package bins CI execs (vite,
   # svelte-check run under a node shebang) run under the shell's
   # node too. nodejs-slim preserves the current slim build; the
-  # pinned rev carries the same 24.21.0 both sides already run.
+  # pinned rev carries the same 24.22.3 both sides already run.
   languages.javascript.package = unstable.nodejs-slim;
   languages.rust.enable = true;
   languages.rust.toolchainFile = ./rust-toolchain.toml;
@@ -137,6 +137,9 @@ in
     # nixpkgs, fuse3.pc from our own stubs: nix/macfuse3-stubs.nix).
     macfuse-stubs
     (pkgs.callPackage ./nix/macfuse3-stubs.nix { })
+    # Patched limactl for the macOS 27 rehearsal VM. Dev-only: it carries
+    # Apple's first-boot guest provisioning and pre-boot TCC grants.
+    (unstable.callPackage ./nix/lima-patched.nix { })
   ];
 
   # FUSE on darwin is a build/runtime split: the stubs above only cover

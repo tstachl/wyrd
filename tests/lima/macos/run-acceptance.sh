@@ -7,7 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SCENARIO="$ROOT/tests/lima/macos"
 APP=""
-INSTANCE="macos27"
+INSTANCE="macos-27"
 REVISION="unknown"
 GROUP="${WYRD_APP_GROUP:-}"
 # A fresh drive per run: reusing a name would collide with the identity and

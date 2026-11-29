@@ -7,10 +7,10 @@
     # devenv.lock carries, so the dev shell (`languages.javascript
     # .bun.package = unstable.bun` in devenv.nix) and the CI frontend
     # gate (`desktop.frontend` / `page.check` in .ngit/nix/workflows)
-    # resolve the same bun (1.4.2). Pinned by rev, not by branch:
+    # resolve the same bun (1.4.4). Pinned by rev, not by branch:
     # bumping means moving this rev and devenv.lock's together — the
     # desktop-frontend-gate harness suite fails if they drift.
-    nixpkgs-unstable.url = "github:NixOS/nixpkgs/f20cd90e28fe0403873f473b29e42662cd86e8c4";
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/89db5ee865dba0736efc680a51a726e7fb4152d7";
     crane.url = "github:ipetkov/crane";
     rust-overlay = {
       url = "github:oxalica/rust-overlay";
@@ -252,6 +252,11 @@
         # runs the wyrd image's own nak beside WYRD_BIN instead of
         # floating nixpkgs#nak.
         nak = (pkgsFor system).nak;
+      } // nixpkgs.lib.optionalAttrs (pkgsFor system).stdenv.isDarwin {
+        # Dev-only patched Lima for the macOS 27 rehearsal VM. It is not
+        # part of the release closure; see nix/lima-patched.nix.
+        limactl-patched = (pkgsUnstableFor system).callPackage ./nix/lima-patched.nix { };
+      } // {
         default = self.packages.${system}.wyrd;
       });
       apps = forAllSystems (system: {
