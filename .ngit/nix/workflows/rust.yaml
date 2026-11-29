@@ -68,6 +68,18 @@ on:
       - "nix/**"
       - "tests/**"
       - ".ngit/nix/**"
+      # Inputs the gated Rust tests read at build or run time. A change
+      # limited to one of these must still run the gate.
+      - ".cargo/config.toml"
+      - ".config/nextest.toml"
+      - ".pre-commit-config.yaml"
+      - "apps/desktop/**"
+      - "docs/**"
+      - "gate.toml"
+      - "vendor/**"
+      - ".ngit/release.yaml"
+      - "packaging/linux/md.enesis.wyrd.yaml"
+      - "packaging/macos/fileprovider/Sources/**"
 
 jobs:
   # Fast gates: deps once, then check + clippy reuse it in the same

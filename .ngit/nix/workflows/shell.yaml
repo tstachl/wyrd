@@ -23,6 +23,20 @@ on:
       - "tests/**"
       - "packaging/**"
       - ".ngit/nix/**"
+      # Inputs read by the harness and by the gates these suites mirror.
+      - ".cargo/config.toml"
+      - ".config/nextest.toml"
+      - ".pre-commit-config.yaml"
+      - "apps/desktop/**"
+      - "devenv.nix"
+      - "devenv.yaml"
+      - "devenv.lock"
+      - "docs/**"
+      - "gate.toml"
+      - "vendor/**"
+      - ".ngit/release.yaml"
+      - "packaging/linux/md.enesis.wyrd.yaml"
+      - "packaging/macos/fileprovider/Sources/**"
   pull_request:
     # Ready-gated like the act job: draft pushes spend no CI, the
     # draft-to-ready transition mints the run.
@@ -39,6 +53,20 @@ on:
       - "tests/**"
       - "packaging/**"
       - ".ngit/nix/**"
+      # Inputs read by the harness and by the gates these suites mirror.
+      - ".cargo/config.toml"
+      - ".config/nextest.toml"
+      - ".pre-commit-config.yaml"
+      - "apps/desktop/**"
+      - "devenv.nix"
+      - "devenv.yaml"
+      - "devenv.lock"
+      - "docs/**"
+      - "gate.toml"
+      - "vendor/**"
+      - ".ngit/release.yaml"
+      - "packaging/linux/md.enesis.wyrd.yaml"
+      - "packaging/macos/fileprovider/Sources/**"
 
 jobs:
   suites:
