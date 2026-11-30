@@ -34,6 +34,7 @@ and entered by hand elsewhere. Secret contents never travel. -->
   import type { ProvisionReport } from "$lib/ipc/results.js";
   import { pickExistingDirectory, pickExistingFile } from "$lib/ipc/files.js";
   import type { ProvisionCreateArgs, ProvisionJoinArgs } from "$lib/ipc/operations.js";
+  import type { DrivePath } from "./onboarding-states.js";
   import {
     buildCreateArgs,
     buildJoinArgs,
@@ -62,7 +63,7 @@ and entered by hand elsewhere. Secret contents never travel. -->
     pending: boolean;
     initialIdentityFile: string | null;
     initialPassphraseFile: string | null;
-    initialMode: "create" | "join";
+    initialMode: DrivePath;
     /**
      * Null where the caller navigated off the form (clean exit plus
      * an observation confirming the new drive) — no report renders
@@ -79,7 +80,7 @@ and entered by hand elsewhere. Secret contents never travel. -->
 
   let { pending, initialIdentityFile, initialPassphraseFile, initialMode, onCreate, onJoin, onDone, onBack }: Props = $props();
 
-  type Mode = "create" | "join";
+  type Mode = DrivePath;
 
   let mode = $state<Mode>("create");
   // The toggle group clears a single selection when the active card is

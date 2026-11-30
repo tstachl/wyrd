@@ -75,7 +75,6 @@
     membershipSummary,
     observedRegistrySummary,
     settingsSurviveLock,
-    shouldAdvanceAfterProvision,
     shouldAdvanceAfterRemoval,
     storeAccountFor,
     withDevCliHint,
@@ -87,6 +86,8 @@
   } from "$lib/views/single-drive-select.js";
   import type { HeaderAffordance } from "$lib/views/single-drive-select.js";
   import { classifyFirstRun } from "$lib/views/onboarding-gate.js";
+  import type { DrivePath } from "$lib/views/onboarding-states.js";
+  import { driveAdvanceVerified } from "$lib/views/onboarding-states.js";
   import { presentation } from "$lib/state/presentation.svelte.js";
   import type { ShellView } from "$lib/state/presentation.svelte.js";
   import LifecycleView from "$lib/views/LifecycleView.svelte";
@@ -535,7 +536,7 @@
   let gateDetail = $state("");
   let onboardedIdentityFile = $state<string | null>(null);
   let onboardedPassphraseFile = $state<string | null>(null);
-  let pendingProvisionMode = $state<"create" | "join">("create");
+  let pendingProvisionMode = $state<DrivePath>("create");
   // Fresh keys for the onboarding component (discard resets it).
   let onboardingEpoch = $state(0);
   // The last recovery attempt's refused outcome, keyed by drive so
@@ -656,7 +657,7 @@
   function onboardingDone(
     identityFile: string,
     passphraseFile: string,
-    mode: "create" | "join",
+    mode: DrivePath,
   ): void {
     // The pair is already adopted (the commit and restore paths
     // record it before reporting success); the gate resolves it on
@@ -777,7 +778,7 @@
    * Open the dedicated add page. The mode only seeds the tab; the
    * page still runs through the constrained CLI adapter.
    */
-  function openProvisioning(mode: "create" | "join"): void {
+  function openProvisioning(mode: DrivePath): void {
     pendingProvisionMode = mode;
     presentation.selectView("provision");
   }
@@ -797,10 +798,11 @@
    */
   async function provisionAndAdvance(
     driveDir: string,
+    path: DrivePath,
     call: () => Promise<ProvisionReport>,
   ): Promise<ProvisionReport | null> {
     const report = await observeAfterCreate(await runProvision(call), driveDir);
-    if (!shouldAdvanceAfterProvision(report, driveDir)) return report;
+    if (!driveAdvanceVerified(path, report, driveDir)) return report;
     await refreshLifecycle();
     allDrives();
     return null;
@@ -1340,8 +1342,8 @@
         initialIdentityFile={onboardedIdentityFile}
         initialPassphraseFile={onboardedPassphraseFile}
         initialMode={pendingProvisionMode}
-        onCreate={(args: ProvisionCreateArgs) => provisionAndAdvance(args.driveDir, () => provisionCreate(args))}
-        onJoin={(args: ProvisionJoinArgs) => provisionAndAdvance(args.driveDir, () => provisionJoin(args))}
+        onCreate={(args: ProvisionCreateArgs) => provisionAndAdvance(args.driveDir, "create", () => provisionCreate(args))}
+        onJoin={(args: ProvisionJoinArgs) => provisionAndAdvance(args.driveDir, "join", () => provisionJoin(args))}
         onDone={() => void refreshLifecycle()}
         onBack={allDrives}
       />
