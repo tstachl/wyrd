@@ -36,6 +36,7 @@ use std::time::Duration;
 mod argv;
 mod lifecycle;
 mod process;
+mod reobserve;
 mod unlock;
 
 pub use argv::{
@@ -52,6 +53,10 @@ pub use process::{
 #[cfg(test)]
 pub(crate) use process::{map_exit_output, MAX_CLI_CAPTURE_BYTES};
 pub(crate) use process::{run_cli, truncate, CliOutput};
+pub use reobserve::{
+    await_pending_owner, should_reobserve, PENDING_REOBSERVE_ATTEMPTS, PENDING_REOBSERVE_INTERVAL,
+    PENDING_REOBSERVE_WINDOW,
+};
 pub use unlock::{
     collect_unlock_exit_detail, spawn_unlock, validate_unlock_passphrase, SpawnedUnlock,
     UnlockRequest, MAX_UNLOCK_PASSPHRASE_BYTES, UNLOCK_VERIFY_TIMEOUT,
@@ -275,8 +280,10 @@ pub enum ProvisionResult {
     /// owner socket within its bounded wait. A macOS consent
     /// prompt may be open; the state invites the operator to
     /// accept it and stays pending until observation says more.
-    /// Never a claim that a prompt is definitely open, and never a
-    /// committed or verified drive.
+    /// The adapter keeps observing for one bounded window after
+    /// this outcome (`provision::reobserve`), so a late answer is
+    /// picked up without another step. Never a claim that a prompt
+    /// is definitely open, and never a committed or verified drive.
     PermissionPending {
         /// Opaque display detail with the actionable next step.
         detail: String,

@@ -23,6 +23,8 @@ CLI_BOOTSTRAP="$ROOT/crates/wyrd-cli/src/commands/bootstrap.rs"
 DAEMON="$ROOT/crates/wyrd-daemon/src/bootstrap/provision.rs"
 DESKTOP_MOD="$ROOT/crates/wyrd-desktop/src/provision/mod.rs"
 DESKTOP_PROCESS="$ROOT/crates/wyrd-desktop/src/provision/process.rs"
+DESKTOP_REOBSERVE="$ROOT/crates/wyrd-desktop/src/provision/reobserve.rs"
+DESKTOP_COMMANDS="$ROOT/crates/wyrd-desktop/src/commands/provision.rs"
 RESULTS="$ROOT/apps/desktop/src/lib/ipc/results.ts"
 FORMAT="$ROOT/apps/desktop/src/lib/views/format.ts"
 APP="$ROOT/apps/desktop/src/App.svelte"
@@ -78,5 +80,24 @@ need 'exits 79' "$CLI_DOC" "cli.md: exit 79 not documented"
 need '79 bootstrap owner-socket absent' "$SHELL_DOC" \
     "desktop-shell.md: exit 79 not documented"
 pass "the design docs record the dedicated exit code"
+
+# 6. After the pending outcome the adapter keeps observing for one
+#    bounded window through the membership path — reads only, never
+#    a CLI re-run — and only the pending outcome earns the wait.
+need 'pub const PENDING_REOBSERVE_WINDOW: Duration = Duration::from_secs(30);' "$DESKTOP_REOBSERVE" \
+    "desktop: re-observe window missing or unbounded"
+need 'pub const PENDING_REOBSERVE_INTERVAL: Duration = Duration::from_millis(200);' "$DESKTOP_REOBSERVE" \
+    "desktop: re-observe interval missing"
+need 'pub fn await_pending_owner(' "$DESKTOP_REOBSERVE" \
+    "desktop: injectable re-observe loop missing"
+need 'pub fn should_reobserve(' "$DESKTOP_REOBSERVE" \
+    "desktop: pending-only re-observe gate missing"
+need 'should_reobserve(&outcome.result)' "$DESKTOP_COMMANDS" \
+    "desktop: run_provision does not gate the wait on the pending outcome"
+need 'await_pending_owner(' "$DESKTOP_COMMANDS" \
+    "desktop: run_provision does not wait on a pending outcome"
+need 'observe_membership(&pending_dir).is_some()' "$DESKTOP_COMMANDS" \
+    "desktop: the wait does not probe through the membership path"
+pass "the adapter re-observes a pending bootstrap for one bounded window"
 
 echo "permission-pending: $PASS checks passed"

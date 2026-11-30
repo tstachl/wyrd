@@ -608,6 +608,20 @@ where
         if evict_after {
             state.evict_drive(&dir);
         }
+        // A pending bootstrap may still transition: the consent
+        // prompt can be answered after the CLI's own verify window
+        // gave up. Keep observing the socket for one bounded window
+        // through the same membership path the report uses below —
+        // reads only, never a CLI re-run — so a late answer is
+        // picked up without another operator step. Every other
+        // outcome already carries its definitive observation.
+        if crate::provision::should_reobserve(&outcome.result) {
+            let pending_dir = dir.clone();
+            crate::provision::await_pending_owner(
+                || observe_membership(&pending_dir).is_some(),
+                std::thread::sleep,
+            );
+        }
         // The flight releases only after the observation below: the
         // observation is part of the operation, so a second request
         // on the same drive waits for the full verified picture
