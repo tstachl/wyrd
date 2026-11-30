@@ -45,5 +45,11 @@ security-framework = { workspace = true }
 # No D-Bus session is assumed — its absence is `Unavailable`.
 keyring = { workspace = true, features = ["crypto-rust", "sync-secret-service", "vendored"] }
 
+[features]
+# In-process OS-store stand-in for tests only. Never enabled in a
+# product build; downstream test targets enable it through a
+# dev-dependency so default test lanes never touch the host keychain.
+test-store = []
+
 [lints]
 workspace = true

@@ -112,6 +112,7 @@ in
       bash tests/shell/test-diagnostics-socket.sh
       bash tests/shell/test-diagnostics-wording.sh
       bash tests/shell/test-permission-pending.sh
+      bash tests/shell/test-keychain-gate.sh
       bash tests/shell/test-bundler-hook.sh
       bash tests/shell/test-switchover.sh
       bash tests/shell/test-macos-link-order.sh

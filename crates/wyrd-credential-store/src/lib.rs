@@ -68,6 +68,17 @@
 //! [`LoadedCredential`] redacts. Parser-transient and platform-side
 //! copies (serde buffers, keychain/D-Bus buffers, crash reports) are
 //! best-effort like every backend, not a loader guarantee.
+//!
+//! ## Test builds
+//!
+//! Test targets use an in-process stand-in by default: the
+//! `test-store` feature enabled through dev-dependencies, or
+//! `cfg(test)` inside this crate. It keeps the same encoding and
+//! read-back boundary but stores zeroized blobs in memory, so no
+//! routine test mutates the operator's keychain. A deliberately
+//! authorized real-store test sets `WYRD_TEST_REAL_OS_STORE=1`;
+//! production builds have neither gate and always use the platform
+//! store.
 
 use wyrd_sync::keys::{
     CredentialError, CredentialLoader, CredentialRef, CredentialSubject, DeviceIdentitySecret,
@@ -101,6 +112,25 @@ const MAX_STORED_BYTES: usize = 24576 + 256;
 /// CLI comment at the import site.)
 pub const MAX_PASSPHRASE_BYTES: usize = 4096;
 
+/// Test-only in-process store stand-in. Present in this crate's own
+/// tests and in downstream test builds that enable `test-store`;
+/// absent from every production build.
+#[cfg(any(test, feature = "test-store"))]
+mod fake_store;
+
+/// Whether a test deliberately opts into the real platform store.
+/// Test builds use the in-process stand-in by default, so no routine
+/// run touches the operator's keychain. Only an explicitly
+/// authorized run sets `WYRD_TEST_REAL_OS_STORE=1`. The hand-run
+/// service-context probe bypasses this dispatcher entirely by calling
+/// the platform account functions directly, so it needs no flag.
+#[cfg(any(test, feature = "test-store"))]
+fn use_real_store() -> bool {
+    std::env::var_os("WYRD_TEST_REAL_OS_STORE")
+        .and_then(|value| value.to_str().map(|text| text == "1"))
+        .unwrap_or(false)
+}
+
 /// The OS credential-store backend: serves `CredentialRef::OsStore`
 /// through the platform store, nothing else.
 pub struct OsStoreBackend;
@@ -121,7 +151,13 @@ impl CredentialLoader for OsStoreBackend {
                     "the OS credential-store backend serves store references only: no file fallback"
                         .to_string(),
             }),
-            CredentialRef::OsStore { account } => load_account(account),
+            CredentialRef::OsStore { account } => {
+                #[cfg(any(test, feature = "test-store"))]
+                if !use_real_store() {
+                    return fake_store::load(account);
+                }
+                load_account(account)
+            }
         }
     }
 
@@ -146,7 +182,13 @@ impl CredentialLoader for OsStoreBackend {
                     "the OS credential-store backend serves store references only: no file fallback"
                         .to_string(),
             }),
-            CredentialRef::OsStore { account } => store_account(account, material),
+            CredentialRef::OsStore { account } => {
+                #[cfg(any(test, feature = "test-store"))]
+                if !use_real_store() {
+                    return fake_store::store(account, material);
+                }
+                store_account(account, material)
+            }
         }
     }
 
@@ -169,7 +211,13 @@ impl CredentialLoader for OsStoreBackend {
                     "the OS credential-store backend serves store references only: no file fallback"
                         .to_string(),
             }),
-            CredentialRef::OsStore { account } => replace_account(account, material),
+            CredentialRef::OsStore { account } => {
+                #[cfg(any(test, feature = "test-store"))]
+                if !use_real_store() {
+                    return fake_store::replace(account, material);
+                }
+                replace_account(account, material)
+            }
         }
     }
 
@@ -187,7 +235,13 @@ impl CredentialLoader for OsStoreBackend {
                     "the OS credential-store backend serves store references only: no file fallback"
                         .to_string(),
             }),
-            CredentialRef::OsStore { account } => delete_account(account),
+            CredentialRef::OsStore { account } => {
+                #[cfg(any(test, feature = "test-store"))]
+                if !use_real_store() {
+                    return fake_store::delete(account);
+                }
+                delete_account(account)
+            }
         }
     }
 }
@@ -1186,7 +1240,10 @@ mod tests {
     /// real platform store, loads it back through the backend, then
     /// deletes it. Ignored by default — it touches the login
     /// keychain / Secret Service — and run by hand where it matters.
-    /// Never runs in CI.
+    /// Never runs in CI. It bypasses the test-only in-process
+    /// stand-in by calling the platform account functions directly,
+    /// so both phases reach the real platform store even though the
+    /// probe compiles under `cfg(test)`.
     ///
     /// Two modes. Unset `WYRD_PROBE_PHASE` keeps the legacy
     /// single-process round trip (login session convenience). Split
@@ -1232,6 +1289,9 @@ mod tests {
     #[ignore = "touches the real platform store; run by hand per the contract's service-context clause"]
     #[test]
     fn real_store_probe_round_trip() {
+        // Normative service-context verification: call the real
+        // platform account functions directly, so neither phase can
+        // be routed to the in-process store stand-in by a test gate.
         /// Deletes the probe item on drop, so a panic between store
         /// and delete cannot leave a residue a later run's distinct
         /// account would never clear. Split-mode store takes no
@@ -1244,12 +1304,8 @@ mod tests {
                 let _ = self.entry.delete_credential();
             }
         }
-        let backend = OsStoreBackend;
         let account = std::env::var("WYRD_PROBE_ACCOUNT")
             .unwrap_or_else(|_| format!("wyrd-probe-{}-{}", std::process::id(), "service-context"));
-        let reference = || CredentialRef::OsStore {
-            account: account.clone(),
-        };
         let material = LoadedCredential {
             identity: DeviceIdentitySecret::from_bytes(
                 hex::decode(fixture_hex())
@@ -1266,12 +1322,11 @@ mod tests {
             // commit boundary, exit with the item in place and never
             // retrieved out-of-context.
             "store" => {
-                match backend.delete(&reference()) {
+                match super::delete_account(&account) {
                     Ok(()) | Err(CredentialError::Missing { .. }) => {}
                     Err(error) => panic!("a leftover probe item deletes: {error:?}"),
                 }
-                backend
-                    .store(&reference(), &material)
+                super::store_account(&account, &material)
                     .expect("probe item stores through the commit boundary");
             }
             // First unlock: the first out-of-context retrieval,
@@ -1279,17 +1334,16 @@ mod tests {
             "load" => {
                 let entry = keyring::Entry::new(OS_SERVICE, &account).expect("probe entry builds");
                 let _guard = ProbeGuard { entry: &entry };
-                let loaded = backend
-                    .load(&reference())
+                let loaded = super::load_account(&account)
                     .expect("the owner retrieves its material with no prior GUI visit");
                 assert_eq!(
                     loaded.passphrase.expect("named item loads").as_str(),
                     "probe-pass"
                 );
-                backend.delete(&reference()).expect("probe item cleans up");
+                super::delete_account(&account).expect("probe item cleans up");
                 assert!(
                     matches!(
-                        backend.load(&reference()),
+                        super::load_account(&account),
                         Err(CredentialError::Missing { .. })
                     ),
                     "a deleted item reads Missing, never stale material"
@@ -1304,9 +1358,8 @@ mod tests {
                 let _ = entry.delete_credential();
                 let _guard = ProbeGuard { entry: &entry };
                 entry.set_password(&blob).expect("probe item stores");
-                let loaded = backend
-                    .load(&reference())
-                    .expect("the owner retrieves its material");
+                let loaded =
+                    super::load_account(&account).expect("the owner retrieves its material");
                 assert_eq!(
                     loaded.passphrase.expect("named item loads").as_str(),
                     "probe-pass"
@@ -1314,7 +1367,7 @@ mod tests {
                 entry.delete_credential().expect("probe item cleans up");
                 assert!(
                     matches!(
-                        backend.load(&reference()),
+                        super::load_account(&account),
                         Err(CredentialError::Missing { .. })
                     ),
                     "a deleted item reads Missing, never stale material"
