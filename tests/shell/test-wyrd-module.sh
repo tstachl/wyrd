@@ -109,6 +109,9 @@ check "restarts are rate-limited" \
 check "the vault unit gets a dedicated XDG state directory outside the drive" \
     "$NIXOS.config.systemd.services.wyrd-vault-demo.serviceConfig" \
     "v.get('StateDirectory') == 'wyrd-state' and 'XDG_STATE_HOME=/var/lib/wyrd-state' in v.get('Environment', []) and all(d not in str(v['Environment']) for d in ['/var/lib/wyrd/demo', '/var/lib/wyrd/laptop'])"
+check "the mount unit shares the vault unit's state root" \
+    "$NIXOS.config.systemd.services.wyrd-mount-demo.serviceConfig" \
+    "v.get('StateDirectory') == 'wyrd-state' and 'XDG_STATE_HOME=/var/lib/wyrd-state' in v.get('Environment', [])"
 
 # --- NixOS: switch-time probe runs at activation --------------------
 check "activation probes the holder with the unit PID as reference" \

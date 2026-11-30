@@ -14,6 +14,11 @@ let
   posturePath = drive:
     "${toString drive.driveDir}/${if drive.mode == "vault" then "vault.posture" else "mount.posture"}";
 
+  # One state root for every declared service: systemd creates it, and
+  # the daemon resolves settings.json beneath it. Keep the unit name and
+  # the path from one binding so they cannot drift apart.
+  stateDir = "wyrd-state";
+
   wyrdArgs = drive:
     if drive.mode == "mount" then
       [ "${drive.package}/bin/wyrd" "mount" (toString drive.driveDir) (toString drive.mountpoint) ]
@@ -70,8 +75,8 @@ in
             # directories: settings.json is application-wide with
             # per-drive sections, and the upgrade contract forbids
             # placing it inside a drive.
-            StateDirectory = "wyrd-state";
-            Environment = [ "XDG_STATE_HOME=/var/lib/wyrd-state" ];
+            StateDirectory = stateDir;
+            Environment = [ "XDG_STATE_HOME=/var/lib/${stateDir}" ];
             # Recover from unexpected termination, never from a
             # configuration error: 78 is the wrapper's terminal status,
             # excluded here; everything else restarts rate-limited by the
