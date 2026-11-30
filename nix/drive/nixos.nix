@@ -14,6 +14,11 @@ let
   posturePath = drive:
     "${toString drive.driveDir}/${if drive.mode == "vault" then "vault.posture" else "mount.posture"}";
 
+  # One state root for every declared service: systemd creates it, and
+  # the daemon resolves settings.json beneath it. Keep the unit name and
+  # the path from one binding so they cannot drift apart.
+  stateDir = "wyrd-state";
+
   wyrdArgs = drive:
     if drive.mode == "mount" then
       [ "${drive.package}/bin/wyrd" "mount" (toString drive.driveDir) (toString drive.mountpoint) ]
@@ -64,6 +69,21 @@ in
           serviceConfig = {
             Type = "simple";
             ExecStart = lib.concatStringsSep " " (superviseArgv drive);
+            # A system service inherits no HOME, and the daemon refuses
+            # to guess where per-user settings live. Give every declared
+            # service the same dedicated state root, outside all drive
+            # directories: settings.json is application-wide with
+            # per-drive sections, and the upgrade contract forbids
+            # placing it inside a drive.
+            StateDirectory = stateDir;
+            # HOME is for the diagnostics mirror container; the settings
+            # path itself comes from XDG_STATE_HOME on Linux. Both point
+            # at this state root so a headless service never needs a
+            # login-user home.
+            Environment = [
+              "HOME=/var/lib/${stateDir}"
+              "XDG_STATE_HOME=/var/lib/${stateDir}"
+            ];
             # Recover from unexpected termination, never from a
             # configuration error: 78 is the wrapper's terminal status,
             # excluded here; everything else restarts rate-limited by the
