@@ -73,14 +73,22 @@ identifier is a local deployment input and is never checked in.
 
 The runner refuses to claim a pass if the baseline check fails, keeps the
 clone alive on failure until the trap destroys it, and records the appex hash,
-create mode and the `Connected` precondition in `metadata.json`. A run with
-`Connected=false` does **not** claim the acceptance issue's full pass, even
-when every filesystem check succeeds; that flag remains a product issue.
+create mode and the domain-serving precondition in `metadata.json`. The
+precondition requires two public observations: the registrar's `ready` status
+(`getUserVisibleURL` plus a root read) and `fileproviderctl dump` showing a
+live ExtensionKit connection, an enabled domain and a Finder root enumerator.
+A run without both does **not** claim the acceptance issue's full pass, even
+when every filesystem check succeeds.
 
 ## Caveats
 
-- A usable CloudStorage mount and real Finder writes are verified. The domain
-  plist's `Connected` flag has stayed `false` even on successful runs.
+- The private `Domains.plist` `Connected` flag stays `false` for Wyrd's
+  replicated, ExtensionKit-backed domain (`Replicated=true`,
+  `Path=FPFS_SHOULD_NOT_BE_USED`) even while fileproviderd reports the
+  extension alive and Finder writes reach the owner. It is recorded as
+  `plist_connected` in the evidence, not used as a gate: Apple's
+  `isDisconnected` says a disconnected domain cannot receive updates, and
+  this run proves updates reach the extension.
 - mtime-only `update-item` stale-base refusals can produce `-2005` lines that
   macOS re-drives; file create/rename/move/delete must produce none.
 - Apple allows two macOS VMs to run at once. Stop one before starting a third.
