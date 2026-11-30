@@ -81,6 +81,7 @@ CONNECTED=$(printf '%s\n' "$RAW" | awk \
 DRIVE_NAME=$(basename "$DRIVE")
 # The probe list is process-local working state, not acceptance evidence.
 STATE_LIST="${TMPDIR:-/tmp}/wyrd-domain-state-files.$$.txt"
+trap 'rm -f "$STATE_LIST"' EXIT
 REGISTRAR_READY=unknown
 REGISTRAR_TRIES=0
 # The registrar reconciles every few seconds. Poll briefly so a status file
@@ -103,30 +104,41 @@ done
 
 # fileproviderd reports the live connection only while the extension has a
 # foreground client. Finder was opened above; wait for the enumerators
-# instead of sampling once during startup.
+# instead of sampling once during startup. Capture one dump even when the
+# registrar is the blocker, so auditors can inspect the fileproviderd side.
 FP_DUMP="$E/fileproviderd-dump.txt"
 FP_SERVING=unknown
 FP_TRIES=0
-if [ "$REGISTRAR_READY" = "ready" ]; then
-  while [ "$FP_TRIES" -lt 30 ]; do
-    /usr/bin/fileproviderctl dump -l > "$FP_DUMP" 2>&1 || true
-    # All three legs must come from Wyrd's provider section: the limited
-    # dump redacts domain identifiers, so track the exact bundle header.
-    FP_SERVING=$(awk -v bundle="md.enesis.wyrd.fileprovider" '
-      $0 == bundle { provider = 1; next }
-      /^====+$/ { if (domains) { provider = 0; domains = 0 } next }
-      /^domain: / { if (provider) domains = 1; next }
-      provider && /via ExtensionKit/ { live = 1 }
-      provider && index($0, "enumerator of s:" bundle "/") > 0 \
-        && index($0, "/root,") > 0 { root = 1 }
-      provider && /enabled: *yes/ { enabled = 1 }
-      END { if (live && root && enabled) print "serving" }
-    ' "$FP_DUMP")
-    [ -n "$FP_SERVING" ] && break
-    FP_TRIES=$((FP_TRIES + 1))
-    sleep 2
-  done
-fi
+while [ "$FP_TRIES" -lt 30 ]; do
+  /usr/bin/fileproviderctl dump -l > "$FP_DUMP" 2>&1 || true
+  # All three legs must come from Wyrd's provider section and a non-default
+  # domain block. The limited dump redacts domain identifiers, so this gate
+  # assumes the clean acceptance setup's one non-default Wyrd domain: the
+  # golden image carries none, and the run registers only the fresh drive.
+  FP_SERVING=$(awk -v bundle="md.enesis.wyrd.fileprovider" '
+    $0 == bundle { provider = 1; after_header = 1; next }
+    /^====+$/ {
+      if (after_header) { after_header = 0; next }
+      provider = 0; domains = 0; next
+    }
+    /^domain: / {
+      domains = (provider \
+        && $0 != "domain: (default)" \
+        && $0 != "domain: (default) (hidden)")
+      next
+    }
+    provider && domains && /via ExtensionKit/ { live = 1 }
+    provider && domains \
+      && index($0, "enumerator of s:" bundle "/") > 0 \
+      && index($0, "/root,") > 0 { root = 1 }
+    provider && domains && /enabled: *yes/ { enabled = 1 }
+    END { if (live && root && enabled) print "serving" }
+  ' "$FP_DUMP")
+  [ "$REGISTRAR_READY" = "ready" ] || break
+  [ -n "$FP_SERVING" ] && break
+  FP_TRIES=$((FP_TRIES + 1))
+  sleep 2
+done
 [ -n "$FP_SERVING" ] || FP_SERVING=unknown
 
 if [ "$REGISTRAR_READY" = "ready" ] && [ "$FP_SERVING" = "serving" ]; then
