@@ -105,6 +105,11 @@ check "restarts are rate-limited" \
     "$NIXOS.config.systemd.services.wyrd-vault-demo" \
     "v['startLimitBurst'] == 3"
 
+# --- NixOS: a system daemon gets a state root outside the drive -----
+check "the vault unit gets a dedicated XDG state directory outside the drive" \
+    "$NIXOS.config.systemd.services.wyrd-vault-demo.serviceConfig" \
+    "v.get('StateDirectory') == 'wyrd-state' and 'XDG_STATE_HOME=/var/lib/wyrd-state' in v.get('Environment', []) and all(d not in str(v['Environment']) for d in ['/var/lib/wyrd/demo', '/var/lib/wyrd/laptop'])"
+
 # --- NixOS: switch-time probe runs at activation --------------------
 check "activation probes the holder with the unit PID as reference" \
     "$NIXOS.config.system.activationScripts.wyrdDrives" \

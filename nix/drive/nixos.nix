@@ -64,6 +64,14 @@ in
           serviceConfig = {
             Type = "simple";
             ExecStart = lib.concatStringsSep " " (superviseArgv drive);
+            # A system service inherits no HOME, and the daemon refuses
+            # to guess where per-user settings live. Give every declared
+            # service the same dedicated state root, outside all drive
+            # directories: settings.json is application-wide with
+            # per-drive sections, and the upgrade contract forbids
+            # placing it inside a drive.
+            StateDirectory = "wyrd-state";
+            Environment = [ "XDG_STATE_HOME=/var/lib/wyrd-state" ];
             # Recover from unexpected termination, never from a
             # configuration error: 78 is the wrapper's terminal status,
             # excluded here; everything else restarts rate-limited by the
