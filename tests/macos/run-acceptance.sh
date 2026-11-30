@@ -263,25 +263,30 @@ STATUS=${PIPESTATUS[1]}
 set -e
 
 scp_from "$GUEST_HOME/wyrd-accept-$DRIVE-evidence" "$EVID/" || true
+scp_from "$GUEST_HOME/wyrd-accept-$DRIVE/owner.log" "$EVID/owner-setup.log" || true
 ssh_vm '/bin/cat "$HOME/Library/Application Support/FileProvider/md.enesis.wyrd.fileprovider/Domains.plist"' \
   > "$EVID/Domains.plist" || true
+ssh_vm '/usr/bin/fileproviderctl dump -l' > "$EVID/fileproviderd-dump.txt" || true
 ssh_vm '/bin/cat "$HOME/Library/Application Support/Wyrd/drives.json"' \
   > "$EVID/drives.json" || true
 STEPS_LOG=$(find "$EVID" -name steps.log -type f 2>/dev/null | head -1)
-CONNECTED=$(grep -m1 'connected_precondition Connected=' "$STEPS_LOG" 2>/dev/null \
-  | sed -E 's/.*Connected=([^ ]+).*/\1/' || true)
-[[ -n "$CONNECTED" ]] || CONNECTED=unknown
-if [[ "$STATUS" -eq 0 && ( "$CONNECTED" == "true" || "$CONNECTED" == "1" ) ]]; then
+SERVING=$(grep -m1 'PASS domain_serving_precondition' "$STEPS_LOG" 2>/dev/null || true)
+PLIST_CONNECTED=$(grep -m1 'plist_connected=' "$STEPS_LOG" 2>/dev/null \
+  | sed -E 's/.*plist_connected=([^ ]+).*/\1/' || true)
+[[ -n "$PLIST_CONNECTED" ]] || PLIST_CONNECTED=unknown
+if [[ "$STATUS" -eq 0 && -n "$SERVING" ]]; then
   ACCEPTANCE_PASS=true
+  SERVING_VERDICT=pass
 else
   ACCEPTANCE_PASS=false
+  SERVING_VERDICT=unmet
 fi
-printf '{"revision":"%s","appex_sha256":"%s","app":"%s","golden":"%s","create_mode":"%s","connected_precondition":"%s","acceptance_pass":"%s","status":%s}\n' \
-  "$REVISION" "$APPEX_HASH" "$APP" "$GOLDEN" "$CREATE_MODE" "$CONNECTED" "$ACCEPTANCE_PASS" "$STATUS" > "$EVID/metadata.json"
+printf '{"revision":"%s","appex_sha256":"%s","app":"%s","golden":"%s","create_mode":"%s","domain_serving_precondition":"%s","plist_connected":"%s","acceptance_pass":"%s","status":%s}\n' \
+  "$REVISION" "$APPEX_HASH" "$APP" "$GOLDEN" "$CREATE_MODE" "$SERVING_VERDICT" "$PLIST_CONNECTED" "$ACCEPTANCE_PASS" "$STATUS" > "$EVID/metadata.json"
 if [[ "$ACCEPTANCE_PASS" == "true" ]]; then
   echo "acceptance claim: all encoded checks passed"
 else
-  echo "acceptance claim: NOT MET (status=$STATUS, Connected=$CONNECTED; see issue definition of done)"
+  echo "acceptance claim: NOT MET (status=$STATUS, domain_serving=$SERVING_VERDICT; see issue definition of done)"
 fi
 # Final screenshot before teardown. On failure this is the only record of
 # on-screen state (notifications, consent prompts, Finder windows) that the

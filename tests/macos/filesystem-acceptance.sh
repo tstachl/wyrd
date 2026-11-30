@@ -55,10 +55,17 @@ fi
 sleep 3
 log "finder_window=$(as 'tell application "Finder" to get name of front window')"
 
-# Issue step 2 is a precondition: Connected=true with a usable mount. The
-# mount usability is proven below by real Finder writes. Read the flag for
-# this drive's domain and record it explicitly; a false flag means this run
-# must not claim the issue's full pass, even when every file check succeeds.
+# Issue step 2 is a precondition: the domain is serving through the
+# extension with a usable CloudStorage mount. Mount usability is proven
+# below by real Finder writes. The private Domains.plist `Connected` flag
+# does not track replicated, ExtensionKit-backed domains — those are
+# marked `Replicated` with `Path=FPFS_SHOULD_NOT_BE_USED` — so it is kept
+# as evidence but never gates the run. Two public observations gate it:
+# the registrar's `ready` status (derived from getUserVisibleURL and a
+# root read) and fileproviderd's live ExtensionKit connection with a
+# Finder root enumerator. A disconnected domain can be browsed but does
+# not receive updates, so neither observation can be faked by an empty
+# placeholder.
 PLIST="$HOME/Library/Application Support/FileProvider/md.enesis.wyrd.fileprovider/Domains.plist"
 RAW=$(/usr/bin/plutil -p "$PLIST" 2>/dev/null || true)
 CONNECTED=$(printf '%s\n' "$RAW" | awk \
@@ -70,13 +77,46 @@ CONNECTED=$(printf '%s\n' "$RAW" | awk \
   }
 ' | head -1)
 [[ -n "$CONNECTED" ]] || CONNECTED=unknown
-if [[ "$CONNECTED" == "true" || "$CONNECTED" == "1" ]]; then
-  log "PASS connected_precondition Connected=$CONNECTED"
-else
-  log "UNMET connected_precondition Connected=$CONNECTED (issue step 2; no full pass claimed)"
-  if [[ "$CONNECTED" == "unknown" ]]; then
-    log "domain_plist_excerpt=[$(printf '%s\n' "$RAW" | head -6 | tr '\n' ' ')]"
+
+DRIVE_NAME=$(basename "$DRIVE")
+STATE_LIST="$E/domain-state-files.txt"
+/usr/bin/find "$HOME/Library/Group Containers" \
+  -path '*/WyrdDomainState/*.json' -type f > "$STATE_LIST" 2>/dev/null || true
+REGISTRAR_READY=unknown
+while IFS= read -r STATE_FILE; do
+  [ "$(/usr/bin/plutil -extract name raw -o - "$STATE_FILE" 2>/dev/null || true)" = "$DRIVE_NAME" ] || continue
+  [ "$(/usr/bin/plutil -extract state raw -o - "$STATE_FILE" 2>/dev/null || true)" = "ready" ] || continue
+  READY_URL=$(/usr/bin/plutil -extract url raw -o - "$STATE_FILE" 2>/dev/null || true)
+  if [ -n "$READY_URL" ] && [ -d "$READY_URL" ]; then
+    REGISTRAR_READY=ready
+    break
   fi
+done < "$STATE_LIST"
+
+# fileproviderd reports the live connection only while the extension has a
+# foreground client. Finder was opened above; wait for the enumerators
+# instead of sampling once during startup.
+FP_DUMP="$E/fileproviderd-dump.txt"
+FP_SERVING=unknown
+FP_TRIES=0
+while [ "$FP_TRIES" -lt 30 ]; do
+  /usr/bin/fileproviderctl dump -l > "$FP_DUMP" 2>&1 || true
+  FP_SERVING=$(awk '
+    /via ExtensionKit/ { xpc = 1 }
+    /enumerator of s:md\.enesis\.wyrd\.fileprovider\/.*\/root/ { root = 1 }
+    /enabled: *yes/ { enabled = 1 }
+    END { if (xpc && root && enabled) print "serving" }
+  ' "$FP_DUMP")
+  [ -n "$FP_SERVING" ] && break
+  FP_TRIES=$((FP_TRIES + 1))
+  sleep 2
+done
+[ -n "$FP_SERVING" ] || FP_SERVING=unknown
+
+if [ "$REGISTRAR_READY" = "ready" ] && [ "$FP_SERVING" = "serving" ]; then
+  log "PASS domain_serving_precondition registrar=ready fileproviderd=serving plist_connected=$CONNECTED"
+else
+  log "UNMET domain_serving_precondition registrar=$REGISTRAR_READY fileproviderd=$FP_SERVING plist_connected=$CONNECTED (issue step 2; no full pass claimed)"
 fi
 
 # Create the nested directory as part of this run.
