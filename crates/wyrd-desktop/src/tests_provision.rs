@@ -1603,3 +1603,123 @@ fn delete_argv_names_the_drive_and_gates_yes() {
         ]
     );
 }
+
+/// An already-granted prompt answers on the first probe with no
+/// wait: the re-observe loop must not sleep where the owner is
+/// already answering.
+#[test]
+fn pending_reobserve_answers_at_once_with_no_sleep() {
+    let mut sleeps = Vec::new();
+    let answered = await_pending_owner(|| true, |interval| sleeps.push(interval));
+    assert!(answered, "an answering owner reports true");
+    assert!(
+        sleeps.is_empty(),
+        "no wait where the owner already answers: {sleeps:?}"
+    );
+}
+
+/// A prompt answered mid-window transitions: two silent polls,
+/// then an answer. Only the silent polls cost a wait each.
+#[test]
+fn pending_reobserve_transitions_on_a_late_answer() {
+    let mut calls = 0;
+    let mut sleeps = Vec::new();
+    let answered = await_pending_owner(
+        || {
+            calls += 1;
+            calls >= 3
+        },
+        |interval| sleeps.push(interval),
+    );
+    assert!(answered, "a late answer inside the window reports true");
+    assert_eq!(calls, 3, "probes until the answer, then stops: {calls}");
+    assert_eq!(
+        sleeps,
+        vec![PENDING_REOBSERVE_INTERVAL, PENDING_REOBSERVE_INTERVAL],
+        "one wait per silent poll, none after the answer: {sleeps:?}"
+    );
+}
+
+/// A prompt never answered expires silent: the loop probes the
+/// whole window, then reports false — a definitive end of waiting,
+/// never success.
+#[test]
+fn pending_reobserve_expires_silent_after_the_window() {
+    let mut calls = 0;
+    let mut sleeps = Vec::new();
+    let answered = await_pending_owner(
+        || {
+            calls += 1;
+            false
+        },
+        |interval| sleeps.push(interval),
+    );
+    assert!(!answered, "no answer inside the window reports false");
+    assert_eq!(
+        calls, PENDING_REOBSERVE_ATTEMPTS as usize,
+        "the whole window is probed: {calls}"
+    );
+    assert_eq!(
+        sleeps.len(),
+        PENDING_REOBSERVE_ATTEMPTS as usize - 1,
+        "one wait between polls, none after the last: {sleeps:?}"
+    );
+    assert!(
+        sleeps
+            .iter()
+            .all(|wait| *wait == PENDING_REOBSERVE_INTERVAL),
+        "every wait is the documented interval: {sleeps:?}"
+    );
+}
+
+/// The window is one daemon verify length at the daemon poll
+/// cadence: long enough to catch a just-missed consent answer,
+/// never an open-ended tail.
+#[test]
+fn pending_reobserve_window_is_one_verify_length() {
+    assert_eq!(PENDING_REOBSERVE_WINDOW, Duration::from_secs(30));
+    assert_eq!(PENDING_REOBSERVE_INTERVAL, Duration::from_millis(200));
+    assert_eq!(
+        PENDING_REOBSERVE_ATTEMPTS, 150,
+        "30 s at 200 ms is 150 attempts"
+    );
+}
+
+/// Only the pending bootstrap can transition on a late answer:
+/// every settled outcome already carries its definitive
+/// observation, so waiting would only delay the report.
+#[test]
+fn only_the_pending_outcome_earns_the_reobserve_wait() {
+    let pending = ProvisionResult::PermissionPending {
+        detail: "waiting".to_string(),
+    };
+    assert!(
+        should_reobserve(&pending),
+        "a pending bootstrap re-observes"
+    );
+    for settled in [
+        ProvisionResult::Completed {
+            detail: "done".to_string(),
+        },
+        ProvisionResult::ExpectedFailure {
+            detail: "no".to_string(),
+        },
+        ProvisionResult::HeldDrive {
+            detail: "held".to_string(),
+        },
+        ProvisionResult::VersionMismatch {
+            reason: "old".to_string(),
+        },
+        ProvisionResult::Busy {
+            drive_dir: "/drives/alpha".to_string(),
+        },
+        ProvisionResult::Unknown {
+            detail: "lost".to_string(),
+        },
+    ] {
+        assert!(
+            !should_reobserve(&settled),
+            "a settled outcome never waits: {settled:?}"
+        );
+    }
+}
