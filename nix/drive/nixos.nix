@@ -76,7 +76,14 @@ in
             # per-drive sections, and the upgrade contract forbids
             # placing it inside a drive.
             StateDirectory = stateDir;
-            Environment = [ "XDG_STATE_HOME=/var/lib/${stateDir}" ];
+            # HOME is for the diagnostics mirror container; the settings
+            # path itself comes from XDG_STATE_HOME on Linux. Both point
+            # at this state root so a headless service never needs a
+            # login-user home.
+            Environment = [
+              "HOME=/var/lib/${stateDir}"
+              "XDG_STATE_HOME=/var/lib/${stateDir}"
+            ];
             # Recover from unexpected termination, never from a
             # configuration error: 78 is the wrapper's terminal status,
             # excluded here; everything else restarts rate-limited by the
