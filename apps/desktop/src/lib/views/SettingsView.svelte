@@ -450,7 +450,7 @@ after the choice and resumes it on a refusal. -->
 </PageHeader>
 
 {#if transportNotice !== null}
-  <Alert.Root class="mt-4 border-primary/40 bg-primary/10">
+  <Alert.Root class="mt-4">
     <p>{transportNotice}</p>
   </Alert.Root>
 {/if}
@@ -512,7 +512,7 @@ after the choice and resumes it on a refusal. -->
 
 {#snippet saveAlerts()}
 {#if saveReport !== null && saveReport.result.result === "applied"}
-  <Alert.Root class="mt-6 border-primary/40 bg-primary/10">
+  <Alert.Root class="mt-6">
     {#if restartKind === "service"}
       <Alert.Title>Limits saved — restart to apply</Alert.Title>
       <Alert.Description>
@@ -546,7 +546,7 @@ after the choice and resumes it on a refusal. -->
   </Alert.Root>
 {/if}
 {#if saveReport !== null && saveReport.result.result === "unverified"}
-  <Alert.Root class="mt-6 border-primary/40 bg-primary/10">
+  <Alert.Root class="mt-6">
     <Alert.Title>Saved but unverified</Alert.Title>
     <Alert.Description>
       <p>{saveReport.result.reason} — the write landed; the observation below is the fresh re-read.</p>
@@ -783,7 +783,7 @@ after the choice and resumes it on a refusal. -->
     {/if}
 
     {#if removalReport !== null}
-      <Alert.Root class="border-primary/30 bg-primary/5">
+      <Alert.Root>
         <CircleAlertIcon />
         <Alert.Title>Removal report</Alert.Title>
         <Alert.Description class="flex flex-col gap-1 text-foreground/80">

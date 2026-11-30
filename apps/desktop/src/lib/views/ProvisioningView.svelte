@@ -698,7 +698,7 @@ and entered by hand elsewhere. Secret contents never travel. -->
     {/if}
 
     {#if report !== null}
-      <Alert.Root class="mt-4 border-primary/30 bg-primary/5">
+      <Alert.Root class="mt-4">
         <TerminalIcon />
         <Alert.Title>Provisioning report</Alert.Title>
         <Alert.Description class="flex flex-col gap-1 text-foreground/80">

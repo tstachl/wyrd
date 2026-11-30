@@ -100,7 +100,7 @@
 </PageHeader>
 
 {#if transportNotice !== null}
-  <Alert.Root class="mt-4 border-primary/40 bg-primary/10">
+  <Alert.Root class="mt-4">
     <p>{transportNotice}</p>
   </Alert.Root>
 {/if}

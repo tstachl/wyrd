@@ -240,7 +240,7 @@ where it is, never overwritten, and the consequence is stated plainly. -->
   {/if}
 
   {#if helper !== null}
-    <Alert.Root class="border-primary/40 bg-primary/10">
+    <Alert.Root>
       <CircleAlertIcon />
       <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
     </Alert.Root>

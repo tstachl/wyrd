@@ -217,7 +217,7 @@ them never suppresses a default-visible error. -->
 
     {#if outcome !== null}
       {#if outcome.ok}
-        <Alert.Root class="border-primary/40 bg-primary/10">
+        <Alert.Root>
           <p>{outcome.detail}</p>
         </Alert.Root>
       {:else}
@@ -301,7 +301,7 @@ them never suppresses a default-visible error. -->
   <Card.Content>
     {#if exported !== null}
       {#if exported.state === "written"}
-        <Alert.Root class="border-primary/40 bg-primary/10">
+        <Alert.Root>
           <p>Temporary bundle written with {exported.records} records.</p>
           <p class="break-all font-mono text-xs">{exported.path}</p>
         </Alert.Root>

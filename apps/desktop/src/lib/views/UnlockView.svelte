@@ -84,7 +84,7 @@ success or failure. Never persisted here, never logged. -->
   </Card.Header>
   <Card.Content class="flex flex-col gap-4">
     {#if detail !== null}
-      <Alert.Root class="border-primary/40 bg-primary/10">
+      <Alert.Root>
         <KeyRoundIcon />
         <Alert.Description class="text-foreground/80">{detail}</Alert.Description>
       </Alert.Root>
@@ -131,7 +131,7 @@ success or failure. Never persisted here, never logged. -->
       </Field.Description>
     </Field.Field>
     {#if localError !== null}
-      <Alert.Root class="border-primary/40 bg-primary/10">
+      <Alert.Root>
         <CircleAlertIcon />
         <Alert.Description class="text-foreground/80">{localError}</Alert.Description>
       </Alert.Root>
