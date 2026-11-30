@@ -79,19 +79,27 @@ CONNECTED=$(printf '%s\n' "$RAW" | awk \
 [[ -n "$CONNECTED" ]] || CONNECTED=unknown
 
 DRIVE_NAME=$(basename "$DRIVE")
-STATE_LIST="$E/domain-state-files.txt"
-/usr/bin/find "$HOME/Library/Group Containers" \
-  -path '*/WyrdDomainState/*.json' -type f > "$STATE_LIST" 2>/dev/null || true
+# The probe list is process-local working state, not acceptance evidence.
+STATE_LIST="${TMPDIR:-/tmp}/wyrd-domain-state-files.$$.txt"
 REGISTRAR_READY=unknown
-while IFS= read -r STATE_FILE; do
-  [ "$(/usr/bin/plutil -extract name raw -o - "$STATE_FILE" 2>/dev/null || true)" = "$DRIVE_NAME" ] || continue
-  [ "$(/usr/bin/plutil -extract state raw -o - "$STATE_FILE" 2>/dev/null || true)" = "ready" ] || continue
-  READY_URL=$(/usr/bin/plutil -extract url raw -o - "$STATE_FILE" 2>/dev/null || true)
-  if [ -n "$READY_URL" ] && [ -d "$READY_URL" ]; then
-    REGISTRAR_READY=ready
-    break
-  fi
-done < "$STATE_LIST"
+REGISTRAR_TRIES=0
+# The registrar reconciles every few seconds. Poll briefly so a status file
+# written after CloudStorage materialisation is not missed by a single read.
+while [ "$REGISTRAR_READY" != "ready" ] && [ "$REGISTRAR_TRIES" -lt 7 ]; do
+  [ "$REGISTRAR_TRIES" -gt 0 ] && sleep 5
+  /usr/bin/find "$HOME/Library/Group Containers" \
+    -path '*/WyrdDomainState/*.json' -type f > "$STATE_LIST" 2>/dev/null || true
+  while IFS= read -r STATE_FILE; do
+    [ "$(/usr/bin/plutil -extract name raw -o - "$STATE_FILE" 2>/dev/null || true)" = "$DRIVE_NAME" ] || continue
+    [ "$(/usr/bin/plutil -extract state raw -o - "$STATE_FILE" 2>/dev/null || true)" = "ready" ] || continue
+    READY_URL=$(/usr/bin/plutil -extract url raw -o - "$STATE_FILE" 2>/dev/null || true)
+    if [ -n "$READY_URL" ] && [ -d "$READY_URL" ]; then
+      REGISTRAR_READY=ready
+      break
+    fi
+  done < "$STATE_LIST"
+  REGISTRAR_TRIES=$((REGISTRAR_TRIES + 1))
+done
 
 # fileproviderd reports the live connection only while the extension has a
 # foreground client. Finder was opened above; wait for the enumerators
@@ -99,18 +107,26 @@ done < "$STATE_LIST"
 FP_DUMP="$E/fileproviderd-dump.txt"
 FP_SERVING=unknown
 FP_TRIES=0
-while [ "$FP_TRIES" -lt 30 ]; do
-  /usr/bin/fileproviderctl dump -l > "$FP_DUMP" 2>&1 || true
-  FP_SERVING=$(awk '
-    /via ExtensionKit/ { xpc = 1 }
-    /enumerator of s:md\.enesis\.wyrd\.fileprovider\/.*\/root/ { root = 1 }
-    /enabled: *yes/ { enabled = 1 }
-    END { if (xpc && root && enabled) print "serving" }
-  ' "$FP_DUMP")
-  [ -n "$FP_SERVING" ] && break
-  FP_TRIES=$((FP_TRIES + 1))
-  sleep 2
-done
+if [ "$REGISTRAR_READY" = "ready" ]; then
+  while [ "$FP_TRIES" -lt 30 ]; do
+    /usr/bin/fileproviderctl dump -l > "$FP_DUMP" 2>&1 || true
+    # All three legs must come from Wyrd's provider section: the limited
+    # dump redacts domain identifiers, so track the exact bundle header.
+    FP_SERVING=$(awk -v bundle="md.enesis.wyrd.fileprovider" '
+      $0 == bundle { provider = 1; next }
+      /^====+$/ { if (domains) { provider = 0; domains = 0 } next }
+      /^domain: / { if (provider) domains = 1; next }
+      provider && /via ExtensionKit/ { live = 1 }
+      provider && index($0, "enumerator of s:" bundle "/") > 0 \
+        && index($0, "/root,") > 0 { root = 1 }
+      provider && /enabled: *yes/ { enabled = 1 }
+      END { if (live && root && enabled) print "serving" }
+    ' "$FP_DUMP")
+    [ -n "$FP_SERVING" ] && break
+    FP_TRIES=$((FP_TRIES + 1))
+    sleep 2
+  done
+fi
 [ -n "$FP_SERVING" ] || FP_SERVING=unknown
 
 if [ "$REGISTRAR_READY" = "ready" ] && [ "$FP_SERVING" = "serving" ]; then
