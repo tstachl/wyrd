@@ -414,7 +414,7 @@ DEST="$DEST_PARENT_DIR/$DEST_BASE_NAME"
 # wrapper's release-dir rule (CARGO_TARGET_DIR-aware,
 # --target/CARGO_BUILD_TARGET triple-aware) so the installer
 # inspects what the wrapper guarded. The two copies are pinned
-# together by tests/harness/test-dev-install.sh. Resolving early
+# together by tests/shell/test-dev-install.sh. Resolving early
 # also lets the destination refusal below run before the build.
 RELEASE_BASE="${CARGO_TARGET_DIR:-$ROOT/target}"
 TRIPLE=""

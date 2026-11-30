@@ -80,49 +80,49 @@ in
       fi
       rm -rf "$GUARD_FIXTURE"
       trap - EXIT
-      if quiet_grep tests/harness; then
-        echo "quiet grep found in tests/harness; read all input instead" >&2
+      if quiet_grep tests/shell; then
+        echo "quiet grep found in tests/shell; read all input instead" >&2
         exit 1
       fi
       say "e2e harness stubs (native)"
-      bash tests/harness/test-step-grammar.sh
-      bash tests/harness/test-baked-set.sh
-      bash tests/harness/test-shape-manifest.sh
-      bash tests/harness/test-shape-manifest-pipeline.sh
-      bash tests/harness/test-supervise.sh
-      bash tests/harness/test-drive-probe.sh
-      bash tests/harness/test-wyrd-module.sh
-      bash tests/harness/test-probe-mark.sh
-      bash tests/harness/test-e2e-guard.sh
-      bash tests/harness/test-bash-syntax.sh
-      bash tests/harness/test-relay-forensics.sh
-      bash tests/harness/test-rendezvous.sh
-      bash tests/harness/test-timeout-discipline.sh
-      bash tests/harness/test-image-manifest.sh
-      bash tests/harness/test-gate-entry.sh
-      bash tests/harness/test-guest-contract-entry.sh
-      bash tests/harness/test-nix-harness.sh
-      bash tests/harness/test-live-mount-decl.sh
-      bash -n tests/harness/e2e-helpers.bash
-      bash tests/harness/test-no-host-privilege.sh
-      bash tests/harness/test-cli-vocabulary.sh
-      bash tests/harness/test-appex-embedding.sh
-      bash tests/harness/test-entitlements.sh
-      bash tests/harness/test-app-group.sh
-      bash tests/harness/test-diagnostics-socket.sh
-      bash tests/harness/test-diagnostics-wording.sh
-      bash tests/harness/test-permission-pending.sh
-      bash tests/harness/test-bundler-hook.sh
-      bash tests/harness/test-switchover.sh
-      bash tests/harness/test-macos-link-order.sh
-      bash tests/harness/test-dev-install.sh
-      bash tests/harness/test-uninstall-dev.sh
-      bash tests/harness/test-registrar.sh
-      bash tests/harness/test-deadwood.sh
-      bash tests/harness/test-build-dmg.sh
-      bash tests/harness/test-desktop-frontend-gate.sh
-      bash tests/harness/test-login-items.sh
-      bash tests/harness/test-passphrase-stdin.sh
+      bash tests/shell/test-step-grammar.sh
+      bash tests/shell/test-baked-set.sh
+      bash tests/shell/test-shape-manifest.sh
+      bash tests/shell/test-shape-manifest-pipeline.sh
+      bash tests/shell/test-supervise.sh
+      bash tests/shell/test-drive-probe.sh
+      bash tests/shell/test-wyrd-module.sh
+      bash tests/shell/test-probe-mark.sh
+      bash tests/shell/test-e2e-guard.sh
+      bash tests/shell/test-bash-syntax.sh
+      bash tests/shell/test-relay-forensics.sh
+      bash tests/shell/test-rendezvous.sh
+      bash tests/shell/test-timeout-discipline.sh
+      bash tests/shell/test-image-manifest.sh
+      bash tests/shell/test-gate-entry.sh
+      bash tests/shell/test-guest-contract-entry.sh
+      bash tests/shell/test-nix-harness.sh
+      bash tests/shell/test-live-mount-decl.sh
+      bash -n tests/shell/e2e-helpers.bash
+      bash tests/shell/test-no-host-privilege.sh
+      bash tests/shell/test-cli-vocabulary.sh
+      bash tests/shell/test-appex-embedding.sh
+      bash tests/shell/test-entitlements.sh
+      bash tests/shell/test-app-group.sh
+      bash tests/shell/test-diagnostics-socket.sh
+      bash tests/shell/test-diagnostics-wording.sh
+      bash tests/shell/test-permission-pending.sh
+      bash tests/shell/test-bundler-hook.sh
+      bash tests/shell/test-switchover.sh
+      bash tests/shell/test-macos-link-order.sh
+      bash tests/shell/test-dev-install.sh
+      bash tests/shell/test-uninstall-dev.sh
+      bash tests/shell/test-registrar.sh
+      bash tests/shell/test-deadwood.sh
+      bash tests/shell/test-build-dmg.sh
+      bash tests/shell/test-desktop-frontend-gate.sh
+      bash tests/shell/test-login-items.sh
+      bash tests/shell/test-passphrase-stdin.sh
       say "native shell suites green"
     '';
   };

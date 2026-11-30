@@ -128,19 +128,19 @@
     # this file (nix/microvm/) into the repo's tests/.
     environment.etc = {
       "wyrd-tests/alpha-common.sh".source = ../../tests/guest-contract/alpha-common.sh;
-      "wyrd-tests/alpha-lima.sh".source = ../../tests/guest-contract/alpha-lima.sh;
-      "wyrd-tests/host-lima-leg.sh".source = ../../tests/guest-contract/host-lima-leg.sh;
-      "wyrd-tests/alpha-microvm-legs.sh".source = ../../tests/microvm/alpha-microvm-legs.sh;
-      "wyrd-tests/owner-socket.py".source = ../../tests/microvm/owner-socket.py;
-      "wyrd-tests/alpha-lima-matrix.py".source = ../../tests/guest-contract/alpha-lima-matrix.py;
-      # Sourced at runtime by alpha-lima.sh (step selection); without it
+      "wyrd-tests/contract.sh".source = ../../tests/guest-contract/contract.sh;
+      "wyrd-tests/host-leg.sh".source = ../../tests/guest-contract/host-leg.sh;
+      "wyrd-tests/alpha-microvm-legs.sh".source = ../../tests/convergence/alpha-microvm-legs.sh;
+      "wyrd-tests/owner-socket.py".source = ../../tests/convergence/owner-socket.py;
+      "wyrd-tests/write-matrix.py".source = ../../tests/guest-contract/write-matrix.py;
+      # Sourced at runtime by contract.sh (step selection); without it
       # every microVM phase 1 dies on a missing file before the first
       # check. Keep this set in sync with what the guest-run scripts
       # source.
-      "wyrd-tests/step-grammar.sh".source = ../../tests/harness/step-grammar.sh;
+      "wyrd-tests/step-grammar.sh".source = ../../tests/shell/step-grammar.sh;
       # Wrapper-only entry enforcement: sourced by every suite script
       # above before anything else. Same sync rule.
-      "wyrd-tests/e2e-guard.sh".source = ../../tests/harness/e2e-guard.sh;
+      "wyrd-tests/e2e-guard.sh".source = ../../tests/shell/e2e-guard.sh;
     };
 
     system.stateVersion = "26.05";

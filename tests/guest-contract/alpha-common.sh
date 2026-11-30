@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/guest-contract/alpha-common.sh — shared e2e contract helpers, sourced (never
-# executed) by tests/guest-contract/alpha-lima.sh (single Incus guest) and the
-# microVM legs (tests/microvm/alpha-microvm-legs.sh). Every assertion
+# executed) by tests/guest-contract/contract.sh (single Incus guest) and the
+# microVM legs (tests/convergence/alpha-microvm-legs.sh). Every assertion
 # helper here is the suite in both harnesses; steps live in the
 # harness scripts.
 #

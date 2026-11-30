@@ -194,10 +194,10 @@ pub(super) fn mint_fresh_rotation_bytes(
             // the variant names the diagnosis, so a permanently
             // mis-wired session reads differently from a dropped one.
             // `debug!`, not the e2e rotation log: the e2e harnesses
-            // set no `wyrd_sync` scope (Lima defaults to
-            // `wyrd_core=debug`, microVM to the binary's `info`) —
+            // set no `wyrd_sync` scope (the guest-contract defaults to
+            // `wyrd_core=debug`, convergence to the binary's `info`) —
             // this line is for daemon logs with crate debug enabled
-            // (`--verbose`). Widening the Lima filter to carry it was
+            // (`--verbose`). Widening that filter to carry it was
             // considered and declined: harness config is out of scope
             // for this change.
             tracing::debug!(epoch, recipient = ?recipient, error = ?e, "owner-proof mint skipped; obligation stays pending");

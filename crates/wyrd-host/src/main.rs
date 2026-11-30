@@ -1,7 +1,7 @@
 #![warn(missing_docs)]
 //! Developer-run host binary: the owner process with no presentation
 //! attached. Headless by construction — the window attaches later as
-//! a non-owner consumer — so this is the shape the Lima order
+//! a non-owner consumer — so this is the shape the guest-contract order
 //! evidence runs against: the long-running process is the host, not
 //! the mount.
 //!

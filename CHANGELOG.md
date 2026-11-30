@@ -336,7 +336,7 @@ is transient — no drive data is affected.
   crate name was the only outlier. Pure move: `git mv
   crates/wyrd-app crates/wyrd-host`, the package, binary, and lib
   names, the flake package (`packages.<system>.wyrd-host`,
-  `mainProgram wyrd-host`), the Flatpak `command`, the Lima
+  `mainProgram wyrd-host`), the Flatpak `command`, the
   host-leg closure and binary paths (`WYRD_HOST_BIN`), and the
   crate-name mentions in `docs/architecture.md`, the codebase tour,
   and the layer contracts. No behavior change: workspace check,
@@ -617,7 +617,7 @@ is transient — no drive data is affected.
   (`nostr:nevent1qqs95k4x4s2cw4c6a95w42xasmw0vegtucj26agj2kzrahgajvwpmzgpz9mhxue69uhkwunpwdczuap49eehghvrm23`):
   each wrapper mints a random per-run token, publishes it in the run's env
   file, and hands it to its direct child; the orchestrator, the guest legs,
-  and the Lima suite compare the caller-supplied token against the published
+  and the Linux e2e suite compare the caller-supplied token against the published
   one via `tests/e2e-guard.sh` and refuse direct execution without it. The
   microVM orchestrator additionally requires the runner's flock to be held,
   so stale tokens from dead or kept runs cannot authorize a suite, and
@@ -964,7 +964,7 @@ is transient — no drive data is affected.
 
 - MicroVM step selection (`nix/microvm/run-microvm.sh --step N[,N...]`):
   run the prefix closure over suite phases 1-15 (1-5 shared core,
-  6-15 microvm legs), mirroring `lima/run-alpha.sh --step`. An empty
+  6-15 microvm legs), mirroring the earlier host harness's `--step`. An empty
   entry or a non-step is refused; omitting the flag means all phases.
 
 - Owner recovery-snapshot workflow (`wyrd snapshot recover plan/run`):
@@ -1081,7 +1081,7 @@ is transient — no drive data is affected.
    `join`); the member/device actor boundary is unchanged.
 - System-level execution evidence for the declarative drive service
   (`nostr:nevent1qqsy4lmlqq2eqzzux98rn9r6e9zlp3v57wqd0kh2h4g3mnjgy8cxf8qpz9mhxue69uhkwunpwdczuap49eehgmucyw7`):
-  a `wyrd-drive-e2e` gate task boots a NixOS guest declaring one
+  a `drive-supervision` gate task boots a NixOS guest declaring one
   vault and one mount through `services.wyrd.drives` and asserts the
   supervisor contract live — both units active after boot, the vault
   back after SIGKILL of the supervised child, exit 78 with no retry
@@ -1712,17 +1712,17 @@ is transient — no drive data is affected.
   a `date`. Three deltas, kept distinct on purpose: run-relative arrival
   on a step header, the cost of one check on its PASS line, and a step
   total so a slow phase is attributed to its own header rather than to
-  whatever step follows it. Both harnesses share the helper, so Lima and
-  the microVM gate report the same shape, and the summary is guarded to
+  whatever step follows it. Both harnesses share the helper, so the host harness and
+  the gate report the same shape, and the summary is guarded to
   print once per shell even though the harness calls it from both `main`
   and its EXIT trap.
   The gate had no timing at all outside `stop_mount`, so no claim about
   where its minutes went could be checked against anything. First
-  measurement, Lima full suite: step 6 is 133s of a 152s run and steps
+  measurement, full Linux suite: step 6 is 133s of a 152s run and steps
   1-5 together are 19s, so the offline contract is free and the cost is
   entirely the network phase.
-- E2e harness hygiene, all locally provable (`lima/run-alpha.sh`,
-  `tests/alpha-common.sh`, `tests/alpha-lima.sh`, new
+- E2e harness hygiene, all locally provable (the host entry script,
+  `tests/alpha-common.sh`, `tests/contract.sh`, new
   `tests/step-grammar.sh` with `tests/test-step-grammar.sh`).
   `run-alpha.sh` skips the ~92MiB closure export when the guest already
   carries the exact binary, mirroring `provision.sh`'s import gate so the
@@ -1731,10 +1731,10 @@ is transient — no drive data is affected.
   secrets instead of once per secret, and fails closed on an empty secret
   set or an unreadable log rather than passing vacuously. The `--step` comma-list grammar is
   one shared `step_max` function with 40 stub checks (1-6/1-15,
-  malformed inputs, glob safety, base-10 canonicalization); Lima adopts
+  malformed inputs, glob safety, base-10 canonicalization); the guest suite adopts
   it, and the microVM runner and host orchestrator adopt it in the entry
   below. The stub suite runs in CI (shell-tests), so that claim is
-  revision-bound; the green Lima full suite (106 checks, 156s) and the two
+  revision-bound; the green full Linux suite (106 checks, 156s) and the two
   end-to-end refusal proofs (`--step 99`, `--step 4,,5`) are
   local-operator evidence, not attached to a revision.
 - MicroVM gate batch 2: parallel builds, host phase timing, one `--step`
@@ -1746,7 +1746,7 @@ is transient — no drive data is affected.
   both adopt the shared `step_max` grammar, so `--step 01` canonicalizes
   to 1 everywhere and the refusals (`--step 99`, `--step 4,,5`,
   whitespace) hold with one message shape; the `step-grammar.sh` header
-  no longer claims Lima-only. Host phase headers and PASS lines carry the
+  no longer claims a single harness. Host phase headers and PASS lines carry the
   same `SECONDS`-based deltas as the guest helper, closing the last
   timing blind spot the interval-knob decision needs. Build and timing
   proof needs odin (neither runs on macOS); the grammar refusals are
@@ -1865,9 +1865,9 @@ is transient — no drive data is affected.
   decomposition of `unfulfilled`; the surface is client-position
   (counts by reason, never identities). `sync status` stays
   durable-only. The step-9 leg scopes `wyrd_core=debug` to its own
-  mount (Lima step-6 style) for the pass-line grep; suite-wide
+  mount (step-6 style) for the pass-line grep; suite-wide
   debug would suppress the `wyrd`-target warn step 2 requires.
-- Lima harness guards the guest share: `lima/run-alpha.sh` verifies the
+- The host harness guards the checkout path: the host entry script verifies the
   guest serves this checkout before building (the instance yaml's
   recorded path, plus a guest mount check — no guest toolchain needed)
   and refuses on a stale share instead of silently testing the wrong
@@ -2079,7 +2079,7 @@ is transient — no drive data is affected.
   still exits 0. Shutdown success means Wyrd stopped its own work and
   released its resources — it no longer requires relay infrastructure
   to acknowledge graceful closure, which intermittently held TERM
-  shutdown past the 60s bound (Lima step 6) with live relay connections
+  shutdown past the 60s bound (step 6) with live relay connections
   that had no reason to drain.
 - Drive custody files are created with explicit restrictive modes on
   Unix, independent of the process umask: `store-key.wrap`, `keystore`,

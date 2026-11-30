@@ -40,7 +40,7 @@ fn flake_builds_the_binary_from_wyrd_cli() {
 /// terminal lock code from restart-worthy ends on both platforms.
 /// A structural pin over the module sources, the CLI's supervise
 /// verb, and the probe — the evaluation tests in
-/// `tests/harness/test-wyrd-module.sh` prove the generated units;
+/// `tests/shell/test-wyrd-module.sh` prove the generated units;
 /// this proves the sources keep the load-bearing clauses. Most
 /// load-bearing: the verb names the CLI's drive-locked constant
 /// directly instead of duplicating its number, so neither side can

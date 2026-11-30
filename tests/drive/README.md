@@ -1,13 +1,13 @@
 # tests/drive/ — system-level evidence for the declarative drive service
 
 Proves the `wyrd-drive` NixOS/nix-darwin module on real supervised
-systems, not just in evaluation (`tests/harness/test-wyrd-module.sh`
+systems, not just in evaluation (`tests/shell/test-wyrd-module.sh`
 pins the evaluated contract; this directory boots it).
 
 ## Layout
 
 - `drive-service-entry.sh` — entryPoint for the
-  `[tasks.wyrd-drive-e2e]` gate task. Reads the provision datum,
+  `[tasks.drive-supervision]` gate task. Reads the provision datum,
   holds the provision lock, publishes the run env, execs the bats
   suite. Run by the task unit, never by hand.
 - `drive-service.bats` — four assertions over the provisioned guest:

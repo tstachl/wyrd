@@ -34,13 +34,13 @@ Right:
 - Stopped on "ground yourself", re-read the skill references, and
   diagnosed from evidence instead of pushing a fourth time.
 - Two consecutive identical microVM failures called a regression;
-  the Lima rerun going green called a flake. Both calls held.
+  the rerun going green called a flake. Both calls held.
 - Asked instead of guessed on every scope fork (gate flip, milestone
   set, manual-vs-automated), which avoided permanent issue-label
   damage and seven junk issues.
 - Verified hashes at every transfer (mirror fetch, renames,
   publish); all four release hashes matched end to end.
-- Killed the stuck Lima run by PID on both sides before rerunning,
+- Killed the stuck run by PID on both sides before rerunning,
   instead of stacking a second suite on a wedged one.
 - Filed an issue for everything found, including the build.sh
   rename bug and the negative-contract gap, so the next pass
@@ -65,8 +65,8 @@ Right:
 3. Cut PR: flip `dist.yml` (`if: false`), drop the `release.yaml`
    banner, rename `[Unreleased]` to the version, carve the scope line
    in `ROADMAP.md`, re-pin any drifted page slots. Merge.
-4. Green gates, revision-bound to the release tip: microVM from the
-   gate plus Lima locally. A green run on a pre-rebase tip does not
+4. Green gates, revision-bound to the release tip: Linux from the gate
+   plus macOS acceptance locally. A green run on a pre-rebase tip does not
    cover the rebased tip; re-run after the final rebase. The per-merge
    partition leg (`relay_partition_produces_two_heads_and_both_survive`,
    default gate) carries the milestone between cuts; the manual
@@ -94,7 +94,7 @@ Right:
    files deleted first. `--verify` needs system FUSE on macOS or the
    just-built binary dies in dyld (exit 134): environment gap, not a
    broken binary.
-8. Run the linux-aarch64 Flatpak bundle in the Lima guest (install the
+8. Run the linux-aarch64 Flatpak bundle in a Linux guest (install the
    bundle, `--version`, `init` + `sync status` on a scratch drive)
    before publishing.
 9. `ngit release publish <version>` with `--blossom-server` (plus
@@ -142,8 +142,8 @@ Right:
 
 ## Suite lessons
 
-- Lima: compound shell commands (`&&` chains, redirections) do not
-  survive the `limactl shell` channel; run steps singly. A killed run
+- Guest runs: compound shell commands (`&&` chains, redirections) can
+  fail across the transport channel; run steps singly. A killed run
   leaves the wrapper, guest contract, relay, and mounts behind: kill
   by PID on both sides before rerunning. A repeated `FAIL:` line is
   a stop; a run that needs `kill -9` to reap is itself a data point.
@@ -164,7 +164,7 @@ Right:
   two identical failures are a regression until proven otherwise.
   The provisioner captures instance console logs at teardown; the
   suite pulls guest logs over the agent.
-- Only one full Lima suite at a time; the odin gate task is
+- Only one full acceptance suite at a time; the gate tasks are
   host-global behind the provision lock. Check both before launching.
 - e2e evidence is revision-bound: a green run on a pre-rebase tip
   does not cover the rebased tip.

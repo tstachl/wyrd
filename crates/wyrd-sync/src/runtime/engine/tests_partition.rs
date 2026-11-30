@@ -339,7 +339,7 @@ fn partition_leg_needs_no_privilege() {
         concat!("su", "do"),
         concat!("/dev/", "kvm"),
         concat!("ip ", "link"),
-        concat!("lima", "ctl"),
+        concat!("incus", " exec"),
         concat!("Mini", "Relay"),
         concat!("Live", "Mailbox"),
     ];

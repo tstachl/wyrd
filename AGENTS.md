@@ -33,7 +33,7 @@ cargo test -p wyrd-cli
 
 End-to-end testing:
 
-- microVM suite (`gate task run wyrd-gate-e2e`): preferred evidence for topology, convergence and restart behavior.
+- Convergence suite (`gate task run convergence-e2e`): preferred evidence for topology, convergence and restart behavior.
 - Gate tasks (`gate task run guest-contract`): the Linux guest contract.
 
 ## Workflow

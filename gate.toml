@@ -94,20 +94,20 @@ repo = "wyrd"
 user = "gate-approver"
 key = "~/.ssh/id_thomas.pub"
 
-# The wyrd-gate-e2e task declaration: data only. The gate runner reads
+# The convergence-e2e task declaration: data only. The gate runner reads
 # this section from the staged revision (never host config): entryPoint
 # runs as the build user under the host caps, requires must resolve in
 # the runner tool closure, builds map names to flake attrpaths the host
 # builds sandboxed, and relayRole names the manifest role the suite
 # waits on. Nothing here executes on the host except through the
 # provisioned Incus images; guest code is data.
-[tasks.wyrd-gate-e2e]
-entryPoint = "tests/gate/gate-entry.sh"
+[tasks.convergence-e2e]
+entryPoint = "tests/convergence/gate-entry.sh"
 requires = ["bats", "tar", "diff", "gawk", "gzip", "jq"]
 relayRole = "relay"
 guest_log_dir = "wyrd-e2e"
 
-[tasks.wyrd-gate-e2e.builds]
+[tasks.convergence-e2e.builds]
 img-peer-o = "images.peer-o"
 img-peer-n = "images.peer-n"
 img-relay = "images.relay"
@@ -122,11 +122,11 @@ img-relay = "images.relay"
 # what the entry execs beyond the ambient base (bash, flock,
 # coreutils and timeout ride with the runner; jq parses the
 # manifest): bats runs the suite file.
-[tasks.wyrd-drive-e2e]
+[tasks.drive-supervision]
 entryPoint = "tests/drive/drive-service-entry.sh"
 requires = ["bats", "jq"]
 
-[tasks.wyrd-drive-e2e.builds]
+[tasks.drive-supervision.builds]
 img-drive = "images.drive"
 # The ignored live-mount libtests need kernel FUSE and local networking,
 # which the peer-o gate guest provides. Its image carries the libtest
@@ -135,7 +135,7 @@ img-drive = "images.drive"
 # evidence leg, not a convergence run. A new task shape needs host
 # approver sign-off before launch; this declaration grants none.
 [tasks.live-mount]
-entryPoint = "tests/gate/live-mount-entry.sh"
+entryPoint = "tests/convergence/live-mount-entry.sh"
 requires = ["bats", "jq"]
 guest_log_dir = "wyrd-e2e-live-mount"
 
@@ -144,7 +144,7 @@ img-peer-o = "images.peer-o"
 # The guest-contract leg: the full seven-step guest contract in one Incus
 # guest. Same peer-o image as the live-mount leg, so no new role, MAC or
 # host dnsmasq reservation is needed. Unlike the gated e2e suite this leg
-# runs one script (tests/guest-contract/alpha-lima.sh) and starts its own relay
+# runs one script (tests/guest-contract/contract.sh) and starts its own relay
 # in-guest (RELAY_MANAGED=1); there is no relay box or relayRole. The
 # guest contract rides the image at /etc/wyrd-tests — no 9p share and no
 # host-built closure handoff. requires names jq, which parses the image

@@ -337,7 +337,7 @@ fn mount_preamble_projects_authorized_heads_without_fuse() {
 /// `cargo test -p wyrd-cli --lib -- --ignored live_mount_`. These are
 /// library tests; naming the binary target instead would run zero
 /// tests and report a vacuous green. The Odin leg
-/// (`tests/gate/live-mount.bats`) runs the
+/// (`tests/convergence/live-mount.bats`) runs the
 /// same libtest harness inside a Linux FUSE guest.
 #[cfg(feature = "mount")]
 #[test]

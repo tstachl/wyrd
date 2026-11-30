@@ -969,7 +969,7 @@ this note wins for architecture.
    is a generic local placeholder, overridable at build and run time
    with `WYRD_APP_GROUP`; an Apple Team ID is a local deployment
    input, never a committed default. The existing app-id marker check
-   (`tests/harness/test-appex-embedding.sh`, bundle-identifiers
+   (`tests/shell/test-appex-embedding.sh`, bundle-identifiers
    check) covers the chosen id plus the product metadata, and the
    appex stage hook takes the version from the same config (single
    version source, fails closed on drift).

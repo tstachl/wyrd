@@ -5,22 +5,22 @@ given change. It does not own product behavior; the contracts in
 `docs/contracts/` do.
 
 All Linux VM work runs on Incus through gate tasks. macOS guests run on
-Tart. Never start a VM job with raw `ssh`, `incus` or `limactl`: gate owns
-the host, the shape, the lock and the evidence.
+Tart. Never bypass a harness with ad-hoc VM commands: gate owns the
+Linux host, the shape, the lock and the evidence.
 
 ## The matrix
 
 | Change touches | Run | What it proves | Why this one |
 |---|---|---|---|
 | Mount write path, commit boundaries, credential hardening, owner lifecycle, offline export, device/member flow, or the guest contract scripts | `gate task run guest-contract` | The full seven-step contract on one NixOS guest: init, local mount, the 39-case write matrix, member/device, export, live relay convergence, honest leave | One guest, its own in-guest relay; fastest full-path evidence |
-| Sync protocol, peer roles, epochs, convergence, announcement handling, fault/partition phases, restart behavior | `gate task run wyrd-gate-e2e` | Two peers plus a relay: bidirectional convergence, serving restart, shutdown, and the fault phases 02–11 | Only suite with two guests and an external relay |
-| `services.wyrd.drives` NixOS module, vault/mount declarations, boot activation, service supervision, exit-78 hold, Darwin launchd shape | `gate task run wyrd-drive-e2e` | One provisioned guest with a declared vault and mount; controlled reboot proves units activate from persisted state | Supervision is the subject, not convergence |
+| Sync protocol, peer roles, epochs, convergence, announcement handling, fault/partition phases, restart behavior | `gate task run convergence-e2e` | Two peers plus a relay: bidirectional convergence, serving restart, shutdown, and the fault phases 02–11 | Only suite with two guests and an external relay |
+| `services.wyrd.drives` NixOS module, vault/mount declarations, boot activation, service supervision, exit-78 hold, Darwin launchd shape | `gate task run drive-supervision` | One provisioned guest with a declared vault and mount; controlled reboot proves units activate from persisted state | Supervision is the subject, not convergence |
 | Mount internals that need real kernel FUSE or local networking, and the `#[ignore]`d libtests | `gate task run live-mount` | The live-mount libtests on peer-o | Only task that runs the harness; the package is baked into every peer-o image |
-| macOS app, File Provider, onboarding views, drive Unlock/Unavailable UI, CloudStorage | Tart legs in `tests/tart/` | Packaged-app filesystem acceptance plus five UI legs on disposable macOS 27 clones | macOS VM technology is fixed by the guest, not by choice |
+| macOS app, File Provider, onboarding views, drive Unlock/Unavailable UI, CloudStorage | Tart legs in `tests/macos/` | Packaged-app filesystem acceptance plus five UI legs on disposable macOS 27 clones | macOS VM technology is fixed by the guest, not by choice |
 | Rust code, format contracts, CLI surface | `cargo fast-all`, `cargo nextest run`, shell suites in CI | Unit and contract checks on the host; no VM | Cheap, deterministic, runs on every PR |
 
 Run the cheapest layer that covers the change first. A broad protocol
-change often warrants both `guest-contract` and `wyrd-gate-e2e`: the first
+change often warrants both `guest-contract` and `convergence-e2e`: the first
 proves the single-guest path, the second proves the multi-guest path.
 
 ## Before a run
