@@ -580,6 +580,7 @@
         return null;
       case "expectedfailure":
       case "helddrive":
+      case "permissionpending":
       case "unknown":
         return report.result.detail;
       case "versionmismatch":

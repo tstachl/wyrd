@@ -477,6 +477,14 @@ test("provisioning report pairs the outcome with the observation", () => {
     detail: "error: drive alpha registered but unavailable: verify-socket",
   };
   expect(failed.result).toBe("expectedfailure");
+  // Exit 79 is a named outcome from the code alone: a bootstrap
+  // whose owner socket was not observed, where a macOS consent
+  // wait may still be open. The detail stays opaque.
+  const pending: ProvisionResult = {
+    result: "permissionpending",
+    detail: "drive alpha registered but unavailable: verify-socket: owner.sock never appeared",
+  };
+  expect(pending.result).toBe("permissionpending");
 });
 
 // Onboarding mirrors. Source of truth: `report_serializes_verbatim`

@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use wyrd_credential_store::OsStoreBackend;
 use wyrd_daemon::bootstrap::{
-    default_registry_path, provision, Init, ProvisionConfig, ProvisionState, ServiceCredential,
+    default_registry_path, provision, Init, ProvisionConfig, ProvisionFailureKind, ProvisionState,
+    ServiceCredential,
 };
 use wyrd_sync::keys::{CredentialError, CredentialLoader, CredentialRef, LoadedCredential};
 use zeroize::Zeroizing;
@@ -250,10 +251,29 @@ fn store_input_from_files(
     Ok((loaded.identity, passphrase))
 }
 
+/// Whether a socket-absence failure ends as the permission-pending
+/// exit instead of a plain usage failure. Only a managed owner on
+/// macOS can be held back by a first-run consent prompt:
+/// `--no-service` never launches an owner, so its absent socket is
+/// an operator-supervised outcome, not a pending prompt. The
+/// platform is passed in so the mapping is testable on every host.
+pub(crate) fn provision_permission_pending(
+    kind: ProvisionFailureKind,
+    is_macos: bool,
+    manage_service: bool,
+) -> bool {
+    manage_service && is_macos && matches!(kind, ProvisionFailureKind::VerifySocketAbsent)
+}
+
 /// Surface the provisioning report the way every bootstrap does:
 /// ready only where the socket verified this session, every other
-/// stage naming what stopped.
-fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
+/// stage naming what stopped. `manage_service` says whether an
+/// owner was launched at all; only then can a missing socket be a
+/// pending consent wait.
+pub(crate) fn report_bootstrap(
+    report: ProvisionState,
+    manage_service: bool,
+) -> Result<(), CliError> {
     match report {
         ProvisionState::VerifiedAvailable { entry, skipped } => {
             warn_skipped(&skipped);
@@ -268,13 +288,22 @@ fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
             entry,
             reason,
             skipped,
-            ..
+            kind,
         } => {
             warn_skipped(&skipped);
-            Err(CliError::Usage(format!(
-                "drive {} registered but unavailable: {reason}",
-                entry.name
-            )))
+            if provision_permission_pending(kind, cfg!(target_os = "macos"), manage_service) {
+                Err(CliError::ProvisionPermissionPending {
+                    reason: format!(
+                        "drive {} registered but unavailable: {reason}. If macOS is asking for permission, accept the request so the owner can serve this drive.",
+                        entry.name
+                    ),
+                })
+            } else {
+                Err(CliError::Usage(format!(
+                    "drive {} registered but unavailable: {reason}",
+                    entry.name
+                )))
+            }
         }
         ProvisionState::ProvisioningIncomplete { stage, reason, .. } => Err(CliError::Usage(
             format!("provisioning incomplete at {stage}: {reason}"),
@@ -333,7 +362,7 @@ pub(crate) fn commit_os_store_backend(
     if record {
         write_os_store_config(config_path, relays, account)?;
     }
-    report_bootstrap(report)
+    report_bootstrap(report, manage_service)
 }
 
 /// Resolve, then provision (file-backed drives and converged
@@ -417,7 +446,7 @@ pub(crate) fn bootstrap(
         manage_service,
         verify_timeout: Duration::from_secs(30),
     });
-    report_bootstrap(report)
+    report_bootstrap(report, manage_service)
 }
 
 /// Surface registry entries the read skipped: the writer carries

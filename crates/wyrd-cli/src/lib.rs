@@ -157,6 +157,17 @@ pub enum CliError {
         /// Why the verification re-read failed.
         reason: String,
     },
+    /// A bootstrap registered the drive but never observed an owner
+    /// socket during the bounded wait. On macOS a first-run consent
+    /// prompt can hold the owner back, so this is an actionable
+    /// pending outcome, not a definite owner failure. Exits 79 (see
+    /// [`EXIT_PROVISION_PERMISSION_PENDING`]): the desktop selects
+    /// the pending state from the code alone, never from CLI text.
+    #[error("{reason}")]
+    ProvisionPermissionPending {
+        /// What the operator can do while the socket is still absent.
+        reason: String,
+    },
     /// An invitation file does not decode as a sealed bootstrap.
     #[error("invitation file does not decode as a sealed bootstrap")]
     InvitationFormat,
@@ -305,18 +316,27 @@ pub const EXIT_SETTINGS_CONFLICT: i32 = 3;
 /// outcome is already decided. Only `settings apply` exits this
 /// way. Recorded in `docs/design/cli.md`'s exit-code list.
 pub const EXIT_SETTINGS_UNVERIFIED: i32 = 4;
+/// A bootstrap registered the drive but the owner socket never
+/// appeared within the bounded wait. On macOS a first-run consent
+/// prompt can hold the owner back; the code tells the desktop to
+/// show the actionable pending state without parsing CLI text.
+/// Only `bootstrap` exits this way. Recorded in `docs/design/cli.md`'s
+/// exit-code list.
+pub const EXIT_PROVISION_PERMISSION_PENDING: i32 = 79;
 
 impl CliError {
     /// Fold the error into a process exit status: the
     /// drive-already-owned code for lock contention (direct or
     /// wrapped in an engine error — the mount contends through the
     /// latter), the settings codes for a lost commit race (3) and a
-    /// committed-but-unverified write (4), 2 for everything else.
+    /// committed-but-unverified write (4), the socket-absence code
+    /// for a consent wait (79), 2 for everything else.
     pub fn exit_code(&self) -> i32 {
         match self {
             CliError::OwnerLocked { .. } => EXIT_DRIVE_LOCKED,
             CliError::SettingsConflict { .. } => EXIT_SETTINGS_CONFLICT,
             CliError::SettingsUnverified { .. } => EXIT_SETTINGS_UNVERIFIED,
+            CliError::ProvisionPermissionPending { .. } => EXIT_PROVISION_PERMISSION_PENDING,
             CliError::Engine(wyrd_sync::runtime::EngineError::Durable(
                 wyrd_sync::durable::DurableError::StoreLocked,
             )) => EXIT_DRIVE_LOCKED,

@@ -569,6 +569,8 @@ export function describeProvisionResult(report: ProvisionReport): string {
       return `Exit 2 — expected failure. Only the observation below says what actually exists: ${result.detail}`;
     case "helddrive":
       return `Held drive (another process holds it — not retried): ${result.detail}`;
+    case "permissionpending":
+      return `Waiting on the owner socket (exit 79). The drive is registered but not verified; if macOS is asking for permission, accept the request, then check the drive again. ${result.detail}`;
     case "versionmismatch":
       return `Version mismatch (reinstall the matched pair): ${withDevCliHint(result.reason)}`;
     case "busy":

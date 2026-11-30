@@ -125,17 +125,16 @@ pub enum ProvisionState {
 
 /// The machine-readable failure kind for a provisioning run that
 /// did not verify: one variant per terminal failure class (16
-/// return sites share 12 kinds), carried alongside (never instead
+/// return sites share 13 kinds), carried alongside (never instead
 /// of) the human-readable `reason`. Direct Rust callers match on
 /// this instead of parsing text; the rendered strings are
 /// unchanged. A new terminal `return` in `provision()` requires a
 /// variant here — the compiler enforces the field, only review
-/// enforces the right tag. Deliberately coarse — the desktop adapter
-/// still branches on exit codes plus independent re-observation
-/// alone and never parses CLI output, so this kind stops at the
-/// `ProvisionState` boundary by design. The intended consumer is the
-/// CLI/desktop adapter after a desktop-shell amendment; until then
-/// it serves direct Rust callers and pins classification in tests.
+/// enforces the right tag. The CLI maps the socket-absence kind to
+/// a dedicated exit code that the desktop adapter reads as an
+/// operation outcome; CLI text stays opaque display detail and is
+/// never parsed for lifecycle facts. Observed state still decides
+/// what the display says.
 /// `non_exhaustive` so adding a kind later is not a breaking change
 /// for downstream exhaustive matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,8 +167,18 @@ pub enum ProvisionFailureKind {
     StartService,
     /// Service stop (disable) before a reconfiguration failed.
     StopService,
-    /// The owner socket never verified this session.
+    /// The owner socket was present but did not verify this
+    /// session: a terminal refusal or no live answer. Both mean a
+    /// socket exists, unlike [`ProvisionFailureKind::VerifySocketAbsent`].
     VerifySocket,
+    /// The owner socket never appeared within the bounded wait, so
+    /// no owner answer was observed. On macOS a first-run consent
+    /// prompt can hold the owner back; this kind never claims that
+    /// a prompt is open, only that the wait ended without an
+    /// answer. Distinct from [`ProvisionFailureKind::VerifySocket`] so the CLI can
+    /// give the operator an actionable pending state instead of a
+    /// definite failure for a still-open prompt.
+    VerifySocketAbsent,
 }
 
 impl ProvisionFailureKind {
@@ -197,7 +206,8 @@ impl ProvisionFailureKind {
             ProvisionFailureKind::InstallService => Some("install-service"),
             ProvisionFailureKind::EnableService
             | ProvisionFailureKind::StartService
-            | ProvisionFailureKind::VerifySocket => None,
+            | ProvisionFailureKind::VerifySocket
+            | ProvisionFailureKind::VerifySocketAbsent => None,
             ProvisionFailureKind::StopService => Some("stop-service"),
         }
     }
@@ -644,9 +654,15 @@ fn verify_owner_socket(
             format!("verify-socket: {reason}"),
         )
     };
+    let absent = |reason: String| {
+        (
+            ProvisionFailureKind::VerifySocketAbsent,
+            format!("verify-socket: {reason}"),
+        )
+    };
     if !retry_connect {
         if !wait_for_socket(drive_dir, verify_timeout) {
-            return Err(missing("owner.sock never appeared".to_string()));
+            return Err(absent("owner.sock never appeared".to_string()));
         }
         return match connect_observe(drive_dir, verify_timeout) {
             Attempt::Verified => Ok(()),
@@ -669,7 +685,7 @@ fn verify_owner_socket(
         // wedged owner cannot stretch one step past the deadline.
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if !wait_for_socket(drive_dir, remaining) {
-            return Err(missing("owner.sock never appeared".to_string()));
+            return Err(absent("owner.sock never appeared".to_string()));
         }
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         match connect_observe(drive_dir, remaining.min(verify_timeout)) {

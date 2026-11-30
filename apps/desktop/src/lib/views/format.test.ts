@@ -485,6 +485,12 @@ test("provisioning outcomes name the exit code without claiming state", () => {
   expect(describeProvisionResult(report({ result: "helddrive", detail: "held" }))).toContain(
     "not retried",
   );
+  const pending = describeProvisionResult(
+    report({ result: "permissionpending", detail: "owner.sock never appeared" }),
+  );
+  expect(pending).toContain("Waiting on the owner socket (exit 79)");
+  expect(pending).toContain("registered but not verified");
+  expect(pending).toContain("if macOS is asking for permission, accept the request");
   expect(describeProvisionResult(report({ result: "busy", drive_dir: "/d/alpha" }))).toContain(
     "already running on",
   );

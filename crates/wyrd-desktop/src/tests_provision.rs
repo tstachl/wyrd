@@ -579,6 +579,22 @@ fn exit_mapping_uses_the_code_only() {
         map_exit_output(&held).result,
         ProvisionResult::HeldDrive { .. }
     ));
+    // Exit 79 is the bootstrap socket-absence code. The desktop
+    // selects the pending state from the code alone; the CLI text
+    // is opaque display detail, never the reason for the mapping.
+    let pending = CliOutput {
+        code: Some(79),
+        status_success: false,
+        stdout: String::new(),
+        stderr: "error: drive alpha registered but unavailable: verify-socket: owner.sock never appeared\n".to_string(),
+        timed_out: false,
+    };
+    match map_exit_output(&pending).result {
+        ProvisionResult::PermissionPending { detail } => {
+            assert!(detail.contains("registered but unavailable"), "{detail}")
+        }
+        other => panic!("exit 79 is a pending consent wait: {other:?}"),
+    }
     let timed_out = CliOutput {
         code: None,
         status_success: false,

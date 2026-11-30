@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{ProvisionOutcome, ProvisionResult, EXIT_HELD_DRIVE};
+use super::{ProvisionOutcome, ProvisionResult, EXIT_HELD_DRIVE, EXIT_PERMISSION_PENDING};
 
 /// Resolve the version-matched CLI binary: an explicit path (tests,
 /// non-standard layouts), the `wyrd` binary in the bundle's
@@ -348,7 +348,9 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
 /// Map a completed process run onto the operation verdict. Only the
 /// exit code decides: 0 reports no error (stdout/stderr ride along
 /// as opaque display detail), 2 is an expected failure, 78 is the
-/// terminal held-drive. No prefix is matched, no lifecycle fact is
+/// terminal held-drive, 79 is a bootstrap whose owner socket was
+/// not observed and where a macOS consent wait may be pending.
+/// No prefix is matched, no lifecycle fact is
 /// derived — the paired observation alone decides what the display
 /// says. Shared by `bootstrap` and `member leave`: both CLIs obey
 /// the same exit contract, and both need the same honesty (a
@@ -389,6 +391,13 @@ pub(crate) fn map_exit_output(output: &CliOutput) -> ProvisionOutcome {
     if code == EXIT_HELD_DRIVE {
         return ProvisionOutcome {
             result: ProvisionResult::HeldDrive { detail },
+            stderr,
+            code: Some(code),
+        };
+    }
+    if code == EXIT_PERMISSION_PENDING {
+        return ProvisionOutcome {
+            result: ProvisionResult::PermissionPending { detail },
             stderr,
             code: Some(code),
         };
