@@ -139,7 +139,7 @@
   </Alert.Root>
 {/if}
 {#if transportNotice !== null}
-  <Alert.Root class="mt-4 border-primary/40 bg-primary/10">
+  <Alert.Root class="mt-4">
     <p>{transportNotice}</p>
   </Alert.Root>
 {/if}
@@ -167,7 +167,7 @@
   {#if attention.length > 0}
     <div class="mt-4 flex flex-col gap-2">
       {#each attention as item (item)}
-        <Alert.Root class="border-primary/40 bg-primary/10">
+        <Alert.Root>
           <CircleAlertIcon />
           <p class="text-sm leading-relaxed">{item}</p>
         </Alert.Root>

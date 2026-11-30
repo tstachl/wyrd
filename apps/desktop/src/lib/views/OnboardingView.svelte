@@ -411,7 +411,7 @@ never enter this component. -->
         </div>
 
         {#if externalDrive !== null}
-          <Alert.Root class="border-primary/40 bg-primary/10">
+          <Alert.Root>
             <Alert.Description class="text-foreground/80">{describeAdoptedDrive(externalDrive)}</Alert.Description>
           </Alert.Root>
         {/if}
@@ -509,7 +509,7 @@ never enter this component. -->
         {/if}
 
         {#if helper !== null}
-          <Alert.Root class="border-primary/40 bg-primary/10">
+          <Alert.Root>
             <CircleAlertIcon />
             <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
           </Alert.Root>
@@ -540,7 +540,7 @@ never enter this component. -->
             </p>
           </div>
           {#if helper !== null}
-            <Alert.Root class="border-primary/40 bg-primary/10">
+            <Alert.Root>
               <CircleAlertIcon />
               <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
             </Alert.Root>
@@ -666,7 +666,7 @@ never enter this component. -->
           {/if}
 
           {#if helper !== null}
-            <Alert.Root class="border-primary/40 bg-primary/10">
+            <Alert.Root>
               <CircleAlertIcon />
               <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
             </Alert.Root>
@@ -690,7 +690,7 @@ never enter this component. -->
         <Card.Title class="text-xl">Plan for losing this device</Card.Title>
       </Card.Header>
       <Card.Content class="flex flex-col gap-4">
-        <Alert.Root class="border-primary/40 bg-primary/10">
+        <Alert.Root>
           <ShieldAlertIcon />
           <Alert.Title>Wyrd cannot recover this device's identity for you.</Alert.Title>
           <Alert.Description class="space-y-1 text-foreground/80 [&_p:not(:last-child)]:mb-1">
@@ -792,7 +792,7 @@ never enter this component. -->
         </Field.Field>
 
         {#if helper !== null}
-          <Alert.Root class="border-primary/40 bg-primary/10">
+          <Alert.Root>
             <CircleAlertIcon />
             <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
           </Alert.Root>
@@ -908,7 +908,7 @@ never enter this component. -->
             </Button>
           </div>
           {#if helper !== null}
-            <Alert.Root class="mt-3 border-primary/40 bg-primary/10">
+            <Alert.Root class="mt-3">
               <CircleAlertIcon />
               <Alert.Description class="text-foreground/80">{helper}</Alert.Description>
             </Alert.Root>

@@ -37,7 +37,7 @@
 </script>
 
 {#if revealError}
-  <Alert.Root class="mb-3 border-primary/40 bg-primary/10">
+  <Alert.Root class="mb-3">
     <p>Could not open the file manager. The drive folder is unchanged.</p>
   </Alert.Root>
 {/if}
