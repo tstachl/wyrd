@@ -351,12 +351,15 @@ fn provision_failures_carry_their_machine_readable_kind() {
     // needs a write failure after a successful read of the same
     // path, and `VerifyOpen` needs a drive that creates but does
     // not open; neither is reachable hermetically.)
-    // No owner socket verifies nothing, with the socket kind.
+    // No owner socket verifies nothing. The wait ended without an
+    // answer, so the kind is socket-absence, not a definite socket
+    // refusal — the CLI maps that distinction to an actionable
+    // pending state instead of a terminal error.
     let dir = scratch("kind-socket");
     let registry = dir.join("drives.json");
     match provision(provision_no_service(&dir, &registry, "demo")) {
         ProvisionState::RegisteredButUnavailable { kind, reason, .. } => {
-            assert_eq!(kind, Kind::VerifySocket);
+            assert_eq!(kind, Kind::VerifySocketAbsent);
             assert!(reason.contains("verify-socket"), "{reason}");
         }
         other => panic!("a missing owner must never verify: {other:?}"),

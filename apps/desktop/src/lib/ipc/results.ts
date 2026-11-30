@@ -442,6 +442,7 @@ export type ProvisionResult =
   | { result: "completed"; detail: string }
   | { result: "expectedfailure"; detail: string }
   | { result: "helddrive"; detail: string }
+  | { result: "permissionpending"; detail: string }
   | { result: "versionmismatch"; reason: string }
   | { result: "busy"; drive_dir: string }
   | { result: "unknown"; detail: string };

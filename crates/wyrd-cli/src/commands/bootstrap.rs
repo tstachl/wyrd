@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use wyrd_credential_store::OsStoreBackend;
 use wyrd_daemon::bootstrap::{
-    default_registry_path, provision, Init, ProvisionConfig, ProvisionState, ServiceCredential,
+    default_registry_path, provision, Init, ProvisionConfig, ProvisionFailureKind, ProvisionState,
+    ServiceCredential,
 };
 use wyrd_sync::keys::{CredentialError, CredentialLoader, CredentialRef, LoadedCredential};
 use zeroize::Zeroizing;
@@ -250,10 +251,18 @@ fn store_input_from_files(
     Ok((loaded.identity, passphrase))
 }
 
+/// Whether a socket-absence failure ends as the permission-pending
+/// exit instead of a plain usage failure. Only macOS first-run
+/// consent can hold an owner back without answering; the platform
+/// is passed in so the mapping is testable on every host.
+pub(crate) fn provision_permission_pending(kind: ProvisionFailureKind, is_macos: bool) -> bool {
+    is_macos && matches!(kind, ProvisionFailureKind::VerifySocketAbsent)
+}
+
 /// Surface the provisioning report the way every bootstrap does:
 /// ready only where the socket verified this session, every other
 /// stage naming what stopped.
-fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
+pub(crate) fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
     match report {
         ProvisionState::VerifiedAvailable { entry, skipped } => {
             warn_skipped(&skipped);
@@ -268,13 +277,22 @@ fn report_bootstrap(report: ProvisionState) -> Result<(), CliError> {
             entry,
             reason,
             skipped,
-            ..
+            kind,
         } => {
             warn_skipped(&skipped);
-            Err(CliError::Usage(format!(
-                "drive {} registered but unavailable: {reason}",
-                entry.name
-            )))
+            if provision_permission_pending(kind, cfg!(target_os = "macos")) {
+                Err(CliError::ProvisionPermissionPending {
+                    reason: format!(
+                        "drive {} registered but unavailable: {reason}. If macOS is asking for permission, accept the request so the owner can serve this drive.",
+                        entry.name
+                    ),
+                })
+            } else {
+                Err(CliError::Usage(format!(
+                    "drive {} registered but unavailable: {reason}",
+                    entry.name
+                )))
+            }
         }
         ProvisionState::ProvisioningIncomplete { stage, reason, .. } => Err(CliError::Usage(
             format!("provisioning incomplete at {stage}: {reason}"),

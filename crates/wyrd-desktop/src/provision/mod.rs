@@ -14,7 +14,8 @@
 //!   authoritative lifecycle state.
 //! - Secret contents never cross IPC or argv (paths only).
 //! - Operations are non-interactive, with explicit exit semantics
-//!   (0 success, 2 usage-or-expected-failure, 78 terminal held-drive).
+//!   (0 success, 2 usage-or-expected-failure, 78 terminal held-drive,
+//!   79 bootstrap socket absent while a consent wait may be pending).
 //! - No overlapping lifecycle operations on the same drive: a second
 //!   request while one is in flight is refused with an explicit
 //!   per-drive busy state, never queued.
@@ -26,8 +27,8 @@
 //! `wyrd-desktop` dependency-DAG policy is untouched. CLI stdout and
 //! stderr travel as opaque display detail and are never parsed for
 //! lifecycle facts; the only stable signal is the exit code (0
-//! success, 2 usage-or-expected-failure, 78 terminal held-drive),
-//! paired with independent re-observation.
+//! success, 2 usage-or-expected-failure, 78 terminal held-drive, 79
+//! bootstrap socket absent), paired with independent re-observation.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -66,8 +67,16 @@ pub const PROVISION_TIMEOUT: Duration = Duration::from_secs(120);
 /// 0 success (including `--help`/`--version` and the non-owner leave
 /// refusal, which authors nothing), 78 terminal held-drive (another
 /// process holds the store — the supervisor must not retry), 2
-/// everything else.
+/// everything else. 79 is the bootstrap-only socket-absence code
+/// defined below.
 const EXIT_HELD_DRIVE: i32 = 78;
+
+/// Exit code `bootstrap` reports when the owner socket never
+/// appeared within its bounded wait. On macOS a first-run consent
+/// prompt can hold the owner back, so the desktop shows an
+/// actionable pending state from the code alone; CLI text still
+/// rides as opaque display detail. Only `bootstrap` emits it.
+pub const EXIT_PERMISSION_PENDING: i32 = 79;
 
 /// Create (no invitation) or join (sealed invitation file) one drive.
 #[derive(Debug, Clone)]
@@ -235,7 +244,10 @@ pub struct ServiceDisableRequest {
 /// parsed for lifecycle facts — not even the fixed success line.
 /// Exit 0 reports no error (including the non-owner leave refusal,
 /// which authors nothing); exit 2 reports an expected failure; 78
-/// is the terminal held-drive.
+/// is the terminal held-drive; 79 is a bootstrap whose owner socket
+/// was not observed and where a macOS consent wait may be pending.
+/// None of them claims authoritative lifecycle state — the paired
+/// observation still decides what the display says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "result", rename_all = "lowercase")]
 pub enum ProvisionResult {
@@ -257,6 +269,16 @@ pub enum ProvisionResult {
     /// supervisor must not retry.
     HeldDrive {
         /// Opaque display detail naming the terminal held-drive.
+        detail: String,
+    },
+    /// Exit 79: a bootstrap registered the drive but observed no
+    /// owner socket within its bounded wait. A macOS consent
+    /// prompt may be open; the state invites the operator to
+    /// accept it and stays pending until observation says more.
+    /// Never a claim that a prompt is definitely open, and never a
+    /// committed or verified drive.
+    PermissionPending {
+        /// Opaque display detail with the actionable next step.
         detail: String,
     },
     /// CLI binary missing, version-mismatched, or unparsable

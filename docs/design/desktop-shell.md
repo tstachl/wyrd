@@ -851,7 +851,8 @@ explicit exit semantics; the desktop waits, then re-reads the
 registry and probes the socket independently, and observed state
 alone determines the display. The adapter uses only the CLI's
 exit codes (0 success, 2 usage-or-expected-failure, 78 terminal
-held-drive) plus re-observation: CLI stderr travels as opaque
+held-drive, 79 bootstrap owner-socket absent while a macOS consent
+wait may be pending) plus re-observation: CLI stderr travels as opaque
 display detail and is never parsed, so a refusal the adapter
 cannot distinguish still resolves through what the owner and
 registry actually say afterwards. No overlapping lifecycle

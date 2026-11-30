@@ -138,3 +138,50 @@ fn an_incomplete_create_never_records_a_backend() {
         );
     }
 }
+
+#[test]
+fn socket_absence_maps_to_the_pending_exit_only_where_consent_can_wait() {
+    use crate::commands::bootstrap::provision_permission_pending;
+
+    assert!(provision_permission_pending(
+        ProvisionFailureKind::VerifySocketAbsent,
+        true
+    ));
+    assert!(!provision_permission_pending(
+        ProvisionFailureKind::VerifySocketAbsent,
+        false
+    ));
+    // A socket that answered but did not verify is a definite
+    // failure, never a pending prompt — on any platform.
+    assert!(!provision_permission_pending(
+        ProvisionFailureKind::VerifySocket,
+        true
+    ));
+    assert!(!provision_permission_pending(
+        ProvisionFailureKind::Initialize,
+        true
+    ));
+}
+
+#[test]
+fn a_bootstrap_socket_wait_reports_an_actionable_pending_exit() {
+    use crate::commands::bootstrap::report_bootstrap;
+
+    let mut report = unavailable();
+    if let ProvisionState::RegisteredButUnavailable { kind, .. } = &mut report {
+        *kind = ProvisionFailureKind::VerifySocketAbsent;
+    }
+    let error = report_bootstrap(report).expect_err("an unobserved socket never verifies");
+    let expected = if cfg!(target_os = "macos") {
+        crate::EXIT_PROVISION_PERMISSION_PENDING
+    } else {
+        2
+    };
+    assert_eq!(error.exit_code(), expected);
+    if cfg!(target_os = "macos") {
+        assert!(error.to_string().contains("accept the request"), "{error}");
+    }
+
+    // A definite socket answer stays a plain failure everywhere.
+    assert_eq!(report_bootstrap(unavailable()).unwrap_err().exit_code(), 2);
+}

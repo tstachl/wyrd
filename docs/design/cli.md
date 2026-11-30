@@ -113,8 +113,13 @@ reader and exits 0/2. `settings apply` writes one drive's settings
 section through the shared transaction (0 applied, 2 refused, 3
 commit race — re-read and retry). Exit codes follow the surface
 contract
-(0 success, 2 usage-or-expected-failure); only `drive`/`member`
-operations additionally use 78 (terminal held-drive).
+(0 success, 2 usage-or-expected-failure); `drive`/`member`
+operations additionally use 78 (terminal held-drive). A first-run
+`bootstrap` whose owner socket was not observed within the bounded
+wait exits 79: on macOS a consent prompt may still be open, so the
+desktop shows an actionable pending state. The code says only that
+no owner answer was observed, never that a prompt is definitely
+open.
 
 `drive init` creates identity, root custody, genesis membership;
 `drive bootstrap` provisions and hands off to OS supervision. `device
@@ -1379,6 +1384,10 @@ show and composes with the party table.
   retries — never terminal like 78. `settings apply` exits `4` when
   the commit landed but the verification re-read failed: the bytes
   changed, so this is never a refusal — the operator trusts the
-  fresh re-read, not a retry. A serving shutdown failure also
+  fresh re-read, not a retry. `bootstrap` exits `79` when the owner
+  socket never appeared within the bounded wait: no owner answer
+  was observed, and on macOS a consent prompt may still be open.
+  It is a pending outcome, not a claim about the prompt and never a
+  verified drive. A serving shutdown failure also
   fails the mount (as a serving error, after the mountpoint is
   already unmounted); bulk closes graceful-or-abort and cannot fail.
