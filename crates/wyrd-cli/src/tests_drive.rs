@@ -798,13 +798,13 @@ fn registry_relays(registry: &Path, name: &str) -> Vec<String> {
 /// files travel toward any service definition. This is the seed
 /// exemption to the one-backend-per-drive rule: seed files ride
 /// beside the store flags here (and only here — the generic loader
-/// refuses the mix everywhere else). Hermetic: nothing
-/// installs (`--no-service`) and no socket answers (the run
-/// reports registered-but-unavailable), the registry and config
-/// live in scratch, and the fixture store item is deleted
-/// afterwards. Where no platform store answers, the store step
-/// fails closed with `Unavailable` — that refusal is the
-/// assertion there, never a silent pass.
+/// refuses the mix everywhere else). Hermetic: nothing installs
+/// (`--no-service`) and no socket answers (the run reports
+/// registered-but-unavailable), the registry and config live in
+/// scratch, and the in-process store stand-in holds the fixture
+/// item. A real platform store is used only in the explicit
+/// opt-in case below; where it does not answer, the store step
+/// fails closed with `Unavailable` — never a silent pass.
 #[test]
 fn drive_bootstrap_provisions_a_store_backed_drive_without_a_manager() {
     use wyrd_credential_store::OsStoreBackend;
@@ -1400,4 +1400,50 @@ fn service_toggle_refuses_conflicting_entries() {
         error.to_string().contains("conflicting registry entries"),
         "the toggle names the conflict: {error}"
     );
+}
+
+/// Real platform-store round trip, kept as an explicit opt-in. The
+/// default test lane uses the in-process store stand-in and never
+/// touches the operator's keychain; this case runs only when an
+/// operator sets `WYRD_TEST_REAL_OS_STORE=1` and invokes it by name.
+/// It is excluded from the default and local nextest filters. The
+/// account is unique per run, and a guard deletes the item even if
+/// an assertion fails.
+#[test]
+fn real_os_store_round_trip_opt_in() {
+    if std::env::var("WYRD_TEST_REAL_OS_STORE").as_deref() != Ok("1") {
+        return;
+    }
+    use wyrd_sync::keys::{DeviceIdentitySecret, LoadedCredential};
+    use zeroize::Zeroizing;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_nanos();
+    let account = format!("wyrd-test-real-{}-{nonce}", std::process::id());
+    let reference = CredentialRef::OsStore {
+        account: account.clone(),
+    };
+    let material = LoadedCredential {
+        identity: DeviceIdentitySecret::from_bytes([0x6d; 32]).expect("a valid test scalar"),
+        passphrase: Some(Zeroizing::new("real-store-opt-in".to_string())),
+    };
+    struct StoreGuard<'a>(&'a CredentialRef);
+    impl Drop for StoreGuard<'_> {
+        fn drop(&mut self) {
+            let _ = OsStoreBackend.delete(self.0);
+        }
+    }
+    let _guard = StoreGuard(&reference);
+    OsStoreBackend
+        .store(&reference, &material)
+        .expect("an authorized real-store provision");
+    let loaded = OsStoreBackend
+        .load(&reference)
+        .expect("a real-store read-back");
+    assert_eq!(loaded.identity.device_id(), material.identity.device_id());
+    OsStoreBackend
+        .delete(&reference)
+        .expect("the opt-in item cleans up");
 }

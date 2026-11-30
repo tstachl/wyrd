@@ -373,7 +373,14 @@ fn dev_dep_policy(member: &str) -> Option<&'static [&'static str]> {
             "zeroize",
         ]),
         "wyrd-daemon" => Some(&["iroh", "tracing-subscriber", "wyrd-core", "wyrd-sync"]),
-        "wyrd-cli" => Some(&["nostr-sdk", "tokio", "wyrd-core", "wyrd-sync", "wyrd-view"]),
+        "wyrd-cli" => Some(&[
+            "nostr-sdk",
+            "tokio",
+            "wyrd-core",
+            "wyrd-credential-store",
+            "wyrd-sync",
+            "wyrd-view",
+        ]),
         "wyrd-contracts" => Some(&[
             "blake3",
             "iroh",
@@ -625,6 +632,15 @@ fn feature_pins(member: &str) -> Option<&'static [FeaturePin]> {
                 true,
             ),
             ("dev-dependencies", "wyrd-core", &["test-fixtures"], true),
+            // Test-only: the in-process OS-store stand-in keeps the
+            // default lane off the operator's keychain. Production
+            // builds have no `test-store` feature.
+            (
+                "dev-dependencies",
+                "wyrd-credential-store",
+                &["test-store"],
+                true,
+            ),
             (
                 "dev-dependencies",
                 "wyrd-sync",

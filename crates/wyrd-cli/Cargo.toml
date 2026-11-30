@@ -52,6 +52,10 @@ tracing-log = "0.2"
 zeroize.workspace = true
 
 [dev-dependencies]
+# Default test lane uses the in-process OS-store stand-in, so no
+# routine test mutates the host keychain. The real store remains
+# opt-in through `WYRD_TEST_REAL_OS_STORE=1`.
+wyrd-credential-store = { path = "../wyrd-credential-store", features = ["test-store"] }
 # Downstream tests build a real `Engine` per test; enabling the fast KDF
 # profile here keeps that affordable without touching production builds.
 wyrd-sync = { workspace = true, features = ["insecure-fast-kdf"] }

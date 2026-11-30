@@ -1100,9 +1100,11 @@ fn unlock_refuses_file_flags_beside_the_store() {
 /// what the operator types, not with what the manager reads:
 /// the identity loads from the store item, the stored
 /// passphrase is dropped, and the piped session passphrase is
-/// what unlock returns. Where no platform store answers, the
-/// provisioning fails closed with `Unavailable` — that refusal
-/// is the assertion there, never a silent pass.
+/// what unlock returns. The default lane uses the in-process store
+/// stand-in; the real store is an explicit opt-in. Where no
+/// platform store answers, provisioning fails closed with
+/// `Unavailable` — that refusal is the assertion there, never a
+/// silent pass.
 #[test]
 fn unlock_for_a_store_drive_uses_the_typed_session_passphrase() {
     use wyrd_credential_store::OsStoreBackend;
