@@ -167,7 +167,9 @@ pub enum ProvisionFailureKind {
     StartService,
     /// Service stop (disable) before a reconfiguration failed.
     StopService,
-    /// The owner socket answered but did not verify this session.
+    /// The owner socket was present but did not verify this
+    /// session: a terminal refusal or no live answer. Both mean a
+    /// socket exists, unlike [`ProvisionFailureKind::VerifySocketAbsent`].
     VerifySocket,
     /// The owner socket never appeared within the bounded wait, so
     /// no owner answer was observed. On macOS a first-run consent

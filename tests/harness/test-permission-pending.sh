@@ -43,11 +43,13 @@ need 'pub const EXIT_PROVISION_PERMISSION_PENDING: i32 = 79;' "$CLI_LIB" \
     "cli: permission-pending exit code missing"
 need 'CliError::ProvisionPermissionPending { .. } => EXIT_PROVISION_PERMISSION_PENDING,' "$CLI_LIB" \
     "cli: error vocabulary does not map to the exit code"
-need 'provision_permission_pending(kind, cfg!(target_os = "macos"))' "$CLI_BOOTSTRAP" \
-    "cli: bootstrap does not use the platform-gated mapping"
-need 'is_macos && matches!(kind, ProvisionFailureKind::VerifySocketAbsent)' "$CLI_BOOTSTRAP" \
-    "cli: mapping is not restricted to socket absence"
-pass "the CLI emits exit 79 only for an unobserved macOS socket"
+need 'provision_permission_pending(kind, cfg!(target_os = "macos"), manage_service)' "$CLI_BOOTSTRAP" \
+    "cli: bootstrap does not use the platform-gated managed-owner mapping"
+need 'manage_service && is_macos && matches!(kind, ProvisionFailureKind::VerifySocketAbsent)' "$CLI_BOOTSTRAP" \
+    "cli: mapping is not restricted to a managed macOS socket absence"
+need 'report_bootstrap(report, manage_service)' "$CLI_BOOTSTRAP" \
+    "cli: report path does not know whether an owner was launched"
+pass "the CLI emits exit 79 only for a managed-owner macOS consent wait"
 
 # 3. The desktop reads the code alone. No CLI text is parsed into a
 #    lifecycle fact; the result stays an operation outcome.

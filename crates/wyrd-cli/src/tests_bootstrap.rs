@@ -145,20 +145,31 @@ fn socket_absence_maps_to_the_pending_exit_only_where_consent_can_wait() {
 
     assert!(provision_permission_pending(
         ProvisionFailureKind::VerifySocketAbsent,
+        true,
         true
+    ));
+    // No manager means no owner was launched: an absent socket is
+    // an operator-supervised outcome, never a pending consent wait.
+    assert!(!provision_permission_pending(
+        ProvisionFailureKind::VerifySocketAbsent,
+        true,
+        false
     ));
     assert!(!provision_permission_pending(
         ProvisionFailureKind::VerifySocketAbsent,
-        false
+        false,
+        true
     ));
     // A socket that answered but did not verify is a definite
     // failure, never a pending prompt — on any platform.
     assert!(!provision_permission_pending(
         ProvisionFailureKind::VerifySocket,
+        true,
         true
     ));
     assert!(!provision_permission_pending(
         ProvisionFailureKind::Initialize,
+        true,
         true
     ));
 }
@@ -171,7 +182,7 @@ fn a_bootstrap_socket_wait_reports_an_actionable_pending_exit() {
     if let ProvisionState::RegisteredButUnavailable { kind, .. } = &mut report {
         *kind = ProvisionFailureKind::VerifySocketAbsent;
     }
-    let error = report_bootstrap(report).expect_err("an unobserved socket never verifies");
+    let error = report_bootstrap(report, true).expect_err("an unobserved socket never verifies");
     let expected = if cfg!(target_os = "macos") {
         crate::EXIT_PROVISION_PERMISSION_PENDING
     } else {
@@ -183,5 +194,20 @@ fn a_bootstrap_socket_wait_reports_an_actionable_pending_exit() {
     }
 
     // A definite socket answer stays a plain failure everywhere.
-    assert_eq!(report_bootstrap(unavailable()).unwrap_err().exit_code(), 2);
+    assert_eq!(
+        report_bootstrap(unavailable(), true)
+            .unwrap_err()
+            .exit_code(),
+        2
+    );
+
+    // `--no-service` never launches an owner, so the same absent
+    // socket is the documented usage failure on every platform.
+    let mut unmanaged = unavailable();
+    if let ProvisionState::RegisteredButUnavailable { kind, .. } = &mut unmanaged {
+        *kind = ProvisionFailureKind::VerifySocketAbsent;
+    }
+    let error = report_bootstrap(unmanaged, false).expect_err("no owner verifies");
+    assert_eq!(error.exit_code(), 2);
+    assert!(matches!(error, crate::CliError::Usage(_)), "{error}");
 }
