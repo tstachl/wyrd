@@ -22,6 +22,8 @@ never enter this component. -->
   import { pickExistingFile } from "$lib/ipc/files.js";
   import { withDevCliHint } from "./format.js";
   import { describeAdoptedDrive } from "./onboarding-gate.js";
+  import type { DrivePath, IdentityPath } from "./onboarding-states.js";
+  import { restoreFilesChosen, writeDownProofOk } from "./onboarding-states.js";
   import CheckIcon from "@lucide/svelte/icons/check";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import LockKeyholeIcon from "@lucide/svelte/icons/lock-keyhole";
@@ -37,7 +39,6 @@ never enter this component. -->
   import CheckCircle2Icon from "@lucide/svelte/icons/check-circle-2";
 
   type Stage = "identity" | "passphrase" | "recovery" | "ready";
-  type IdentityChoice = "create" | "restore";
 
   interface Props {
     defaults: KeyDefaults;
@@ -47,7 +48,7 @@ never enter this component. -->
     onVerify: (args: { identityFile: string; passphraseFile: string }) => Promise<OnboardingReport>;
     onAdopt: (args: { identityFile: string; passphraseFile: string }) => Promise<OnboardingReport>;
     onReveal: (path: string) => Promise<boolean>;
-    onDone: (identityFile: string, passphraseFile: string, mode: "create" | "join") => void;
+    onDone: (identityFile: string, passphraseFile: string, mode: DrivePath) => void;
     onQuit: () => void;
     /** Drive found outside this shell: preselect the adoption branch. */
     externalDrive?: ExternalDriveView | null;
@@ -59,7 +60,7 @@ never enter this component. -->
   // Adoption is the only way through when a drive already exists:
   // never invite a second identity from a device that already serves one.
   // svelte-ignore state_referenced_locally
-  let choice = $state<IdentityChoice>(externalDrive === null ? "create" : "restore");
+  let choice = $state<IdentityPath>(externalDrive === null ? "create" : "restore");
   // Restore branch: user-picked existing files (paths only).
   let restoreIdentityFile = $state("");
   let restorePassphraseFile = $state("");
@@ -133,7 +134,7 @@ never enter this component. -->
     helper = null;
     commitError = null;
     if (choice === "restore") {
-      if (restoreIdentityFile.trim() === "" || restorePassphraseFile.trim() === "") {
+      if (!restoreFilesChosen(restoreIdentityFile, restorePassphraseFile)) {
         helper = "Choose both files belonging to the identity you want to restore on this machine.";
         return;
       }
@@ -215,7 +216,7 @@ never enter this component. -->
     // Write-down proof: the re-typed copy must match before
     // anything commits. The stored copy is the backup, so a
     // mismatch means the backup is wrong — never commit it.
-    if (confirmPassphrase !== passphrase) {
+    if (!writeDownProofOk(passphrase, confirmPassphrase)) {
       helper = "That does not match the passphrase — check your stored copy and re-type it.";
       return;
     }
@@ -422,7 +423,7 @@ never enter this component. -->
           </Field.Legend>
           <RadioGroup.Root
             value={choice}
-            onValueChange={(value) => (choice = value as IdentityChoice)}
+            onValueChange={(value) => (choice = value as IdentityPath)}
             disabled={busy}
           >
             {#if externalDrive === null}

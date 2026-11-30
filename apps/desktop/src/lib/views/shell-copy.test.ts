@@ -135,7 +135,7 @@ test("in-window Add drive routes to the provision view", () => {
   // provision view on the create tab. Both halves pin here so the
   // route survives without the removed backend event.
   expect(app).toContain('onAdd={() => openProvisioning("create")}');
-  expect(app).toContain('function openProvisioning(mode: "create" | "join")');
+  expect(app).toContain('function openProvisioning(mode: DrivePath)');
   expect(app).toContain('presentation.selectView("provision")');
 });
 
@@ -177,12 +177,13 @@ test("reinstall and restart name the backend choice", () => {
 test("successful adds leave the form, failures keep it", () => {
   // The App routes create/join through `provisionAndAdvance`, which
   // advances off the form only on a clean exit whose post-run
-  // observation names the new drive (`shouldAdvanceAfterProvision`,
-  // pinned in `format.test.ts`); the form renders no report and
+  // observation names the new drive (`driveAdvanceVerified`, the
+  // per-path wrapper over `shouldAdvanceAfterProvision` pinned in
+  // `format.test.ts`); the form renders no report and
   // re-reads nothing on a null return (pinned behaviorally in
   // `provisioning-submit.test.ts`).
   expect(app).toContain("provisionAndAdvance(args.driveDir");
-  expect(app).toContain("shouldAdvanceAfterProvision(report, driveDir)");
+  expect(app).toContain("driveAdvanceVerified(path, report, driveDir)");
   expect(app).not.toContain("onCreate={(args: ProvisionCreateArgs) => runProvision(");
   expect(provisioning).toContain("if (report !== null) onDone();");
 });
