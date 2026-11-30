@@ -179,6 +179,9 @@ task run's `logs/` directory. The entry
 `tests/guest-contract/guest-contract-entry.sh` also accepts `--step` (a
 prefix closure of steps 1-7) and `--host-leg` when the host passes them.
 
+Which automated test to run for a given change is listed in
+`docs/testing/gate-tasks.md`.
+
 The hardened gate is the Incus suite: two peer VMs plus a relay VM
 on a Linux KVM host, running the same shared core (`tests/guest-contract/alpha-lima.sh`
 steps 1-5 via `tests/guest-contract/alpha-common.sh`) plus multi-host convergence,

@@ -27,6 +27,7 @@ to change it without creating a second source of truth.
 | Platform composition, constraints, open decisions | `docs/platforms/` |
 | How to cut a release | `docs/releases/release-process.md` |
 | How to work (issues, PRs, review, merge) | `docs/collaboration-workflow.md` |
+| Which VM task to run for a given change | `docs/testing/gate-tasks.md` |
 | What a past review claimed | ngit `review:*` issues (evidence, not policy) |
 | What is planned and in what order | `ROADMAP.md` |
 
