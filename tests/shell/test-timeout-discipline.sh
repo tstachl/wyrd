@@ -41,10 +41,11 @@ fi
 # Binaries (the transport via its elevation, python3, jq) are fine; the banned
 # names are the suite's own functions, which only resolve in-shell.
 # Covers the gate suite, the drive suite, their helpers, the guest-contract
-# definitions, and the microVM call sites (peer_wait/peer_signal
-# are defined in the single-guest suite but called from the microVM legs).
+# definitions, and the convergence guest-leg call sites
+# (peer_wait/peer_signal are defined in the single-guest suite but
+# called from the guest legs).
 HITS="$(grep -rn -E 'timeout +[0-9]+ +(guest_exec|on_o|on_n|on_d|guest_wyrd|guest_timeout|mint_guest_creds|wait_guest_file|host_partition|as_e2e|gate_partition|gate_as_guest|peer_wait|peer_signal|guest_push_e2e|guest_pull_dir|check_query_status)( |$|")' \
-  "$ROOT/tests/convergence" "$ROOT/tests/drive" "$ROOT/tests/shell/e2e-helpers.bash" "$ROOT/tests/guest-contract" "$ROOT/tests/convergence" || true)"
+  "$ROOT/tests/convergence" "$ROOT/tests/drive" "$ROOT/tests/shell/e2e-helpers.bash" "$ROOT/tests/guest-contract" || true)"
 [[ -z "$HITS" ]] || die "timeout wraps a shell function (use guest_timeout or the transport binary):\n$HITS"
 pass "no suite function runs under timeout"
 

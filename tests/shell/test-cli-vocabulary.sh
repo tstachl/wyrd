@@ -8,7 +8,7 @@
 # `bash tests/shell/test-cli-vocabulary.sh`. (Wired into the CI
 # shell-tests job alongside the other stubs.)
 #
-# Scope: everything that executes — tests/{guest-contract,microvm,gate,drive}/,
+# Scope: everything that executes — tests/{guest-contract,convergence,drive}/,
 # tests/shell/ itself, nix/drive/, packaging/. docs/, CHANGELOG.md,
 # and apps/ are out of scope: release history and the old-to-new
 # migration map legitimately name the removed spellings.
@@ -30,7 +30,7 @@ die() { echo "  FAIL: $1" >&2; exit 1; }
 # Collect executable sources. Bats phases are included: `run`/`on_o`
 # route their strings to real shells.
 mapfile -t SOURCES < <(
-  find "$ROOT/tests/guest-contract" "$ROOT/tests/convergence" "$ROOT/tests/convergence" \
+  find "$ROOT/tests/guest-contract" "$ROOT/tests/convergence" \
     "$ROOT/tests/drive" "$ROOT/tests/shell" "$ROOT/nix/drive" \
     "$ROOT/packaging" \
     \( -name '*.sh' -o -name '*.bash' -o -name '*.bats' -o -name '*.nix' \) \
