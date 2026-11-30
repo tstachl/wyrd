@@ -13,7 +13,7 @@ Diff stats:!`git diff master..HEAD --stat`
 **Sandbox**
 * Never read, write, list, redirect to, or delete anything outside the repository: no `/tmp`, no home directory, no scratch checkouts, worktrees, or clones. Shell redirection (`>`, `>>`) outside the repository is forbidden — compare revisions with stdin pipes (`git show master:path | wc -l`), never scratch files. If a check needs a scratch file, put it in the worktree and delete it before posting, or skip the check and mark the claim `Unverified`. If the harness refuses a tool call, never retry it: route around it (stdin pipe, worktree scratch) or skip as `Unverified`. A refusal is information, never a fatal error — the run continues.
 * Sole exception: read-only access to `~/.cargo/registry/src/**` for vendored dependency semantics.
-* Never touch live external systems: VMs, containers, daemons, devices, relays, or their CLIs (`limactl`, `ssh`, `~/.lima`, `/var/lib/wyrd-microvm`), not even read-only probes. Validate orchestration code by reading it against repo templates and scripts. Anything needing a live machine is `Unverified` with that reason.
+* Never touch live external systems: VMs, containers, daemons, devices, relays, or their CLIs (`ssh`, `incus`, `tart`, `/var/lib/wyrd-microvm`), not even read-only probes. Validate orchestration code by reading it against repo templates and scripts. Anything needing a live machine is `Unverified` with that reason.
 
 **Behavior**
 * Do not modify files, add tests, create probes, commit, push, or change the branch.
@@ -115,7 +115,7 @@ Path-to-package rule (no separate mapping to look up): `crates/<name>/**` → `-
 * Distinguish: pass, failure, warning, interruption, timeout, tool failure.
 
 ### E2E (revision-bound)
-When the diff touches teardown, transport shutdown, or CLI mount paths, a Lima e2e result is valid only at the revision it ran on. With no e2e evidence at `HEAD` and a boundary the suite covers, mark the stop-budget guardrail `Unverified`. If the diff can't affect the e2e-covered boundary, mark the e2e guardrail `Not applicable` with evidence. Don't start a full e2e run merely because the PR mentions it.
+When the diff touches teardown, transport shutdown, or CLI mount paths, an e2e result is valid only at the revision it ran on. With no e2e evidence at `HEAD` and a boundary the suite covers, mark the stop-budget guardrail `Unverified`. If the diff can't affect the e2e-covered boundary, mark the e2e guardrail `Not applicable` with evidence. Don't start a full e2e run merely because the PR mentions it.
 
 ## Performance
 

@@ -18,7 +18,7 @@
 
 bats_require_minimum_version 1.5.0
 
-load "$BATS_TEST_DIRNAME/../harness/e2e-guard.sh"
+load "$BATS_TEST_DIRNAME/../shell/e2e-guard.sh"
 
 setup_file() {
   # Wrapper and state first: the entry already validated datum,
@@ -75,7 +75,7 @@ setup() {
   done
   RUN="$STATE_DIR/run"
   load "$GATE_BATS_LIB/guest"
-  source "$BATS_TEST_DIRNAME/../harness/e2e-helpers.bash"
+  source "$BATS_TEST_DIRNAME/../shell/e2e-helpers.bash"
   e2e_require_wrapped "$RUN/e2e-env.sh" "./tests/drive/drive-service-entry.sh (gate task)" --check-owner-pid
 }
 

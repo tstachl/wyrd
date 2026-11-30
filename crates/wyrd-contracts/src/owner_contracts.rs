@@ -227,7 +227,7 @@ fn submit_against_two_heads_relays_conflicted() {
 fn owner_socket_helper_tracks_wire_version() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/microvm/owner-socket.py"
+        "/../../tests/convergence/owner-socket.py"
     );
     let source = std::fs::read_to_string(path).expect("the helper is checked in");
     let expected = format!("WIRE_VERSION = {WIRE_VERSION}");

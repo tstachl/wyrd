@@ -871,7 +871,7 @@ to be inferred:
   beside it pins the leg privilege-free (no `sudo`, KVM, interface, or
   host-runner dependency). Verdict lives in CI/PR evidence only.
 - **Cross-host leg (manual, revision-bound):** the Incus gate suite
-  (`tests/gate/gate-phase-*.bats`, partition via the `relay` role)
+  (`tests/convergence/gate-phase-*.bats`, partition via the `relay` role)
   runs by hand on the KVM host at the merge revision for every merge
   touching a divergence claim (write path, closure and head gating,
   intake, fact log, teardown/lifecycle), and at the release cut per

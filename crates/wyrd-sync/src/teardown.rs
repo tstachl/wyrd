@@ -123,7 +123,7 @@ mod tests {
         // A stop that never resolves trips the deadline instead of
         // waiting forever: this pins the bound itself, not any one
         // transport's close behavior (those stay covered by the
-        // entry-point tests and the Lima suite).
+        // entry-point tests and the guest-contract suite).
         let stalled = runtime.block_on(with_deadline(
             std::future::pending::<()>(),
             std::time::Duration::from_millis(10),

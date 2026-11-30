@@ -7,7 +7,7 @@ use crate::transport::mailbox::{MemoryMailbox, MemoryRelay};
 
 #[test]
 fn rotate_delivers_the_new_epoch_secret_to_a_current_member() {
-    // The Lima step-6 shape, end to end through the real outbox: a
+    // The step-6 shape, end to end through the real outbox: a
     // member admitted at epoch 2 must open the owner's epoch-3
     // rotation delivery and install the secret. The delivery is
     // minted by `deliver_pending` (never a fixture), so this covers
@@ -127,7 +127,7 @@ fn pending_announcement_resends_with_the_live_route() {
     use wyrd_format::{Entry, MemoryObjectStore, ObjectKind, ObjectStore, Tree};
 
     // A mount with no relay: the seal commits, nothing travels — the
-    // Lima shape, where local/matrix/export mounts sealed announcements
+    // Single-guest shape, where local/matrix/export mounts sealed announcements
     // their relay mount later replayed with dead routes.
     struct UnreachableMailbox;
     impl Mailbox for UnreachableMailbox {

@@ -5,11 +5,11 @@
 # guest, booted it and waited. This entry reads the provision data (never
 # derives), holds the provision lock, mints the run token, publishes the run
 # env, prepares the guest, runs the full guest contract through the agent and
-# pulls the logs back. Same datum discipline as tests/gate/gate-entry.sh;
+# pulls the logs back. Same datum discipline as tests/convergence/gate-entry.sh;
 # a different topology owns a different entry, not a flag.
 #
-# The guest contract is unchanged: alpha-lima.sh (or host-lima-leg.sh with
-# --host-leg), alpha-common.sh, alpha-lima-matrix.py, step-grammar.sh and
+# The guest contract is unchanged: contract.sh (or host-leg.sh with
+# --host-leg), alpha-common.sh, write-matrix.py, step-grammar.sh and
 # e2e-guard.sh all ride the image at /etc/wyrd-tests. RELAY_MANAGED stays 1:
 # the suite starts and stops its own relay in this guest, so the contract
 # stays the mirror of the microVM path's external relay.
@@ -121,8 +121,8 @@ unset _
 # Step grammar: alpha steps are 1-7. Reject a bad selection here (before
 # touching the guest); the guest reads the same prefix closure from the env
 # file and re-validates it.
-# shellcheck source=tests/harness/step-grammar.sh
-source "$ROOT/tests/harness/step-grammar.sh"
+# shellcheck source=tests/shell/step-grammar.sh
+source "$ROOT/tests/shell/step-grammar.sh"
 if [[ -n "$ONLY_STEP" ]]; then
   step_max 1 7 "$ONLY_STEP" >/dev/null \
     || { echo "guest-contract-entry.sh: --step: '$ONLY_STEP' is not a step (expected a comma list of 1-7)" >&2; exit 1; }
@@ -173,8 +173,8 @@ timeout 120 "$(entry_sudo_bin)" -n "$GUEST_BIN" exec "$GUEST_ROLE" -- chown e2e:
 # caller environment for the wrapper guard; everything else comes from the
 # published env file. The suite owns cleanup order (relay, mounts, reap) via
 # its own EXIT trap. Timeout bounds a wedged transport, not a passed check.
-SUITE="$GUEST_TESTS/alpha-lima.sh"
-if [[ $HOST_LEG -eq 1 ]]; then SUITE="$GUEST_TESTS/host-lima-leg.sh"; fi
+SUITE="$GUEST_TESTS/contract.sh"
+if [[ $HOST_LEG -eq 1 ]]; then SUITE="$GUEST_TESTS/host-leg.sh"; fi
 DURATION="${WYRD_ALPHA_TIMEOUT:-3600}"
 echo "guest-contract-entry.sh: running $SUITE on $GUEST_ROLE ($GUEST_IP)"
 set +e

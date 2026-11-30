@@ -225,7 +225,7 @@ Goal: separate integrity / confidentiality / availability claims.
   `../contracts/trust.md`. No data-plumbing claim beyond the defined
   boundaries.
 - **Availability:** killed-peer, partition-heal, serving-restart legs in
-  CI (`sync-and-peers.md` and Lima microVM legs).
+  CI (`sync-and-peers.md` and the Linux e2e legs).
 
 Acceptance:
 - Chaos legs run in CI with peer-teardown mid-transfer, relay death, and

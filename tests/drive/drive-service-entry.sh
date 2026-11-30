@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # tests/drive/drive-service-entry.sh — entryPoint for
-# [tasks.wyrd-drive-e2e]: the host built the drive image from this
+# [tasks.drive-supervision]: the host built the drive image from this
 # revision, provisioned the drive guest, booted it, and waited. This
 # entry reads the provision datum (never derives), holds the
 # provision lock, publishes the run env, prepares the guest (secrets
 # and drives), proves a controlled reboot, and execs bats on the
 # drive-service suite. Same datum discipline as
-# tests/gate/gate-entry.sh; a task with different roles needs its
+# tests/convergence/gate-entry.sh; a task with different roles needs its
 # own entry, not a flag.
 #
 # The guest is reached only through GATE_GUEST_BIN (mandatory, unset

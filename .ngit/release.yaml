@@ -28,8 +28,8 @@
 #   3. Rename the `[Unreleased]` CHANGELOG section to the version on a pr/
 #      branch (the notes below are extracted from that exact section);
 #      merge and push master.
-#   4. Green gates, revision-bound to the release tip: microVM from the
-#      gate plus Lima locally. A green run on a pre-rebase tip does not
+#   4. Green gates, revision-bound to the release tip: Linux from the gate
+#      plus macOS acceptance locally. A green run on a pre-rebase tip does not
 #      cover the rebased tip; re-run after the final rebase.
 #   5. Tag the release commit `v<version>` and push the tag (the version
 #      derives from the tag with one leading `v` stripped, so it must equal

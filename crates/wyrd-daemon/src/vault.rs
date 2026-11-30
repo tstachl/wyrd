@@ -872,7 +872,7 @@ mod tests_shutdown_order {
     /// only after the serving close reports, which follows the
     /// mailbox and bulk closes in the function body. The
     /// session → admission → loop half of the documented order lives
-    /// in `lifecycle` (queue-half unit tests) and the Lima mount
+    /// in `lifecycle` (queue-half unit tests) and the guest-contract mount
     /// legs; this test pins the tail every composer runs after its
     /// loop joins.
     #[test]

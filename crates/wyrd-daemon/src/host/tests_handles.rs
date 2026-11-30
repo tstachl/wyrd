@@ -962,7 +962,7 @@ fn path_truncate_repins_a_clean_handle() {
 
 /// Offset-plus-length overflow fails at the API boundary (`EFBIG`).
 /// Through real syscalls the kernel preempts with `EINVAL` before FUSE
-/// is reached, so the Lima suite pins `EINVAL` while this test pins the
+/// is reached, so the guest-contract suite pins `EINVAL` while this test pins the
 /// mount's own checked arithmetic.
 #[test]
 fn write_offset_overflow_is_efbig() {

@@ -41,10 +41,10 @@ done
 
 Total: 2,340. Shell and end-to-end evidence: 16 `test-*.sh`
 harness suites and 4 libraries (`find tests -name 'test-*.sh'`
-lists all 16, all under `tests/harness/`), 13 `tests/gate`
-bats files plus 1 driver, 1 `tests/drive` bats file, the Lima
+lists all 16, all under `tests/shell/`), 13 `tests/convergence`
+bats files plus 1 driver, 1 `tests/drive` bats file, the guest-contract
 scripts, and the 2,286-line
-`tests/microvm/alpha-microvm-legs.sh`. Rust doctests are 2 listed
+`tests/convergence/alpha-microvm-legs.sh`. Rust doctests are 2 listed
 (1 `compile_fail` in `wyrd-view`, 1 `ignore` in `wyrd-core`); the
 rest of the fenced blocks are `text`/`toml` (26 `text`, 1 `toml`,
 each closed by a plain fence) and never compile.
@@ -126,11 +126,11 @@ placements and two serial groups.
    4,165). They are correct in content and hard to
    review. They need splits, not deletions.
 
-The cross-host gate phases, the Lima suite, and the harness
+The cross-host gate phases, the guest-contract suite, and the shell
 suites are each correctly placed and need no cut. The microVM
 gate runs only on Odin by hand. The harness suites run in
-seconds on every pull request. The Lima suite guards the macOS
-host path and never runs in CI.
+seconds on every pull request. The macOS acceptance legs guard the macOS
+host path and never run in CI.
 
 ## What must stay
 
@@ -310,9 +310,9 @@ No removal except the layer helper corpus.
   grammar or timeout discipline whose regression would
   surface only after a 30-minute Odin run. Total pull-request
   cost is seconds.
-- Lima and microVM stay as two stacks. Lima proves the macOS
-  host path. microVM proves cross-host convergence. They
-  are not duplicates.
+- The macOS acceptance and Linux convergence suites stay as two
+  stacks. The macOS legs prove the host path; the gate tasks prove
+  cross-host convergence. They are not duplicates.
 
 ## Slow lane and pull-request wall
 
