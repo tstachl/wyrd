@@ -36,13 +36,13 @@ peer_sh() { # <e2e-root> <peer-ip> <args...>
     set -u
     export E2E_ENV_FILE="$ENV_FILE" E2E_ROOT="$root" RENDEZVOUS_PORT="$PORT"
     # shellcheck source=/dev/null
-    source "$ROOT/tests/lima/alpha-common.sh" >/dev/null 2>&1
+    source "$ROOT/tests/guest-contract/alpha-common.sh" >/dev/null 2>&1
     PEER_IP="$peer"
     "$@"
   ) >/dev/null
 }
 
-# Local signal: published and waited in one guest (the Lima shape).
+# Local signal: published and waited in one guest (the single-guest shape).
 peer_sh "$FIXTURE/a" "" peer_signal local-1
 peer_sh "$FIXTURE/a" "" peer_wait 5 local-1 \
   || die "local signal not visible"

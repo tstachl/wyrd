@@ -31,12 +31,12 @@ required_from() {
 # Guest-run scripts source each other; the gate entry sources the
 # shared grammar. Basenames resolve to their home by existence
 # (verified, not assumed): tests/gate for the entry and phases,
-# tests/harness for shared helpers, tests/lima for the macOS legs,
-# tests/microvm for the guest legs. An unresolvable basename keeps a
+# tests/harness for shared helpers, tests/guest-contract for the guest
+# contract, tests/microvm for the guest legs. An unresolvable basename keeps a
 # tests/ guess so the test fails loudly on the missing path instead
 # of silently dropping it.
 locate() {
-  for _home in gate harness lima microvm; do
+  for _home in gate harness guest-contract microvm; do
     if [[ -f "$ROOT/tests/$_home/$1" ]]; then
       printf 'tests/%s/%s\n' "$_home" "$1"
       return 0
@@ -48,7 +48,7 @@ locate() {
     printf 'tests/%s\n' "$1"
   fi
 }
-GUEST_SCRIPTS="lima/alpha-lima.sh microvm/alpha-microvm-legs.sh lima/alpha-common.sh"
+GUEST_SCRIPTS="guest-contract/alpha-lima.sh microvm/alpha-microvm-legs.sh guest-contract/alpha-common.sh"
 HOST_SCRIPTS="gate/gate-entry.sh gate/gate-entry-smoke.bats gate/gate-phase-01.bats gate/gate-phase-02.bats gate/gate-phase-03.bats gate/gate-phase-04.bats gate/gate-phase-05.bats gate/gate-phase-06.bats gate/gate-phase-07.bats gate/gate-phase-08.bats gate/gate-phase-09.bats gate/gate-phase-10.bats gate/gate-phase-11.bats gate/gate-epilogue.bats"
 HOST_SOURCED=""
 FILES=""
@@ -96,17 +96,13 @@ BAKED="$(grep -hoE '\.source = \.\./\.\./tests/[^; ]+' "$ROOT/nix/microvm/common
   | sed -E 's#.*\.\./\.\./##' | sort -u)"
 
 # Harness files: evaluated or executed by the host directly (literal
-# list, not extracted — the test asserts every entry exists).
-# tests/lima/ files are the host-side wrapper the guest suite requires
-# (alpha-lima.sh runs wrapped); step-5 review N1. The gate closure
-# (entry, bats phases, helpers) is the host-executed suite: listed
-# literally because the extractor only follows source|bash|python3
-# targets and would miss the entry points themselves.
+# list, not extracted — the test asserts every entry exists). The gate
+# closure (entry points, bats phases, helpers) is the host-executed
+# suite: listed literally because the extractor only follows
+# source|bash|python3 targets and would miss the entry points themselves.
 HARNESS="flake.nix
 flake.lock
-tests/lima/provision.sh
-tests/lima/run-alpha.sh
-tests/lima/wyrd-alpha.yaml
+tests/guest-contract/guest-contract-entry.sh
 nix/microvm/empty-src
 nix/microvm/common.nix
 nix/microvm/peer-o.nix

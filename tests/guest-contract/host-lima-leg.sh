@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# tests/lima/host-lima-leg.sh — the desktop-host order-evidence leg. Runs INSIDE
-# the guest (via tests/lima/run-alpha.sh --host-leg); every assertion here is the
+# tests/guest-contract/host-lima-leg.sh — the desktop-host order-evidence leg. Runs INSIDE
+# the guest (via tests/guest-contract/guest-contract-entry.sh --host-leg); every assertion here is the
 # leg. The existing alpha suite cannot run unchanged against the host (it
 # asserts mount artifacts: mount.log truncation, FUSE mountpoints, serving
 # lines), so this leg asserts the host's own contract instead: boot as the
 # long-running owner, publish readiness and posture, then SIGTERM and fold
 # exactly like the mount — exit 0, durable state intact, lock released.
 #
-# Shared helpers live in tests/lima/alpha-common.sh (sourced here too); the
+# Shared helpers live in tests/guest-contract/alpha-common.sh (sourced here too); the
 # mount-specific halves (start_mount, step-grammar) are not sourced.
 set -euo pipefail
 
-HOST_LOGS="/tmp/lima/logs/$(date +%Y%m%d-%H%M%S)"
+HOST_LOGS="/tmp/guest-contract/logs/$(date +%Y%m%d-%H%M%S)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
-source "$SCRIPT_DIR/../harness/e2e-guard.sh"
-e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}" "./tests/lima/run-alpha.sh" \
+if [[ -f "$SCRIPT_DIR/../harness/e2e-guard.sh" ]]; then
+  source "$SCRIPT_DIR/../harness/e2e-guard.sh"
+elif [[ -f "$SCRIPT_DIR/e2e-guard.sh" ]]; then
+  source "$SCRIPT_DIR/e2e-guard.sh"
+else
+  echo "  FAIL: e2e-guard.sh in neither checkout nor baked layout" >&2; exit 2
+fi
+e2e_require_wrapped "${E2E_ENV_FILE:-/tmp/guest-contract/e2e-env.sh}" "./tests/guest-contract/guest-contract-entry.sh" \
   || { echo "  FAIL: unwrapped leg invocation refused" >&2; exit 2; }
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/alpha-common.sh"

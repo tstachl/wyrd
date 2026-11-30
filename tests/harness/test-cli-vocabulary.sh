@@ -8,7 +8,7 @@
 # `bash tests/harness/test-cli-vocabulary.sh`. (Wired into the CI
 # shell-tests job alongside the other stubs.)
 #
-# Scope: everything that executes — tests/{lima,microvm,gate,drive}/,
+# Scope: everything that executes — tests/{guest-contract,microvm,gate,drive}/,
 # tests/harness/ itself, nix/drive/, packaging/. docs/, CHANGELOG.md,
 # and apps/ are out of scope: release history and the old-to-new
 # migration map legitimately name the removed spellings.
@@ -30,7 +30,7 @@ die() { echo "  FAIL: $1" >&2; exit 1; }
 # Collect executable sources. Bats phases are included: `run`/`on_o`
 # route their strings to real shells.
 mapfile -t SOURCES < <(
-  find "$ROOT/tests/lima" "$ROOT/tests/microvm" "$ROOT/tests/gate" \
+  find "$ROOT/tests/guest-contract" "$ROOT/tests/microvm" "$ROOT/tests/gate" \
     "$ROOT/tests/drive" "$ROOT/tests/harness" "$ROOT/nix/drive" \
     "$ROOT/packaging" \
     \( -name '*.sh' -o -name '*.bash' -o -name '*.bats' -o -name '*.nix' \) \
@@ -72,7 +72,7 @@ pass "nix drive modules emit owner … start in order"
 
 # 4. The shared lima helper nests drive/owner actions under parent
 # credentials (`wyrd drive <dir> --identity-file … init`).
-grep >/dev/null 'drive|owner)' "$ROOT/tests/lima/alpha-common.sh" \
+grep >/dev/null 'drive|owner)' "$ROOT/tests/guest-contract/alpha-common.sh" \
   || die "alpha-common.sh: with_creds has no drive/owner branch"
 pass "with_creds nests drive/owner actions"
 

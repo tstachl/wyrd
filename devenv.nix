@@ -137,13 +137,11 @@ in
     # nixpkgs, fuse3.pc from our own stubs: nix/macfuse3-stubs.nix).
     macfuse-stubs
     (pkgs.callPackage ./nix/macfuse3-stubs.nix { })
-    # Stock limactl for the Linux wyrd-alpha legs. The macOS acceptance
-    # harness no longer needs the patched fork (Tart owns that lifecycle).
-    unstable.lima
   ] ++ optionals (isDarwin && isAarch64) [
     # Tart owns the macOS acceptance VM lifecycle. 2.42.0 exposes
     # --provisioning-opts (Apple's VZMacGuestProvisioningOptions), which
-    # replaces the patched Lima first-boot path. Apple Silicon only.
+    # provides the logged-in first-boot session the old patched path
+    # tried to force. Apple Silicon only.
     unstable.tart
   ];
 

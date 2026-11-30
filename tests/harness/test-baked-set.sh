@@ -3,7 +3,7 @@
 # every repo file a guest-run script sources or executes must be baked into
 # /etc/wyrd-tests (nix/microvm/common.nix). The violation broke every
 # microVM phase 1 when step-grammar.sh reached alpha-lima.sh but not the
-# image, and Lima can never catch that class because it runs off the share.
+# image, and a share-based harness can never catch that class because it runs off the share.
 # Pure bash + grep, no guest, no nix: run it anywhere with
 # `bash tests/harness/test-baked-set.sh`. (Wired into CI shell-tests alongside the
 # step-grammar stubs.)
@@ -20,8 +20,8 @@ die() { echo "  FAIL: $1" >&2; exit 1; }
 # image. Directory prefixes may be variables ($SCRIPT_DIR, /etc/...), so
 # the basename is taken first and only it must be a strict filename;
 # anything dynamic (the generated env file, shellcheck directives) fails
-# the character class and is excluded. Both the $SCRIPT_DIR form (Lima
-# share) and the /etc/wyrd-tests form (microVM image) resolve to the same
+# the character class and is excluded. Both the $SCRIPT_DIR form (checkout
+# or baked layout) and the /etc/wyrd-tests form (microVM image) resolve to the same
 # basename, so one list covers both harnesses.
 required_from() {
   {
@@ -30,7 +30,7 @@ required_from() {
   } | sed -E 's#["'"'"']$##; s#^.*[/"'"'"']##' | grep -E '^[A-Za-z0-9_.-]+\.(sh|py)$' || true
 }
 
-GUEST_SCRIPTS="../lima/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../lima/alpha-common.sh"
+GUEST_SCRIPTS="../guest-contract/alpha-lima.sh ../microvm/alpha-microvm-legs.sh ../guest-contract/alpha-common.sh"
 REQUIRED=""
 for _s in $GUEST_SCRIPTS; do
   REQUIRED="$REQUIRED

@@ -36,7 +36,7 @@
 #
 # Guest-to-guest rendezvous (legs coordinating across peers) does NOT
 # live here: with no shared filesystem, legs signal over the test
-# bridge (peer_signal/peer_wait in tests/lima/alpha-common.sh),
+# bridge (peer_signal/peer_wait in tests/guest-contract/alpha-common.sh),
 # and host-observed signals poll the writer guest (wait_guest_file
 # below). Host-to-guest signals are plain guest_exec touch calls at
 # the call site.

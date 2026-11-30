@@ -130,7 +130,7 @@ fn open_handles_refuse_emfile_past_the_cap() {
 /// nothing: the slot reservation fails before any side effect, so
 /// saturated-table failures never consume write budget and never
 /// truncate. The success path needs a draining loop, so it is pinned
-/// by the core `O_TRUNC` tests and the Lima matrix instead — this
+/// by the core `O_TRUNC` tests and the write-path matrix instead — this
 /// backend has no loop and a submit would block forever.
 #[test]
 fn failed_truncated_open_releases_its_budget_reservation() {

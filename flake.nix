@@ -97,7 +97,7 @@
           version = manifest.workspace.package.version or manifest.package.version or (throw "wyrdSrc Cargo.toml has neither [workspace.package] nor [package] version: ${toString src}");
           # One binary per package: the user-facing CLI and the
           # developer-run desktop host (06, headless owner process for
-          # the Linux Lima/Incus order-evidence leg). Library crates ride along as
+          # the Linux guest-contract order-evidence leg). Library crates ride along as
           # dependencies; nothing else installs a binary.
           binFor = pname: mainProgram: cargoExtraArgs: description:
             craneLib.buildPackage {
@@ -233,7 +233,7 @@
       packages = forAllSystems (system: {
         wyrd = wyrdFor system ./. { };
         # Developer-run desktop host (06): the headless owner process
-        # for the Linux Lima/Incus order-evidence leg. Never distributed (07 owns
+        # for the Linux guest-contract order-evidence leg. Never distributed (07 owns
         # the shipped artifact); the flake contract pins only that
         # `-p wyrd-cli` stays the distribution build.
         wyrd-host = wyrdFor system ./. {
@@ -410,10 +410,19 @@
                   # live-mount task runs it in-guest; adding it
                   # to this image needs no second role, address or host
                   # policy change. No toolchain is needed in-guest.
+                  # The wyrd-alpha leg runs its full contract on this
+                  # same role: it starts its own relay (RELAY_MANAGED=1)
+                  # and its --host-leg needs the developer host binary,
+                  # so both ride here rather than in a fourth role that
+                  # would need a host-side dnsmasq reservation.
                   environment.systemPackages =
                     [ wyrdPkg pkgs.nak ]
                       ++ nixpkgs.lib.optionals (role == "peer-o")
-                      [ self.packages.x86_64-linux.wyrd-live-mount-tests ];
+                      [
+                        self.packages.x86_64-linux.wyrd-live-mount-tests
+                        self.packages.x86_64-linux.wyrd-host
+                        pkgs.nostr-rs-relay
+                      ];
                 })
               ] ++ extraModules;
             };

@@ -54,7 +54,7 @@ except against a normative contract, which wins against both
 Tests live beside the code they pin, as `tests_*.rs` siblings —
 not under a `tests/` directory. Roughly half the `.rs` lines in
 the tree are these siblings. The `tests/` top level is not unit
-coverage: `drive`, `gate`, `harness`, `lima`, `microvm` are
+coverage: `drive`, `gate`, `harness`, `guest-contract`, `microvm` are
 environment harnesses (end-to-end and device runs).
 
 `wyrd-contracts` is the contract suite: one named test per

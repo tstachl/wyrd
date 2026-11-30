@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# tests/lima/alpha-common.sh — shared e2e contract helpers, sourced (never
-# executed) by tests/lima/alpha-lima.sh (single Lima guest) and the
+# tests/guest-contract/alpha-common.sh — shared e2e contract helpers, sourced (never
+# executed) by tests/guest-contract/alpha-lima.sh (single Incus guest) and the
 # microVM legs (tests/microvm/alpha-microvm-legs.sh). Every assertion
 # helper here is the suite in both harnesses; steps live in the
 # harness scripts.
 #
-# Layout (all guest-local disk, never a shared fs — FUSE mountpoints
-# and drive dirs over 9p are unsupported):
+# Layout (all guest-local disk; the suite owns its own state tree):
 #   $E2E_ROOT/drives/<name>   drive directories under test
 #   $E2E_ROOT/creds/<name>    identity/passphrase files (0600)
 #   $E2E_ROOT/mnt/<name>      FUSE mountpoints
 #   $E2E_ROOT/logs/           per-step stderr captures
 #   $PIDDIR/                  mount pid files (default $E2E_ROOT)
 #
-# Knobs (all optional, with Lima defaults):
-#   E2E_ENV_FILE   env file to source (default /tmp/lima/e2e-env.sh)
+# Knobs (all optional, with single-guest defaults):
+#   E2E_ENV_FILE   env file to source (default /tmp/guest-contract/e2e-env.sh)
 #   E2E_ROOT       state root (default /tmp/wyrd-e2e)
 #   PIDDIR         mount pid files; microVM legs point this at a
 #                  per-guest directory so concurrent guests sharing
@@ -22,20 +21,20 @@
 #   CHECKOUT       repo checkout carrying tests/ (default /mnt/wyrd)
 #   RELAY_HOST     relay address peers dial (default 127.0.0.1)
 #   RELAY_BIND     address the managed relay binds (default 127.0.0.1)
-#   RELAY_MANAGED  1: the suite starts/stops a local relay (Lima);
+#   RELAY_MANAGED  1: the suite starts/stops a local relay (single-guest path);
 #                  0: an external relay is used, start/stop are no-ops
 #   HOST_LOGS      when set, collect_logs copies LOGDIR there on exit;
 #                  when empty, logs stay in LOGDIR for the host to pull
 #   WYRD_PEER_O_IP/WYRD_PEER_N_IP
 #                  peer addresses on the test bridge (gate path only;
-#                  empty on Lima, where every leg shares one guest)
+#                  empty on the single-guest path, where every leg shares one guest)
 #   RENDEZVOUS_PORT
 #                  loopback+bridge port serving the rendezvous dir
 #                  (default 18770; gate path only)
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${E2E_ENV_FILE:-/tmp/lima/e2e-env.sh}"
+source "${E2E_ENV_FILE:-/tmp/guest-contract/e2e-env.sh}"
 
 E2E_ROOT="${E2E_ROOT:-/tmp/wyrd-e2e}"
 PIDDIR="${PIDDIR:-$E2E_ROOT}"
@@ -51,7 +50,7 @@ HOST_LOGS="${HOST_LOGS:-}"
 RENDEZVOUS_PORT="${RENDEZVOUS_PORT:-18770}"
 # The other peer's bridge address, derived from this guest's
 # hostname: owner waits on the member, member on the owner. Empty
-# everywhere but the two gate peers (Lima runs every leg in one
+# everywhere but the two gate peers (the single guest runs every leg in one
 # guest; the relay never runs legs), where peer_wait degrades to a
 # local poll.
 PEER_IP=""
@@ -84,7 +83,7 @@ peer_signal() { # <name>
 
 # peer_wait <seconds> <name>: wait for a cross-guest signal — a
 # local file (already signalled, or signalled by a same-guest writer
-# as on Lima) or the peer's copy fetched over HTTP and materialized
+# as on the single guest) or the peer's copy fetched over HTTP and materialized
 # at the same path. Polls at 1 Hz: the budgets are minutes, and each
 # attempt spawns an interpreter.
 peer_wait() { # <seconds> <name>
@@ -110,7 +109,7 @@ collect_logs() {
   # Every step here is masked: this runs in EXIT traps under `set
   # -e`, on shares the guest may not be able to write, and a
   # teardown failure must never flip the run's verdict. The copy
-  # itself is time-boxed — an unwritable 9p share must not turn the
+  # itself is time-boxed — an unwritable guest filesystem must not turn the
   # bounded exit this trap exists for into a new hang. Report the
   # real outcome: a timeout (124) means slow, any other status
   # means failed, and the copy's own stderr carries the reason.
@@ -134,7 +133,7 @@ collect_logs() {
 # live mount whose FUSE fs misbehaves under stat. Caller contract: stop
 # the relay BEFORE this runs — the bare `wait` below reaps every
 # background job of the shell, and a still-live relay blocks it forever
-# (the Lima step-failure hang). Mounts and vaults are SIGKILLed above, so the wait
+# (the step-failure hang). Mounts and vaults are SIGKILLed above, so the wait
 # itself is bounded.
 cleanup_mounts() {
   local m pidf

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tests/lima/alpha-lima-matrix.py — the mounted write-path matrix for the Lima
+# tests/guest-contract/alpha-lima-matrix.py — the mounted write-path matrix for the Lima
 # e2e (guest step 3). Precise fd-level cases bash cannot express
 # (O_EXCL, O_APPEND|O_TRUNC, stale handles, append ordering). Each case
 # asserts observable behavior only: errnos, file content, stat bits.
@@ -7,7 +7,7 @@
 # become many or (under a future transaction window) coalesce; the suite
 # pins content, durability, and monotonicity instead.
 #
-# Usage: python3 tests/lima/alpha-lima-matrix.py <mountpoint>
+# Usage: python3 tests/guest-contract/alpha-lima-matrix.py <mountpoint>
 import errno
 import os
 import sys
