@@ -193,6 +193,65 @@ fn content_modification_preserves_identity() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// CommitFile preserves the submitted executable bit: an edit to an
+/// executable file with a matching executable base keeps the bit
+/// while content changes (S1: the File Provider used to submit
+/// executable:false on every edit, silently clearing the bit and
+/// propagating the loss to peers).
+#[test]
+fn commit_preserves_the_executable_bit() {
+    let (mut node, dir) = empty_live("exec-preserved");
+    create(&mut node, "run.sh");
+    commit(&mut node, "run.sh", b"#!/bin/sh\necho hi");
+    node.apply_mutation(
+        &MutationKind::SetAttrs {
+            expected: None,
+            path: "run.sh".into(),
+            size: None,
+            executable: Some(true),
+            base: None,
+        },
+        None,
+    )
+    .expect("setattr applies");
+    let heads = node.live_heads_traced().unwrap();
+    let base = match node.current_node(&heads, "run.sh").unwrap() {
+        Some(Node::File {
+            size,
+            executable,
+            chunks,
+            ..
+        }) => {
+            assert!(executable, "setattr marks the file executable");
+            FileIdentity::new(size, executable, chunks)
+        }
+        other => panic!("run.sh is a committable file, saw {other:?}"),
+    };
+    let next = b"#!/bin/sh\necho bye";
+    node.apply_mutation(
+        &MutationKind::CommitFile {
+            expected: None,
+            path: "run.sh".into(),
+            base,
+            executable: true,
+            content: next.to_vec(),
+        },
+        None,
+    )
+    .expect("commit applies");
+    let heads = node.live_heads_traced().unwrap();
+    match node.current_node(&heads, "run.sh").unwrap() {
+        Some(Node::File {
+            size, executable, ..
+        }) => {
+            assert!(executable, "the edit preserves the executable bit");
+            assert_eq!(size, next.len() as u64, "content changes land");
+        }
+        other => panic!("run.sh still resolves to a file, saw {other:?}"),
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Rename preserves the moved token, retires nothing else, and the
 /// source path stops resolving.
 #[test]

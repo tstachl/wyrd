@@ -399,7 +399,7 @@ extension LiveStore {
             try checkCancel(cancel, what: "commit \(path)")
             do {
                 _ = try client.submit(kind: .commitFile(
-                    path: path, base: base, executable: false,
+                    path: path, base: base, executable: base.executable,
                     contentHex: contentHex, expectedIdentity: token))
                 return
             } catch let error as OwnerClientError {

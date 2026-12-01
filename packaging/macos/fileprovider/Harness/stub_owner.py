@@ -177,7 +177,8 @@ def rotate_entry(path, kind="file"):
         return
     if kind == "dir":
         STATE[path] = {
-            "kind": "dir", "identity": mint_token(), "size": 0, "content": ""
+            "kind": "dir", "identity": mint_token(), "size": 0, "content": "",
+            "executable": False,
         }
         return
     replacement = bytes("replacement", "utf-8").hex()
@@ -186,6 +187,7 @@ def rotate_entry(path, kind="file"):
         "identity": mint_token(),
         "size": len(bytes.fromhex(replacement)),
         "content": replacement,
+        "executable": False,
     }
 
 
@@ -206,7 +208,7 @@ def state_node(path, entry):
     return {
         "File": {
             "size": entry["size"],
-            "executable": False,
+            "executable": entry.get("executable", False),
             "chunks": derive_chunks(entry["content"]),
             "identity": entry["identity"],
         }
@@ -241,7 +243,7 @@ def answer(op, params):
             seed_size = len(bytes.fromhex(content_hex)) if content_hex else 0
         except ValueError:
             return result_err("Malformed", "seed content is hex")
-        STATE[seed_path] = {"kind": "file", "identity": None, "size": seed_size, "content": content_hex}
+        STATE[seed_path] = {"kind": "file", "identity": None, "size": seed_size, "content": content_hex, "executable": False}
         return result_ok({"DebugSeeded": {"path": seed_path}})
     if op == "debug-mint":
         # Test-only: mint an identity onto a seeded path, retiring
@@ -265,6 +267,17 @@ def answer(op, params):
             return result_err("NotFound", "both paths must exist")
         STATE[dst]["identity"] = STATE[src]["identity"]
         return result_ok({"DebugCopied": {"path": dst}})
+    if op == "debug-set-executable":
+        # Test-only: set the executable bit on a stub file, modelling
+        # a peer that authored an executable entry. The next content
+        # edit through the adapter must preserve it.
+        exec_path = (params or {}).get("path", "")
+        if exec_path not in STATE:
+            return result_err("NotFound", "no such path")
+        if STATE[exec_path]["kind"] != "file":
+            return result_err("NotAFile", "not a file")
+        STATE[exec_path]["executable"] = bool((params or {}).get("executable", True))
+        return result_ok({"DebugExecutable": {"path": exec_path}})
     if op == "debug-replace-on-read":
         # Test-only: arm the verify-then-read race for one path. The
         # next `read` of the armed path performs the racing peer's
@@ -347,7 +360,7 @@ def answer(op, params):
                         "attr": {
                             "kind": "Dir" if entry["kind"] == "dir" else "File",
                             "size": entry["size"],
-                            "executable": False,
+                            "executable": entry.get("executable", False),
                             "identity": entry["identity"],
                         },
                         "generation": 3,
@@ -469,14 +482,14 @@ def answer(op, params):
 COVERED = ("CommitFile", "AppendFile", "Unlink", "Rmdir", "Rename", "SetAttrs")
 
 
-def committed(size):
+def committed(size, executable=False):
     return result_ok(
         {
             "Submitted": {
                 "outcome": {
                     "Committed": {
                         "size": size,
-                        "executable": False,
+                        "executable": executable,
                         "chunks": ["aa"],
                     }
                 }
@@ -520,7 +533,7 @@ def answer_mkdir(body):
         return result_err("AlreadyExists", "an entry already names %r" % path)
     if not parent_exists(parent_of(path)):
         return result_err("NotFound", "no such parent")
-    STATE[path] = {"kind": "dir", "identity": mint_token(), "size": 0, "content": ""}
+    STATE[path] = {"kind": "dir", "identity": mint_token(), "size": 0, "content": "", "executable": False}
     return result_ok({"Submitted": {"outcome": "Done"}})
 
 
@@ -537,7 +550,7 @@ def answer_create(body):
         return result_err("AlreadyExists", "an entry already names %r" % path)
     if not parent_exists(parent_of(path)):
         return result_err("NotFound", "no such parent")
-    STATE[path] = {"kind": "file", "identity": mint_token(), "size": 0, "content": ""}
+    STATE[path] = {"kind": "file", "identity": mint_token(), "size": 0, "content": "", "executable": False}
     return result_ok(
         {"Submitted": {"outcome": {"Created": {"size": 0, "executable": False, "chunks": []}}}}
     )
@@ -548,21 +561,23 @@ def answer_stateful(name, body, path, entry):
         if entry["kind"] != "file":
             return result_err("IsDirectory", "not a file")
         # The full content base is checked, not just the size: a
-        # same-size edit with different chunks is still stale. The
+        # same-size edit with different chunks is still stale, and the
+        # executable bit belongs to the base like size and chunks. The
         # expected chunks are derived from the currently served
         # content, like a real owner's content addressing.
         base = body.get("base", {})
         if (
             not isinstance(base, dict)
             or base.get("size") != entry["size"]
-            or base.get("executable") is not False
+            or bool(base.get("executable", False)) != bool(entry.get("executable", False))
             or base.get("chunks") != derive_chunks(entry["content"])
         ):
             return result_err("Stale", "the content changed before commit")
         content = body.get("content_hex", "")
         entry["content"] = content
         entry["size"] = len(bytes.fromhex(content))
-        return committed(entry["size"])
+        entry["executable"] = bool(body.get("executable", False))
+        return committed(entry["size"], entry["executable"])
     if name == "AppendFile":
         if entry["kind"] != "file":
             return result_err("IsDirectory", "not a file")
