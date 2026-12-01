@@ -8,9 +8,13 @@
 # stay explicit CLI-style arguments, so the manifest grants no filesystem
 # persistence beyond what the run grants.
 app-id: md.enesis.wyrd
-runtime: org.freedesktop.Platform
-runtime-version: '24.08'
-sdk: org.freedesktop.Sdk
+# GNOME runtime: the desktop is a WebKitGTK window, and the bare
+# Freedesktop Platform runtime ships no webkit2gtk — a binary linked
+# against it fails at launch with a missing libwebkit2gtk-4.1.so. The
+# GNOME runtime carries the WebKitGTK the link needs.
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
 command: wyrd-desktop
 finish-args:
   # Peer sync and relay traffic ride IP, so the sandbox must too.
