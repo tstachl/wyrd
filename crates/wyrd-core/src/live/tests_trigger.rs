@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use wyrd_format::{
     DeviceEncryptionKey, DeviceId, Entry, MemoryObjectStore, ObjectKind, ObjectStore, Tree,
 };
-use wyrd_sync::control::{ControlKind, SealedControl};
+use wyrd_sync::control::{ControlKind, SealedControl, CONTROL_VERSION};
 use wyrd_sync::keys::DeviceIdentitySecret;
 use wyrd_sync::runtime::Engine;
 use wyrd_sync::transport::mailbox::{
@@ -63,7 +63,12 @@ impl Mailbox for TriggerMailbox {
 /// secret the test owns, then reads the kind tag off the sealed
 /// control bytes. Anything unopenable counts as not-a-request —
 /// the loop's other sends (catch-up, republication) never open as
-/// one, so the count isolates the trigger exactly.
+/// one, so the count isolates the trigger exactly. The version gate
+/// is load-bearing: capability deliveries ride the rotation framing
+/// (version 0x02), whose first ephemeral byte sits at the control
+/// kind offset — without the gate a rotation delivery whose
+/// ephemeral key happens to start with 0x04 miscounts as a request
+/// (~1/256 per capability send).
 fn request_sends(
     sends: &[MailboxEnvelope],
     peer_sk: &DeviceIdentitySecret,
@@ -75,7 +80,10 @@ fn request_sends(
             open_from_sender(peer_sk, peer, envelope)
                 .ok()
                 .and_then(|bytes| SealedControl::decode(&bytes).ok())
-                .is_some_and(|sealed| sealed.kind == ControlKind::ReconciliationRequest)
+                .is_some_and(|sealed| {
+                    sealed.version == CONTROL_VERSION
+                        && sealed.kind == ControlKind::ReconciliationRequest
+                })
         })
         .count()
 }

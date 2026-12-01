@@ -2015,10 +2015,10 @@ fn reconfigure_refuses_an_unregistered_directory() {
     let registry = dir.join("drives.json");
     let other = dir.join("other.json");
     let first = provision(provision_no_service(&dir, &registry, "demo"));
-    assert!(matches!(
-        first,
-        ProvisionState::RegisteredButUnavailable { .. }
-    ));
+    assert!(
+        matches!(first, ProvisionState::RegisteredButUnavailable { .. }),
+        "an unregistered directory provisions without service: {first:?}"
+    );
     let report = reconfigure(reconfigure_no_service(
         &dir,
         &other,

@@ -1172,7 +1172,15 @@ fn scoped_fan_out_clips_mid_burst_under_the_pass_deadline() {
             },
             stall: Duration::from_secs(1),
         };
-        let mut budget = PublishBudget::new(Instant::now() + Duration::from_millis(300));
+        // The clip must land between the first send and the second
+        // page's check: the 1s send stall fixes the trip point, so the
+        // budget only needs to survive setup jitter (view derivation
+        // plus three page seals over a 2100-transition store, under
+        // arbitrary parallel-test load) without reaching the stall.
+        // 300ms proved too tight under full-workspace contention;
+        // 800ms keeps the same trip with a wider setup margin, and
+        // the second check still trips unconditionally (1s stall).
+        let mut budget = PublishBudget::new(Instant::now() + Duration::from_millis(800));
         assert_eq!(
             pair.a
                 .engine
