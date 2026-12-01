@@ -54,6 +54,15 @@ Every violation fails closed (`NotMaintainer`, `NotGenesis`,
 capability installation, or a more permissive mode. Public readability
 is not public mutability: anyone may fetch, only the maintainer authors.
 
+## Structural limits
+
+Decoded structures meet the frozen `Limits::V0` ceilings (object-model
+decision 23), like the ordinary fetch path: `check_snapshot` after body
+decode, `check_manifest` after opening the root manifest, and
+`check_chunk_len` on chunk plaintext before returning. A correctly
+signed but over-limit structure fails closed as `OverLimit` — invalid
+release data, never a larger allocation.
+
 ## What verification does not prove
 
 A valid signature proves the pinned maintainer signed the announcement.

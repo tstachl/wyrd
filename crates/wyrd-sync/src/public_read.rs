@@ -45,11 +45,13 @@
 use secp256k1::XOnlyPublicKey;
 use thiserror::Error;
 use wyrd_format::{
-    BaoRoot, DeviceId, DriveId, Manifest, ManifestEntry, Snapshot, SnapshotId, TransitionId,
+    BaoRoot, DeviceId, DriveId, Manifest, ManifestEntry, ObjectKind, Snapshot, SnapshotId,
+    TransitionId,
 };
 
 use crate::bulk::{BulkError, BulkSource};
 use crate::control::{verify_announcement, SnapshotAnnouncement};
+use crate::ingest::{check_chunk_len, check_manifest, check_snapshot, Limits};
 use crate::keys::EpochSecret;
 use crate::seal::{self, EncryptedObject};
 /// The frozen profile version: release-read v1. Carried as the first
@@ -258,6 +260,13 @@ pub enum PublicReadError {
     /// manifest or object.
     #[error("sealed bytes do not verify: {0}")]
     Seal(String),
+    /// A decoded snapshot, manifest, or chunk exceeds the frozen
+    /// structural ceilings ([`Limits::V0`]) the ordinary fetch path
+    /// enforces: over-ceiling parents, manifest mappings or children, or
+    /// chunk plaintext. A correctly signed but over-limit structure is
+    /// invalid release data, never a larger allocation.
+    #[error("structure exceeds the release limits: {0}")]
+    OverLimit(String),
     /// Release metadata is truncated, trailed, or otherwise malformed.
     #[error("release metadata is malformed")]
     MalformedRelease,
@@ -306,7 +315,9 @@ pub struct VerifiedPublicSnapshot {
 
 /// Fetch and verify one release snapshot: scope gate, body, manifest —
 /// the whole frozen subset for snapshot metadata. `max` is the caller's
-/// pre-decode byte ceiling per representation, enforced by the source.
+/// pre-decode byte ceiling per representation, enforced by the source;
+/// decoded structures additionally meet the frozen [`Limits::V0`]
+/// structural ceilings, like the ordinary fetch path.
 ///
 /// Fetch order prefers the announcement's transport roots (the
 /// verified-streaming addresses) and falls back to the id-addressed
@@ -321,6 +332,12 @@ pub fn fetch_public_snapshot<S: BulkSource>(
     verify_public_announcement(release, announcement)?;
     let body = fetch_snapshot_body(announcement, source, max)?;
     let snapshot = Snapshot::decode(&body).map_err(|_| PublicReadError::MalformedSnapshot)?;
+    // The ordinary fetch path gates decoded bodies on the structural
+    // ceilings before recording them: the release reader applies the
+    // same check, so a correctly signed but over-limit snapshot is
+    // invalid release data here too.
+    check_snapshot(&Limits::V0, &snapshot)
+        .map_err(|error| PublicReadError::OverLimit(error.to_string()))?;
     if snapshot.snapshot_id() != announcement.snapshot {
         return Err(PublicReadError::SnapshotMismatch);
     }
@@ -380,7 +397,16 @@ pub fn fetch_public_object<S: BulkSource>(
         entry.kind,
         entry.version,
     );
-    seal::verify(entry, &key, &sealed).map_err(|error| PublicReadError::Seal(error.to_string()))
+    let plaintext = seal::verify(entry, &key, &sealed)
+        .map_err(|error| PublicReadError::Seal(error.to_string()))?;
+    // The payload ceiling gates the decrypted plaintext before it is
+    // returned: an over-ceiling chunk is invalid remote data, the same
+    // refusal the ordinary fetch path applies before import.
+    if entry.kind == ObjectKind::Chunk {
+        check_chunk_len(&Limits::V0, plaintext.len())
+            .map_err(|error| PublicReadError::OverLimit(error.to_string()))?;
+    }
+    Ok(plaintext)
 }
 
 /// The snapshot body by transport root, falling back to the id-addressed
@@ -415,8 +441,14 @@ fn fetch_root_manifest<S: BulkSource>(
     let envelope = EncryptedObject::decode(&sealed)
         .map_err(|error| PublicReadError::Seal(error.to_string()))?;
     let key = release.manifest_key(&announcement.snapshot);
-    seal::open_manifest(&key, &announcement.root_manifest, &envelope)
-        .map_err(|error| PublicReadError::Seal(error.to_string()))
+    let manifest = seal::open_manifest(&key, &announcement.root_manifest, &envelope)
+        .map_err(|error| PublicReadError::Seal(error.to_string()))?;
+    // Structural counts gate the opened manifest before it is trusted:
+    // an over-ceiling mapping or child count is invalid remote data,
+    // the same refusal the ordinary fetch path applies before import.
+    check_manifest(&Limits::V0, &manifest)
+        .map_err(|error| PublicReadError::OverLimit(error.to_string()))?;
+    Ok(manifest)
 }
 
 /// The transport root of a byte run: the same addressing the seeder
@@ -434,7 +466,7 @@ mod tests {
     use crate::control::{sign_announcement, ControlKind, Message};
     use crate::keys::DeviceIdentitySecret;
     use std::collections::BTreeMap;
-    use wyrd_format::{ContentId, ObjectKind, SnapshotId};
+    use wyrd_format::{ContentId, ObjectKind, SnapshotId, StorageId};
 
     /// Fixed fixture scalars: valid curve scalars, never secrets that
     /// matter — the freeze pins record the exact bytes they produce.
@@ -489,13 +521,24 @@ mod tests {
         release: &PublicRelease,
         entries: Vec<ManifestEntry>,
     ) -> (Snapshot, Manifest, Vec<u8>, SnapshotAnnouncement) {
+        published_with_parents(release, entries, Vec::new())
+    }
+
+    /// [`published`] over an explicit parent list: the structural
+    /// over-limit snapshot fixture signs a body the limit check — not
+    /// the id, scope, or signature checks — must refuse.
+    fn published_with_parents(
+        release: &PublicRelease,
+        entries: Vec<ManifestEntry>,
+        parents: Vec<SnapshotId>,
+    ) -> (Snapshot, Manifest, Vec<u8>, SnapshotAnnouncement) {
         // The snapshot id precedes the manifest (the manifest names its
         // snapshot), so sign a draft over the tree id, then rebuild: the
         // tree id here is a fixed fixture value standing in for the real
         // root tree the publisher commits.
         let tree = ContentId::from_bytes([0x21; 32]);
         let mut snapshot = Snapshot::new(
-            Vec::new(),
+            parents,
             tree,
             release.maintainer,
             release.genesis,
@@ -572,6 +615,157 @@ mod tests {
         let plaintext = fetch_public_object(&release, &entry, &mut source, 1 << 20)
             .expect("public object verifies");
         assert_eq!(plaintext, b"release bytes");
+    }
+
+    /// Distinct fixture parent ids: the big-endian tail counter keeps
+    /// generation order already sorted.
+    fn parent_ids(count: usize) -> Vec<SnapshotId> {
+        (0..count)
+            .map(|index| {
+                let mut bytes = [0xC0; 32];
+                bytes[24..32].copy_from_slice(&(index as u64).to_be_bytes());
+                SnapshotId::from_bytes(bytes)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn snapshot_over_the_parent_ceiling_is_rejected() {
+        // Correctly signed and id-matched — only the structural ceiling
+        // tells this body apart from a legal one.
+        let release = fixture_release();
+        let (snapshot, _, root_sealed, announcement) = published_with_parents(
+            &release,
+            Vec::new(),
+            parent_ids(Limits::V0.max_snapshot_parents + 1),
+        );
+        let mut source = serving(&snapshot, root_sealed, Vec::new());
+        assert!(
+            matches!(
+                fetch_public_snapshot(&release, &announcement, &mut source, 1 << 20),
+                Err(PublicReadError::OverLimit(_))
+            ),
+            "a correctly signed body over the parent ceiling is invalid release data"
+        );
+    }
+
+    #[test]
+    fn snapshot_at_the_parent_ceiling_still_verifies() {
+        let release = fixture_release();
+        let (snapshot, manifest, root_sealed, announcement) = published_with_parents(
+            &release,
+            Vec::new(),
+            parent_ids(Limits::V0.max_snapshot_parents),
+        );
+        let mut source = serving(&snapshot, root_sealed, Vec::new());
+        let verified = fetch_public_snapshot(&release, &announcement, &mut source, 1 << 20)
+            .expect("the maximum legal parent count still verifies");
+        assert_eq!(verified.snapshot, snapshot);
+        assert_eq!(verified.manifest, manifest);
+    }
+
+    #[test]
+    fn chunk_over_the_payload_ceiling_is_rejected() {
+        // One byte past the payload ceiling: `seal::verify` still opens
+        // it (the crypto is fine), so only the structural check refuses.
+        let release = fixture_release();
+        let plaintext = vec![0x5A; wyrd_format::chunk::MAX_CHUNK + 1];
+        let (entry, obj) = sealed_chunk(&release, &plaintext);
+        let (snapshot, _, root_sealed, _) = published(&release, vec![entry.clone()]);
+        let mut source = serving(&snapshot, root_sealed, vec![obj]);
+        assert!(
+            matches!(
+                fetch_public_object(&release, &entry, &mut source, 1 << 20),
+                Err(PublicReadError::OverLimit(_))
+            ),
+            "an over-ceiling chunk is invalid release data"
+        );
+    }
+
+    #[test]
+    fn chunk_at_the_payload_ceiling_still_verifies() {
+        let release = fixture_release();
+        let plaintext = vec![0x5A; wyrd_format::chunk::MAX_CHUNK];
+        let (entry, obj) = sealed_chunk(&release, &plaintext);
+        let (snapshot, _, root_sealed, _) = published(&release, vec![entry.clone()]);
+        let mut source = serving(&snapshot, root_sealed, vec![obj]);
+        assert_eq!(
+            fetch_public_object(&release, &entry, &mut source, 1 << 20)
+                .expect("the maximum legal chunk still verifies"),
+            plaintext
+        );
+    }
+
+    #[test]
+    fn manifest_over_the_entry_ceiling_is_rejected() {
+        // One mapping past the entry ceiling: correctly sealed under the
+        // epoch-1 manifest key and bound to the announced snapshot, so
+        // only the structural check refuses it. The sealed manifest is
+        // ~66 MiB — the byte ceiling admits it (the entry ceiling is
+        // encodable inside the byte ceiling by design), and the test
+        // passes a matching byte ceiling to prove the count check fires,
+        // not the transport gate.
+        let release = fixture_release();
+        let over = Limits::V0.max_manifest_entries + 1;
+        let mut entries = Vec::with_capacity(over);
+        for index in 0..over {
+            // Big-endian tail counter: distinct ids in generation order
+            // already sorted, so the manifest build pays no re-sort.
+            let mut id = [0xE0; 32];
+            id[24..32].copy_from_slice(&(index as u64).to_be_bytes());
+            entries.push(ManifestEntry {
+                content_id: ContentId::from_bytes(id),
+                kind: ObjectKind::Chunk,
+                version: seal::SEAL_VERSION,
+                storage_id: StorageId::from_bytes([0x02; 32]),
+                encryption_epoch: RELEASE_EPOCH,
+                size: 10,
+                transport: BaoRoot::from_bytes([0xB0; 32]),
+            });
+        }
+        let tree = ContentId::from_bytes([0x21; 32]);
+        let mut snapshot = Snapshot::new(
+            Vec::new(),
+            tree,
+            release.maintainer,
+            release.genesis,
+            RELEASE_EPOCH,
+            0,
+            1,
+        )
+        .expect("fixture snapshot");
+        crate::authorization::predicates::sign_snapshot(
+            &mut snapshot,
+            &maintainer_identity().secret_key(),
+            &release.drive,
+        );
+        let snapshot_id = snapshot.snapshot_id();
+        let manifest = Manifest::new(snapshot_id, entries, Vec::new()).expect("fixture manifest");
+        let (root_manifest, root_obj) =
+            seal::seal_manifest(&release.manifest_key(&snapshot_id), &manifest)
+                .expect("fixture root seals");
+        let root_sealed = root_obj.encode();
+        let body = snapshot.encode();
+        let mut announcement = SnapshotAnnouncement {
+            snapshot: snapshot_id,
+            author: release.maintainer,
+            epoch: RELEASE_EPOCH,
+            membership: release.genesis,
+            body_root: seal::blob_root(&body),
+            root_manifest,
+            root_manifest_transport: seal::transport_root(&root_obj),
+            node_addr: None,
+            signature: [0; 64],
+        };
+        sign_announcement(&mut announcement, &maintainer_identity(), &release.drive);
+        let mut source = serving(&snapshot, root_sealed, Vec::new());
+        assert!(
+            matches!(
+                fetch_public_snapshot(&release, &announcement, &mut source, 128 << 20),
+                Err(PublicReadError::OverLimit(_))
+            ),
+            "a correctly sealed manifest over the entry ceiling is invalid release data"
+        );
     }
 
     /// A hand-built announcement over fixed field values — no sealing,
