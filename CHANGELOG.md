@@ -536,6 +536,15 @@ is transient — no drive data is affected.
   rows in `docs/contracts/write-path.md` (overlay strategy) and
   `docs/contracts/resource-limits.md`.
 
+- Linux Flatpak ships the desktop application, not the headless host
+  (`nostr:nevent1qqsp757a0zwfz3frf6tjx9hdndu3dd6v2tpfy902ygs702gl9u2w7dgpz9mhxue69uhkwunpwdczuap49eehgnnk6uj`):
+  `packaging/linux/md.enesis.wyrd.yaml` commands `wyrd-desktop` and
+  installs the version-matched `wyrd` CLI beside it — the same pair
+  the AppImage carries — plus the desktop file, metainfo, and icon,
+  with the Wayland/X11 sockets the window needs. The release runbook
+  stages the desktop pair and verifies by launching the desktop, not
+  by headless `--version`/`init` checks.
+
 ## [0.3.0-alpha]
 
 ### Added

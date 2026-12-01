@@ -1,29 +1,48 @@
 # Flatpak manifest for the Linux release legs (OD-07-A, Flatpak channel).
 # Built by the publisher at release time, never in CI: `flatpak-builder`
-# needs the Flathub SDK, which no sandbox provides. The bundle wraps the
-# headless host (`wyrd-host`), the same daemon-level composition the CLI's
-# owner-mode entry points ride; the window attaches later as a non-owner
-# consumer. Drive directories stay explicit CLI-style arguments, so the
-# manifest grants no filesystem persistence beyond what the run grants.
+# needs the Flathub SDK, which no sandbox provides. The bundle ships the
+# desktop application (`wyrd-desktop`, the non-owning Tauri client) with
+# the version-matched `wyrd` CLI beside it — the same pair the AppImage
+# carries — so the shell's exact-equality version check passes and
+# lifecycle operations run through the installed CLI. Drive directories
+# stay explicit CLI-style arguments, so the manifest grants no filesystem
+# persistence beyond what the run grants.
 app-id: md.enesis.wyrd
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'
 sdk: org.freedesktop.Sdk
-command: wyrd-host
+command: wyrd-desktop
 finish-args:
   # Peer sync and relay traffic ride IP, so the sandbox must too.
   - --share=network
+  # The WebKit window needs the display sockets, X11 shared memory,
+  # and GPU presentation.
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
 modules:
-  - name: wyrd
+  - name: wyrd-desktop
     buildsystem: simple
     # Staged by the publisher from the verified build input:
-    #   nix build .#packages.<system>.wyrd-host --out-link staging-wyrd-host
-    #   mkdir -p staging && cp staging-wyrd-host/bin/wyrd-host staging/
+    #   nix build .#packages.<system>.wyrd --out-link staging-wyrd
+    #   (per-arch Linux host with the GUI build inputs: in apps/desktop
+    #   `bun install && bun run build`, then from the workspace root
+    #   `cargo build --release -p wyrd-desktop`)
+    #   mkdir -p staging
+    #   cp staging-wyrd/bin/wyrd staging/
+    #   cp target/release/wyrd-desktop staging/
+    #   cp md.enesis.wyrd.desktop md.enesis.wyrd.metainfo.xml staging/
+    #   cp ../../crates/wyrd-desktop/icons/128x128.png staging/md.enesis.wyrd.png
     # then `flatpak-builder --repo repo builddir md.enesis.wyrd.yaml`.
-    # `type: dir` keeps the module source the exact binary CI attested,
+    # `type: dir` keeps the module source the exact binaries CI attested,
     # never a re-download.
     sources:
       - type: dir
         path: staging
     build-commands:
-      - install -D wyrd-host /app/bin/wyrd-host
+      - install -D wyrd-desktop /app/bin/wyrd-desktop
+      - install -D wyrd /app/bin/wyrd
+      - install -D md.enesis.wyrd.desktop /app/share/applications/md.enesis.wyrd.desktop
+      - install -D md.enesis.wyrd.metainfo.xml /app/share/metainfo/md.enesis.wyrd.metainfo.xml
+      - install -D md.enesis.wyrd.png /app/share/icons/hicolor/128x128/apps/md.enesis.wyrd.png

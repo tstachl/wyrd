@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wyrd
+Comment=Decentralized, append-only, content-addressed drive system
+Exec=wyrd-desktop
+Icon=md.enesis.wyrd
+Terminal=false
+Categories=Utility;FileTools;

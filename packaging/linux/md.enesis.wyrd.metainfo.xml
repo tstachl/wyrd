@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>md.enesis.wyrd</id>
+  <name>Wyrd</name>
+  <summary>Decentralized, append-only, content-addressed drive system</summary>
+  <description>
+    <p>Wyrd treats a storage drive as an append-only, content-addressed store: files split into hash-addressed chunks, drive states as roots into a Merkle tree, deletion as a state change rather than erasure.</p>
+  </description>
+  <launchable type="desktop-id">md.enesis.wyrd.desktop</launchable>
+  <provides>
+    <binary>wyrd-desktop</binary>
+  </provides>
+</component>

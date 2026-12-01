@@ -58,16 +58,23 @@
 #   7. Fetch the linux-x86_64 build-input tarball by its printed sha256 from
 #      any listed mirror into `dist/` under its canonical name and verify
 #      the hash matches. CI uploads with an ephemeral key, so the hash
-#      comparison is the trust anchor: never skip it.
+#      comparison is the trust anchor: never skip it. The tarball carries
+#      the `wyrd` CLI half of the Flatpak's staged desktop pair; the
+#      `wyrd-desktop` half builds per arch from the release tag (step 8).
 #   8. Build the Linux legs locally: `flatpak-builder --repo` from
-#      `packaging/linux/md.enesis.wyrd.yaml` against the verified tarball, then
+#      `packaging/linux/md.enesis.wyrd.yaml` against the staged desktop
+#      pair — the `wyrd-desktop` binary built per arch from the release
+#      tag plus the `wyrd` CLI unpacked from the verified tarball — then
 #      `flatpak build-bundle --gpg-sign <packaging key>` per arch, and
-#      verify each bundle by installing it in a clean container or VM. The
-#      bundle signature is the Linux half of the signed-artifact clause; a
-#      `.dmg` or `notarytool` run evidences nothing about Linux.
+#      verify each bundle by installing it in a clean container or VM
+#      and launching the desktop: the shell's CLI version check must
+#      pass and onboarding must render. The bundle signature is the
+#      Linux half of the signed-artifact clause; a `.dmg` or `notarytool`
+#      run evidences nothing about Linux.
 #      Run from `packaging/linux/`: the manifest's `type: dir` source is
-#      the relative `staging/` beside it, holding the staged `wyrd-host`
-#      binary per the manifest's preparation comment — not repo root.
+#      the relative `staging/` beside it, holding the staged desktop
+#      pair plus the desktop files per the manifest's preparation
+#      comment — not repo root.
 #   9. Human-path rehearsal, the acceptance test: on each shipped platform a
 #      person with no terminal and no prior knowledge of Wyrd follows the
 #      install-create-see-add-device path (create a drive, see it in the

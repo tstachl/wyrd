@@ -88,15 +88,17 @@ Right:
    `.asc` record lands on the odin Blossom server as backup.
 7. Build the installer legs from the `release.yaml` runbook: macOS
    `.dmg` per arch (stage `.app`, sign, verify, notarize, staple), then
-   the Flatpak bundles per arch from the verified tarball. Input is
+   the Flatpak bundles per arch from the staged desktop pair (the
+   `wyrd-desktop` binary built per arch from the release tag, the `wyrd`
+   CLI unpacked from the verified tarball). Input is
    pinned to the release tag in a detached worktree, never the working
    copy. Re-running over `dist/` needs the read-only hash-prefixed
    files deleted first. `--verify` needs system FUSE on macOS or the
    just-built binary dies in dyld (exit 134): environment gap, not a
    broken binary.
 8. Run the linux-aarch64 Flatpak bundle in a Linux guest (install the
-   bundle, `--version`, `init` + `sync status` on a scratch drive)
-   before publishing.
+   bundle, launch the desktop, confirm the shell's CLI version check
+   passes and onboarding renders) before publishing.
 9. `ngit release publish <version>` with `--blossom-server` (plus
    `--relay` as needed), as the app owner — `--signer control`
    here; the default identity is refused fail-closed with

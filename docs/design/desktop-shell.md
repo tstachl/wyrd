@@ -963,8 +963,9 @@ this note wins for architecture.
    is the desktop bundle identifier, not a placeholder (productName
    `Wyrd`, version `0.4.0`, all three in
    `crates/wyrd-desktop/tauri.conf.json`). There is no distinct
-   desktop id: the host Flatpak manifest
-   (`packaging/linux/md.enesis.wyrd.yaml`) shares the same app-id,
+   desktop id: the Linux Flatpak manifest
+   (`packaging/linux/md.enesis.wyrd.yaml`) ships the desktop
+   application under the same app-id,
    the appex nests as `md.enesis.wyrd.fileprovider`, and the group
    is a generic local placeholder, overridable at build and run time
    with `WYRD_APP_GROUP`; an Apple Team ID is a local deployment

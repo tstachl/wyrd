@@ -203,9 +203,32 @@ for TEST_FILE in bootstrap.rs vault_process.rs; do
     || die "cli tests: $TEST_FILE spawns owners without an isolated group"
 done
 pass "owner-bearing CLI tests isolate the App Group"
+FLATPAK="$ROOT/packaging/linux/md.enesis.wyrd.yaml"
 grep -F >/dev/null 'app-id: md.enesis.wyrd' \
-  "$ROOT/packaging/linux/md.enesis.wyrd.yaml" \
+  "$FLATPAK" \
   || die "linux manifest: app-id drifted"
+# The Linux leg ships the desktop application, not the headless host:
+# the command names the desktop binary, the version-matched CLI lands
+# beside it (the sibling the desktop's resolve_cli_bin falls back to),
+# and the sandbox grants the display sockets the window needs.
+grep -F >/dev/null 'command: wyrd-desktop' \
+  "$FLATPAK" \
+  || die "linux manifest: command is not the desktop application"
+grep -F >/dev/null 'install -D wyrd-desktop /app/bin/wyrd-desktop' \
+  "$FLATPAK" \
+  || die "linux manifest: desktop binary not installed"
+grep -F >/dev/null 'install -D wyrd /app/bin/wyrd' \
+  "$FLATPAK" \
+  || die "linux manifest: version-matched CLI not installed beside the desktop"
+if grep -F >/dev/null 'wyrd-host' "$FLATPAK"; then
+    die "linux manifest: still ships the headless host"
+fi
+grep -F >/dev/null -- '--socket=wayland' \
+  "$FLATPAK" \
+  || die "linux manifest: no Wayland socket for the desktop window"
+grep -F >/dev/null -- '--socket=fallback-x11' \
+  "$FLATPAK" \
+  || die "linux manifest: no X11 fallback socket for the desktop window"
 pass "bundle identifiers nest, build script agrees"
 
 # 4. The ad-hoc load refusal is recorded, not assumed: the README
