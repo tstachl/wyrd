@@ -10,7 +10,11 @@ import {
   baseDirFromIdentity,
   boundLabel,
   credentialModeFor,
+  describePolicyCounts,
   describeProvisionResult,
+  divergenceAttention,
+  divergenceBranchLabel,
+  divergenceVerdict,
   driveFactLine,
   driveNameValid,
   driveNeedsAttention,
@@ -28,6 +32,7 @@ import {
   normalizeDriveName,
   observedRegistrySummary,
   parseBoundInput,
+  policyRefusalNote,
   shouldAdvanceAfterProvision,
   shouldRereadAfterProvision,
   shouldAdvanceAfterRemoval,
@@ -592,4 +597,75 @@ test("the limits form mirrors the bounds table, never its own wording", async ()
   for (const bound of SETTING_BOUNDS) {
     expect(source).toContain(bound.description);
   }
+});
+
+test("divergence verdict needs a complete head picture, never a bare count", () => {
+  const heads = [
+    { id: "a1b2c3d4e5f6", epoch: 3, author: "deadbeef" },
+    { id: "f6e5d4c3b2a1", epoch: 3, author: "cafef00d" },
+  ];
+  // Two eligible heads on a complete picture is diverged, labelled by
+  // facts in the core's words — never @N, never a version number.
+  const diverged = divergenceVerdict({ eligible: 2, liveHeads: heads, pendingHeads: 0, unfetchableHeads: 0 });
+  expect(diverged.kind).toBe("diverged");
+  if (diverged.kind === "diverged") {
+    expect(diverged.branches.map((b) => b.label)).toEqual([
+      "epoch 3 author deadbeef snapshot a1b2c3d4",
+      "epoch 3 author cafef00d snapshot f6e5d4c3",
+    ]);
+    for (const branch of diverged.branches) {
+      expect(branch.label).not.toContain("@");
+    }
+  }
+  // Zero or one eligible head on a complete picture is observed
+  // non-divergence — never "converged", which claims more than shown.
+  expect(divergenceVerdict({ eligible: 0, liveHeads: [], pendingHeads: 0, unfetchableHeads: 0 }).kind).toBe(
+    "none-observed",
+  );
+  expect(divergenceVerdict({ eligible: 1, liveHeads: heads.slice(0, 1), pendingHeads: 0, unfetchableHeads: 0 }).kind).toBe(
+    "none-observed",
+  );
+  // Pending or unfetchable heads make no claim either way, even with
+  // two eligible heads already observed.
+  const pending = divergenceVerdict({ eligible: 2, liveHeads: heads, pendingHeads: 1, unfetchableHeads: 0 });
+  expect(pending.kind).toBe("incomplete");
+  const unfetchable = divergenceVerdict({ eligible: 0, liveHeads: [], pendingHeads: 0, unfetchableHeads: 2 });
+  expect(unfetchable.kind).toBe("incomplete");
+  // The label is exactly the core's shape: epoch, author, 8-hex snapshot.
+  expect(divergenceBranchLabel(7, "aa", "0123456789abcdef")).toBe("epoch 7 author aa snapshot 01234567");
+});
+
+test("divergence attention fires only for observed divergence", () => {
+  const heads = [{ id: "a1b2c3d4e5f6", epoch: 3, author: "deadbeef" }];
+  expect(divergenceAttention({ eligible: 1, liveHeads: heads, pendingHeads: 0, unfetchableHeads: 0 })).toEqual([]);
+  expect(divergenceAttention({ eligible: 0, liveHeads: [], pendingHeads: 1, unfetchableHeads: 0 })).toEqual([]);
+  expect(
+    divergenceAttention({
+      eligible: 2,
+      liveHeads: [...heads, { id: "f6e5d4c3b2a1", epoch: 3, author: "cafef00d" }],
+      pendingHeads: 0,
+      unfetchableHeads: 0,
+    }),
+  ).toEqual([
+    "This drive has diverged: more than one eligible head. Each branch below names its author.",
+  ]);
+});
+
+test("policy outcomes name kept and released counts, never predictions", () => {
+  expect(describePolicyCounts("pin", [5, 2, 1, 1])).toBe(
+    "Kept 5 chunks (2 already kept) across 1 files, 1 dirs.",
+  );
+  expect(describePolicyCounts("unpin", [5, 2, 1, 1])).toBe(
+    "Released 5 chunks (2 already released) across 1 files, 1 dirs.",
+  );
+  const evicted = describePolicyCounts("evict", [5, 2, 1, 1]);
+  expect(evicted).toContain("Released 5 local chunks (2 already remote)");
+  expect(evicted).toContain("Nothing was deleted.");
+});
+
+test("only PinnedPresent carries a storage meaning; other codes ride their own message", () => {
+  expect(policyRefusalNote("PinnedPresent")).toContain("Unpin first");
+  expect(policyRefusalNote("PinnedPresent")).toContain("nothing changed");
+  expect(policyRefusalNote("NotFound")).toBeNull();
+  expect(policyRefusalNote("anything-else")).toBeNull();
 });

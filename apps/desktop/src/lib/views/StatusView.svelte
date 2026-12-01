@@ -11,6 +11,8 @@
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Collapsible from "$lib/components/ui/collapsible/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
+  import * as Field from "$lib/components/ui/field/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Spinner } from "$lib/components/ui/spinner/index.js";
   import { cn } from "$lib/utils.js";
@@ -18,14 +20,22 @@
   import PageHeader from "$lib/components/page-header.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import type { OwnerAvailability, Stamped, StatusSnapshot } from "$lib/state/presentation.svelte.js";
+  import type { IpcResult } from "$lib/ipc/types.js";
+  import type { PolicyCounts } from "$lib/ipc/operations.js";
+  import type { Served, WirePolicyStatus } from "$lib/ipc/results.js";
   import {
+    describePolicyCounts,
+    divergenceAttention,
+    divergenceVerdict,
     formatPublicationAge,
     formatRetentionLine,
     freshnessLabel,
     isFirstRun,
+    policyRefusalNote,
     shortId,
     statusAttention,
     statusSummaryLine,
+    type DivergenceInput,
     type StatusFacts,
   } from "./format.js";
   import ObservedNote from "./ObservedNote.svelte";
@@ -43,9 +53,13 @@
     error: string | null;
     transportNotice: string | null;
     onRefresh: () => void;
+    onPolicyPin: (path: string) => Promise<IpcResult<PolicyCounts>>;
+    onPolicyUnpin: (path: string) => Promise<IpcResult<PolicyCounts>>;
+    onPolicyEvict: (path: string) => Promise<IpcResult<PolicyCounts>>;
+    onPolicyStatus: (path: string) => Promise<IpcResult<Served<WirePolicyStatus>>>;
   }
 
-  let { snapshot, availability, pending, error, transportNotice, onRefresh }: Props = $props();
+  let { snapshot, availability, pending, error, transportNotice, onRefresh, onPolicyPin, onPolicyUnpin, onPolicyEvict, onPolicyStatus }: Props = $props();
 
   /** Technical detail (R-D6): protocol terms live behind this. Closed by default. */
   let showTechnical = $state(false);
@@ -81,7 +95,91 @@
     retention: status?.observe.retention,
   });
   const summary = $derived(statusSummaryLine(facts));
-  const attention = $derived(statusAttention(facts));
+  const divergenceInput = $derived<DivergenceInput>({
+    eligible: status?.observe.head_classes.eligible ?? 0,
+    liveHeads: status?.observe.live_heads ?? [],
+    pendingHeads: status?.observe.convergence.pending_heads ?? 0,
+    unfetchableHeads: status?.observe.convergence.unfetchable_heads ?? 0,
+  });
+  const divergence = $derived(divergenceVerdict(divergenceInput));
+  const attention = $derived([...statusAttention(facts), ...divergenceAttention(divergenceInput)]);
+
+  // Device storage: one bounded path surface over the owner's
+  // policy executor. Nothing renders optimistically — every number
+  // below is a terminal answer, and every pin/unpin/evict success
+  // re-reads status before rendering. Refusals (including
+  // PinnedPresent) render with their code, never as a generic
+  // failure.
+  let policyPath = $state("");
+  let policyWorking = $state(false);
+  let policyError = $state<string | null>(null);
+  let policyOutcome = $state<string | null>(null);
+  let policyRead = $state<Served<WirePolicyStatus> | null>(null);
+  let evictArmed = $state(false);
+
+  const policyPathClean = $derived(policyPath.trim());
+
+  function policyFailure(error: { kind: string; code?: string; message?: string; detail?: string }): string {
+    if (error.kind === "refused") {
+      const note = policyRefusalNote(error.code ?? "");
+      const base = `Refused (${error.code ?? "unknown"}): ${error.message ?? "no detail"}.`;
+      return note === null ? base : `${base} ${note}`;
+    }
+    if (error.kind === "unavailable") return `The drive is not answering: ${error.detail ?? "no detail"}.`;
+    if (error.kind === "unconfirmed") return "No terminal answer — the outcome is unknown. Nothing is shown as done.";
+    return `Incompatible owner: ${error.detail ?? "no detail"}.`;
+  }
+
+  async function checkPolicy(): Promise<void> {
+    if (policyWorking) return;
+    policyWorking = true;
+    policyError = null;
+    try {
+      const result = await onPolicyStatus(policyPathClean);
+      if (result.ok) {
+        policyRead = result.value;
+        policyOutcome = null;
+      } else {
+        policyError = policyFailure(result.error);
+      }
+    } catch (failure: unknown) {
+      policyError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      policyWorking = false;
+    }
+  }
+
+  async function runPolicyOp(
+    op: "pin" | "unpin" | "evict",
+    call: (path: string) => Promise<IpcResult<PolicyCounts>>,
+  ): Promise<void> {
+    if (policyWorking) return;
+    policyWorking = true;
+    policyError = null;
+    policyOutcome = null;
+    evictArmed = false;
+    try {
+      const result = await call(policyPathClean);
+      if (result.ok) {
+        policyOutcome = describePolicyCounts(op, result.value);
+        // Success re-reads before rendering: the counts above are
+        // the terminal answer, and the table below is the fresh
+        // read — never the pre-operation picture.
+        const reread = await onPolicyStatus(policyPathClean);
+        if (reread.ok) {
+          policyRead = reread.value;
+        } else {
+          policyError = policyFailure(reread.error);
+        }
+      } else {
+        policyError = policyFailure(result.error);
+      }
+    } catch (failure: unknown) {
+      policyError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      policyWorking = false;
+    }
+  }
   const firstRun = $derived(isFirstRun(facts));
   const freshnessTone = $derived(
     cn(
@@ -188,6 +286,7 @@
         </p>
         <p>
           To share it, create an invitation on this device and use it to join from the other device.
+          Open Settings for this drive, then Share this drive.
         </p>
       </Card.Content>
     </Card.Root>
@@ -212,6 +311,68 @@
               <span class="font-mono tabular-nums">{status.observe.peers.length}</span>
             </DetailRow>
           </dl>
+        </Card.Content>
+      </Card.Root>
+
+      <Card.Root>
+        <Card.Header>
+          <Card.Title class="flex items-center gap-1.5">
+            Divergence
+            <InfoHint label="About divergence">
+              <p>
+                Whether this drive has more than one eligible head. More than one means the
+                drive has diverged — never a claim about which branch is current.
+              </p>
+            </InfoHint>
+          </Card.Title>
+          <Card.Description>
+            {#if divergence.kind === "diverged"}
+              <Badge variant="destructive">Diverged</Badge>
+            {:else if divergence.kind === "incomplete"}
+              <Badge variant="outline">Incomplete — no claim</Badge>
+            {:else}
+              <Badge variant="outline">No divergence observed</Badge>
+            {/if}
+          </Card.Description>
+        </Card.Header>
+        <Card.Content class="flex flex-col gap-2 text-sm leading-relaxed">
+          {#if divergence.kind === "diverged"}
+            <p>
+              This drive has diverged ({status.observe.head_classes.eligible} eligible heads).
+              Each branch below names the device that authored it.
+            </p>
+            {#if divergence.branches.length > 0}
+              <ul class="flex flex-col gap-1">
+                {#each divergence.branches as branch (branch.snapshot)}
+                  <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="text-muted-foreground">
+                Branches not observed — the count arrived without rows. Refresh to re-read.
+              </p>
+            {/if}
+            <p class="text-muted-foreground">
+              What differs is not compared in this view — the on-demand comparison refreshes
+              against the live heads with its own inspection budget.
+            </p>
+          {:else if divergence.kind === "incomplete"}
+            <p>
+              Head status is incomplete: {divergenceInput.pendingHeads} pending,
+              {divergenceInput.unfetchableHeads} unfetchable. No divergence claim is made
+              until every head is fetched.
+            </p>
+            {#if divergence.branches.length > 0}
+              <p class="text-muted-foreground">Observed so far:</p>
+              <ul class="flex flex-col gap-1">
+                {#each divergence.branches as branch (branch.snapshot)}
+                  <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
+                {/each}
+              </ul>
+            {/if}
+          {:else}
+            <p>No divergence observed (zero or one eligible head).</p>
+          {/if}
         </Card.Content>
       </Card.Root>
 
@@ -286,6 +447,165 @@
           </Card.Content>
         </Card.Root>
       </div>
+
+      <Card.Root>
+        <Card.Header>
+          <Card.Title class="flex items-center gap-1.5">
+            Kept on this device
+            <InfoHint label="About device storage">
+              <p>
+                What this device keeps locally for one path. Keeping holds bytes here; releasing
+                returns them to remote-only. Releasing never deletes drive data and never removes
+                anything remotely — only this device's copy.
+              </p>
+            </InfoHint>
+          </Card.Title>
+          <Card.Description>
+            One path at a time. Every number below is the owner's terminal answer, never a
+            prediction.
+          </Card.Description>
+        </Card.Header>
+        <Card.Content class="flex flex-col gap-3">
+          <Field.Field>
+            <Field.Label for="storage-path">Path</Field.Label>
+            <span class="flex items-center gap-2">
+              <Input
+                id="storage-path"
+                class="font-mono"
+                autocomplete="off"
+                spellcheck={false}
+                disabled={pending || policyWorking}
+                placeholder="notes.txt — empty means the drive root"
+                bind:value={policyPath}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending || policyWorking}
+                onclick={() => void checkPolicy()}
+              >
+                {#if policyWorking}
+                  <Spinner data-icon="inline-start" />
+                  Reading…
+                {:else}
+                  Check
+                {/if}
+              </Button>
+            </span>
+            <Field.Description>
+              Relative to the drive root. Checking reads status; it changes nothing.
+            </Field.Description>
+          </Field.Field>
+
+          {#if policyRead !== null}
+            {@const read = policyRead[0]}
+            <dl>
+              <DetailRow label="Walk coverage">
+                {#if read.complete}
+                  <span class="text-sm">{read.files.length} files, {read.dirs} dirs walked.</span>
+                {:else}
+                  <span class="text-sm">
+                    Prefix, not the whole: {read.files.length} files shown of a larger walk —
+                    narrow the path or accept this as partial.
+                  </span>
+                {/if}
+              </DetailRow>
+              {#if read.conflicts.length > 0}
+                <DetailRow label="Skipped conflicts">
+                  <span class="font-mono text-xs break-all tabular-nums">{read.conflicts.join(", ")}</span>
+                </DetailRow>
+              {/if}
+            </dl>
+            {#if read.files.length > 0}
+              <ul class="flex flex-col gap-1">
+                {#each read.files.slice(0, 8) as row (row.path)}
+                  <li class="flex items-baseline justify-between gap-2 font-mono text-xs tabular-nums">
+                    <span class="truncate">{row.path}</span>
+                    <span class="shrink-0 text-muted-foreground">{row.policy} · {row.presence}</span>
+                  </li>
+                {/each}
+              </ul>
+              {#if read.files.length > 8}
+                <p class="text-xs text-muted-foreground">
+                  …and {read.files.length - 8} more — narrow the path to see them.
+                </p>
+              {/if}
+            {:else}
+              <p class="text-sm text-muted-foreground">No reachable files under this path.</p>
+            {/if}
+          {/if}
+
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || policyWorking}
+              onclick={() => void runPolicyOp("pin", onPolicyPin)}
+            >
+              Keep here
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || policyWorking}
+              onclick={() => void runPolicyOp("unpin", onPolicyUnpin)}
+            >
+              Stop keeping
+            </Button>
+            {#if !evictArmed}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending || policyWorking}
+                onclick={() => {
+                  evictArmed = true;
+                }}
+              >
+                Release copy…
+              </Button>
+            {:else}
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={pending || policyWorking}
+                onclick={() => void runPolicyOp("evict", onPolicyEvict)}
+              >
+                {#if policyWorking}
+                  <Spinner data-icon="inline-start" />
+                  Releasing…
+                {:else}
+                  Release this device's copy
+                {/if}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending || policyWorking}
+                onclick={() => {
+                  evictArmed = false;
+                }}
+              >
+                Cancel
+              </Button>
+            {/if}
+          </div>
+          {#if evictArmed}
+            <p class="text-sm leading-relaxed text-muted-foreground">
+              Releasing frees this device's bytes only. The drive's data stays replicated
+              elsewhere; nothing is deleted and nothing remote is removed.
+            </p>
+          {/if}
+
+          {#if policyOutcome !== null}
+            <p class="text-sm leading-relaxed">{policyOutcome}</p>
+          {/if}
+          {#if policyError !== null}
+            <Alert.Root variant="destructive">
+              <p>{policyError}</p>
+            </Alert.Root>
+          {/if}
+        </Card.Content>
+      </Card.Root>
     </div>
   {/if}
 

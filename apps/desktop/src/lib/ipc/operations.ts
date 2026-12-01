@@ -41,6 +41,7 @@ import type {
   WireMutationOutcome,
   WireNode,
   WireParentToken,
+  WirePolicyStatus,
   WireSyncStatus,
 } from "./results.js";
 
@@ -94,6 +95,44 @@ export function reconcileLookup(
   path: string,
 ): Promise<IpcResult<Served<WireNode> | null>> {
   return invokeCommand<Served<WireNode> | null>("reconcile_lookup", { driveDir, path });
+}
+
+export type PolicyCounts = [number, number, number, number];
+
+/**
+ * Promise retention for every chunk under a path. A
+ * policy-executor operation, not the mutation queue — it never
+ * authors drive content, only what this device keeps.
+ */
+export function policyPin(driveDir: string, path: string): Promise<IpcResult<PolicyCounts>> {
+  return invokeCommand<PolicyCounts>("policy_pin", { driveDir, path });
+}
+
+/** Release the retention promise for every pinned chunk under a path. */
+export function policyUnpin(driveDir: string, path: string): Promise<IpcResult<PolicyCounts>> {
+  return invokeCommand<PolicyCounts>("policy_unpin", { driveDir, path });
+}
+
+/**
+ * Return unpinned content under a path to remote-only. Local
+ * availability only — never deletion, never remote removal. A
+ * pinned subtree refuses with `PinnedPresent` before committing
+ * anything; that refusal arrives verbatim.
+ */
+export function policyEvict(driveDir: string, path: string): Promise<IpcResult<PolicyCounts>> {
+  return invokeCommand<PolicyCounts>("policy_evict", { driveDir, path });
+}
+
+/**
+ * One on-demand policy status read. `complete: false` is a prefix,
+ * never the whole — narrow the path or accept the aggregate as
+ * partial.
+ */
+export function policyStatus(
+  driveDir: string,
+  path: string,
+): Promise<IpcResult<Served<WirePolicyStatus>>> {
+  return invokeCommand<Served<WirePolicyStatus>>("policy_status", { driveDir, path });
 }
 
 /**
@@ -250,6 +289,45 @@ export interface ProvisionLeaveArgs {
   acknowledged: boolean;
 }
 
+/** Shared credential reference for the sharing commands: paths, never contents; one backend per drive. */
+export interface SharingCredentials {
+  driveDir: string;
+  /** Credential path, never contents. Required with the file backend; refused beside a store reference. */
+  identityFile?: string;
+  /** Credential path, never contents. Required with the file backend; refused beside a store reference. */
+  passphraseFile?: string;
+  /** Credential backend selector: absent or `"file"` reads files; `"os-store"` resolves the drive through the OS credential store. */
+  credentialBackend?: string;
+  /** OS credential-store account naming the drive's item. Required exactly where the backend is `"os-store"`. */
+  credentialAccount?: string;
+}
+
+/** Invite one device through the installed CLI (`member invite`). */
+export interface ProvisionInviteArgs extends SharingCredentials {
+  /** Device id to admit, 64 hex characters (the pairing material's `device` line). Public, never a secret. */
+  device: string;
+  /** Registered encryption key, 64 hex characters (the pairing material's `encryption-key` line). Public, never a secret. */
+  encryptionKey: string;
+  /** Where to write the sealed invitation file. Refused where the file already exists. */
+  out: string;
+  /** Admit as a reader instead of a full member. */
+  reader: boolean;
+}
+
+/** Reissue one device's sealed invitation through the installed CLI (`member reissue`). Authors nothing new. */
+export interface ProvisionReissueArgs extends SharingCredentials {
+  /** Device whose invitation to reissue, 64 hex characters. Public, never a secret. */
+  device: string;
+  /** Where to write the sealed invitation file. Refused where the file already exists. */
+  out: string;
+}
+
+/** Export this device's pairing material through the installed CLI (`device pairing-request`). */
+export interface PairingExportArgs extends SharingCredentials {
+  /** Where to write the pairing material file (two public lines). Refused where the file already exists. */
+  out: string;
+}
+
 /** Remove one drive's local data through the installed CLI. */
 export interface ProvisionDeleteArgs {
   driveDir: string;
@@ -315,6 +393,32 @@ export function provisionJoin(args: ProvisionJoinArgs): Promise<ProvisionReport>
  */
 export function provisionLeave(args: ProvisionLeaveArgs): Promise<ProvisionReport> {
   return invokeValue<ProvisionReport>("provision_leave", { args });
+}
+
+/**
+ * Invite one device through the installed CLI (`member invite`), then re-observe.
+ * `device` and `encryptionKey` are the pairing material's public lines;
+ * `out` refuses where the file already exists.
+ */
+export function provisionInvite(args: ProvisionInviteArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_invite", { args });
+}
+
+/**
+ * Reissue one device's sealed invitation through the installed CLI
+ * (`member reissue`), then re-observe. Authors nothing new.
+ */
+export function provisionReissue(args: ProvisionReissueArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_reissue", { args });
+}
+
+/**
+ * Export this device's pairing material through the installed CLI
+ * (`device pairing-request`), then re-observe (unchanged by design).
+ * The file holds two public lines and travels out-of-band to the owner.
+ */
+export function pairingExport(args: PairingExportArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("pairing_export", { args });
 }
 
 /**

@@ -129,3 +129,54 @@ test("the empty state keeps the original visual rhythm", () => {
   expect(view).toContain("bg-card/50 px-6 py-14");
   expect(view).toContain('<Empty.Media variant="icon" class="size-10">');
 });
+
+test("divergence renders as observed state, never a health verdict", () => {
+  // The card exists with its dimension name and the three states.
+  expect(view).toContain("Divergence");
+  expect(view).toContain("No divergence observed");
+  expect(view).toContain("Incomplete — no claim");
+  expect(view).toContain("Diverged</Badge>");
+  // No convergence claim: the glance layer already refuses a green
+  // verdict, and the divergence card must not smuggle one back.
+  expect(flat).not.toMatch(/>\s*Converged\s*</);
+  // Branch rows name facts in the core's shape, never @N numbering.
+  expect(view).toContain("{branch.label}");
+  expect(view).not.toContain("@N");
+  // What-differs is explicitly not compared here; the incomplete
+  // picture makes no claim.
+  expect(view).toContain("not compared in this view");
+  expect(view).toContain("No divergence claim is made");
+  // A diverged count without rows names the gap instead of an
+  // empty list.
+  expect(view).toContain("Branches not observed");
+  // The card reads from the terminal observe answer only.
+  expect(view).toContain("observe.head_classes.eligible");
+  expect(view).toContain("observe.live_heads");
+  expect(view).toContain("observe.convergence.pending_heads");
+});
+
+test("device storage is one bounded path, never a policy manager", () => {
+  expect(view).toContain("Kept on this device");
+  expect(view).toContain("One path at a time.");
+  expect(view).toContain("terminal answer, never a");
+  // The three operations keep, release, and release-remote-only —
+  // never delete, never remote removal.
+  expect(view).toContain("Keep here");
+  expect(view).toContain("Stop keeping");
+  expect(view).toContain("Release copy…");
+  expect(view).toContain("Release this device's copy");
+  expect(view).toContain("never deletes drive data");
+  // Eviction is a deliberate two-step with its meaning attached.
+  expect(view).toContain("evictArmed");
+  expect(view).toContain("Releasing frees this device's bytes only.");
+  // Incomplete walks read as partial, with the narrowing pointer.
+  expect(view).toContain("Prefix, not the whole");
+  expect(view).toContain("narrow the path");
+  // Rows cap at eight with an overflow line, never an unbounded list.
+  expect(view).toContain("read.files.slice(0, 8)");
+  expect(view).toContain("narrow the path to see them");
+  // Outcomes render terminal answers: counts plus the fresh re-read.
+  expect(view).toContain("policyOutcome = describePolicyCounts(op, result.value)");
+  expect(view).toContain("{policyOutcome}");
+  expect(view).toContain("{policyError}");
+});

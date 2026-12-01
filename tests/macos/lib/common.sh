@@ -96,6 +96,14 @@ on run argv
                 click d
                 return true
               end if
+              try
+                repeat with e in (UI elements of d)
+                  if (role of e as text) is wanted and (name of e as text) contains target then
+                    click e
+                    return true
+                  end if
+                end repeat
+              end try
             end repeat
           end try
         end repeat
@@ -138,6 +146,15 @@ on run argv
                   return value of d as text
                 end try
               end if
+              try
+                repeat with e in (UI elements of d)
+                  if (name of e as text) contains target then
+                    try
+                      return value of e as text
+                    end try
+                  end if
+                end repeat
+              end try
             end repeat
           end try
         end repeat
@@ -187,6 +204,16 @@ on run argv
                   return true
                 end try
               end if
+              try
+                repeat with e in (UI elements of d)
+                  if (name of e as text) contains target then
+                    try
+                      set value of e to val
+                      return true
+                    end try
+                  end if
+                end repeat
+              end try
             end repeat
           end try
         end repeat
@@ -238,6 +265,17 @@ on run argv
                   return true
                 end try
               end if
+              try
+                repeat with e in (UI elements of d)
+                  if (name of e as text) contains target then
+                    try
+                      click e
+                      keystroke val
+                      return true
+                    end try
+                  end if
+                end repeat
+              end try
             end repeat
           end try
         end repeat

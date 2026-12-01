@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
 use wyrd_owner_client::{
     WireAttr, WireDiagnosticLevel, WireDirEntry, WireFreshness, WireLiveness, WireMutationKind,
-    WireMutationOutcome, WireNode, WireParentToken, WireSyncStatus,
+    WireMutationOutcome, WireNode, WireParentToken, WirePolicyStatus, WireSyncStatus,
 };
 use wyrd_settings::SparseUpdate;
 
@@ -53,6 +53,7 @@ mod delete;
 mod membership;
 mod onboarding;
 mod provision;
+mod sharing;
 mod unlock;
 
 pub use delete::{provision_delete, ProvisionDeleteArgs};
@@ -69,6 +70,10 @@ pub use provision::{
     provision_service_enable, provision_service_start, ProvisionCreateArgs, ProvisionJoinArgs,
     ProvisionReconfigureArgs, ProvisionServiceDisableArgs, ProvisionServiceEnableArgs,
     ProvisionServiceStartArgs,
+};
+pub use sharing::{
+    pairing_export, provision_invite, provision_reissue, PairingExportArgs, ProvisionInviteArgs,
+    ProvisionReissueArgs, SharingCredentials,
 };
 pub use unlock::{drive_lock, drive_unlock, DriveLockArgs, DriveUnlockArgs};
 
@@ -262,6 +267,65 @@ pub async fn reconcile_lookup<R: Runtime>(
 ) -> Result<Option<(WireNode, u64, u64)>, BackendError> {
     exchange(app, "reconcile_lookup", drive_dir, move |backend| {
         backend.reconcile_lookup(&path)
+    })
+    .await
+}
+
+/// Promise retention for every chunk under a path: `(pinned,
+/// already_pinned, files, dirs)`. A policy-executor operation, not
+/// the mutation queue.
+#[tauri::command]
+pub async fn policy_pin<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    path: String,
+) -> Result<(u64, u64, u64, u64), BackendError> {
+    exchange(app, "policy_pin", drive_dir, move |backend| {
+        backend.policy_pin(&path)
+    })
+    .await
+}
+
+/// Release the retention promise for every pinned chunk under a
+/// path: `(released, already_unpinned, files, dirs)`.
+#[tauri::command]
+pub async fn policy_unpin<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    path: String,
+) -> Result<(u64, u64, u64, u64), BackendError> {
+    exchange(app, "policy_unpin", drive_dir, move |backend| {
+        backend.policy_unpin(&path)
+    })
+    .await
+}
+
+/// Return unpinned content under a path to `REMOTE_ONLY`: local
+/// availability only, never deletion. A pinned subtree refuses
+/// with `PinnedPresent` before committing anything.
+#[tauri::command]
+pub async fn policy_evict<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    path: String,
+) -> Result<(u64, u64, u64, u64), BackendError> {
+    exchange(app, "policy_evict", drive_dir, move |backend| {
+        backend.policy_evict(&path)
+    })
+    .await
+}
+
+/// One on-demand policy status read: reachable rows plus walk
+/// coverage, with serving generation and durable revision.
+/// `complete: false` is a prefix, never the whole.
+#[tauri::command]
+pub async fn policy_status<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    path: String,
+) -> Result<(WirePolicyStatus, u64, u64), BackendError> {
+    exchange(app, "policy_status", drive_dir, move |backend| {
+        backend.policy_status(&path)
     })
     .await
 }
@@ -634,6 +698,10 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         capture_parent,
         submit,
         reconcile_lookup,
+        policy_pin,
+        policy_unpin,
+        policy_evict,
+        policy_status,
         reconnect,
         diagnostics_level,
         diagnostics_set,
@@ -649,6 +717,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         provision::provision_join,
         delete::provision_delete,
         membership::provision_leave,
+        sharing::provision_invite,
+        sharing::provision_reissue,
+        sharing::pairing_export,
         provision::provision_reconfigure,
         provision::provision_service_start,
         provision::provision_service_enable,
@@ -668,7 +739,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
 mod tests {
     use super::*;
     use wyrd_owner_client::{
-        WireError, WireErrorCode, WireFileIdentity, WireFreshnessState, WireKind,
+        WireError, WireErrorCode, WireFileIdentity, WireFreshnessState, WireKind, WirePolicyRow,
+        WirePolicyStatus, WirePresence, WireRetentionPolicy,
     };
 
     /// Every result shape the commands return, serialized once: the
@@ -710,6 +782,26 @@ mod tests {
         assert_eq!(
             serde_json::to_value((&entries, 3u64, 7u64)).unwrap()[0],
             serde_json::json!([{"name": "notes.txt", "node": {"File": {"size": 11, "executable": false, "chunks": ["9be2"], "identity": "ab".repeat(32)}}}])
+        );
+
+        // Policy status rides the same tuple envelope: rows plus
+        // walk coverage, then generation and revision. Bare
+        // uppercase policy/presence strings, `complete: false` as a
+        // prefix marker.
+        let policy = WirePolicyStatus {
+            files: vec![WirePolicyRow {
+                path: "notes.txt".to_string(),
+                policy: WireRetentionPolicy::Pinned,
+                presence: WirePresence::Present,
+            }],
+            conflicts: vec!["duel.txt".to_string()],
+            dirs: 2,
+            symlinks_skipped: 1,
+            complete: false,
+        };
+        assert_eq!(
+            serde_json::to_value((&policy, 3u64, 7u64)).unwrap(),
+            serde_json::json!([{"files": [{"path": "notes.txt", "policy": "PINNED", "presence": "PRESENT"}], "conflicts": ["duel.txt"], "dirs": 2, "symlinks_skipped": 1, "complete": false}, 3, 7])
         );
 
         let bytes = vec![104u8, 105u8];
