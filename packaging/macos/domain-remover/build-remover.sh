@@ -96,6 +96,9 @@ codesign --force --sign "$SIGN_IDENTITY" \
     echo "  security find-identity -v -p codesigning" >&2
     exit 1
 }
+# The error capture is only evidence on failure: a successful build
+# leaves no litter in the build directory.
+rm -f "$OUT/codesign.err"
 
 echo "built $HELPER"
 codesign -dv "$HELPER" 2>&1 | sed -n '1,4p'

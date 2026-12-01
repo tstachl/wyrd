@@ -73,8 +73,10 @@ match 'REMOVE_DOMAINS=0' "$UNINSTALL_CODE" \
   || die "domains must be kept by default"
 match 'domains left in place' "$UNINSTALL_CODE" \
   || die "a partial uninstall must say so"
-match '"$OUT/WyrdDomainRemover" --all' "$UNINSTALL_CODE" \
-  || die "the uninstall must call the helper with --all"
+match '"$STAGED" --all' "$UNINSTALL_CODE" \
+  || die "the uninstall must call the staged helper with --all"
+match 'cp "$OUT/WyrdDomainRemover" "$STAGED"' "$UNINSTALL_CODE" \
+  || die "the helper must be staged inside the app bundle before it runs"
 match 'TeamIdentifier' "$UNINSTALL_CODE" \
   || die "helper and app signing teams must be checked"
 match 'APP_TEAM" = "not set' "$UNINSTALL_CODE" \
@@ -99,6 +101,12 @@ match 'failures > 0' "$REMOVER_CODE" \
   || die "a counted failure must block a clean reset"
 match 'APPLE_IDENTITY' "$(code "$BUILDER")" \
   || die "the builder must use the SecretSpec signing identity"
+match 'rm -f -- "$STAGED"' "$UNINSTALL_CODE" \
+  || die "the staged helper copy must be removed after the run"
+match 'refusing to overwrite pre-existing' "$UNINSTALL_CODE" \
+  || die "staging must refuse to overwrite a pre-existing helper copy"
+match 'rm -f "$OUT/codesign.err"' "$(code "$BUILDER")" \
+  || die "a successful build must leave no error capture behind"
 pass "domain removal is supervised, re-read and fails closed"
 
 match 'NSFileProviderManager.remove' "$REMOVER_CODE" \

@@ -222,12 +222,19 @@ done
 # nor removed. Skip them with an explicit warning instead of aborting:
 # aborting would leave a half-uninstalled host with no way forward
 # short of reinstalling first. The final summary repeats the warning.
+# The skip covers dry runs too, so a dry run never promises what
+# --confirm would refuse to do.
 DOMAINS_SKIPPED=0
-if [ "$REMOVE_DOMAINS" -eq 1 ] && [ -z "$APP" ] && [ "$DRY_RUN" -eq 0 ]; then
-    echo "warning: no app bundle found; domains can be neither verified nor removed." >&2
-    echo "warning: reinstall the app and re-run with --remove-domains for a full reset." >&2
-    REMOVE_DOMAINS=0
+STAGED=""
+if [ "$REMOVE_DOMAINS" -eq 1 ] && [ -z "$APP" ]; then
     DOMAINS_SKIPPED=1
+    REMOVE_DOMAINS=0
+    if [ "$DRY_RUN" -eq 0 ]; then
+        echo "warning: no app bundle found; domains can be neither verified nor removed." >&2
+        echo "warning: reinstall the app and re-run with --remove-domains for a full reset." >&2
+    else
+        echo "would skip domain verification/removal: no app bundle found"
+    fi
 fi
 # This is deliberately opt-in. The helper refuses to remove fewer than
 # every domain of the provider, so a stale subset can never wedge Finder.
@@ -235,7 +242,10 @@ if [ "$REMOVE_DOMAINS" -eq 1 ]; then
     say "remove every File Provider domain for $APPEX_ID"
     if [ "$DRY_RUN" -eq 0 ]; then
         OUT=$(mktemp -d "${TMPDIR:-/tmp}/wyrd-domain-remover.XXXXXX")
-        trap 'rm -rf -- "$OUT"' EXIT INT TERM
+        # The staged copy lives past the temp dir: a signal during the
+        # staged run must remove both, or a helper is left behind in
+        # an installed bundle.
+        trap 'rm -rf -- "$OUT"; [ -n "${STAGED:-}" ] && rm -f -- "$STAGED"' EXIT INT TERM
         "$HERE/domain-remover/build-remover.sh" "$OUT" >/dev/null
         # File Provider domains belong to a signed app identity. A helper
         # from a different team sees no domains and would report a false
@@ -261,6 +271,11 @@ if [ "$REMOVE_DOMAINS" -eq 1 ]; then
             exit 1
         fi
         STAGED="$APP/Contents/MacOS/WyrdDomainRemover"
+        if [ -e "$STAGED" ]; then
+            echo "error: refusing to overwrite pre-existing $STAGED." >&2
+            echo "remove it by hand if no WyrdDomainRemover run is in flight, then retry." >&2
+            exit 1
+        fi
         cp "$OUT/WyrdDomainRemover" "$STAGED"
         if "$STAGED" --all; then
             rm -f "$STAGED"
@@ -271,7 +286,9 @@ if [ "$REMOVE_DOMAINS" -eq 1 ]; then
         fi
     fi
 else
-    echo "note: domains left in place; pass --remove-domains for a full reset"
+    if [ "$DOMAINS_SKIPPED" -eq 0 ]; then
+        echo "note: domains left in place; pass --remove-domains for a full reset"
+    fi
 fi
 
 # --- plugin registration -----------------------------------------------
