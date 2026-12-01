@@ -34,6 +34,10 @@ packaging/macos/domain-registrar/build/
 # Contents/PlugIns by `bundle.macOS.files`; local only, rebuilt always)
 packaging/macos/stage/
 
+# Linux CLI sidecar staging (`packaging/linux/stage-cli.sh` output,
+# resolved by `bundle.externalBin`; local only, rebuilt always)
+crates/wyrd-desktop/binaries/
+
 # Repo packers (scratch files for review workflows)
 repomix*
 
