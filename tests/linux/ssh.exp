@@ -1,9 +1,8 @@
 # Expect companion to ssh.sh: run a local script in the guest, exit with
-# its status. Args: <ip> <password> <script> <envoy>. Separate file (not
-# `expect -c`) so neither bash nor Tcl mangles the guest bytes: the
-# script content passes through `send` verbatim.
-# Args: <ip> <script> <envoy>. The password travels in
+# its status. Args: <ip> <script> <envoy>. The password travels in
 # WYRD_SSH_PASSWORD, not argv, so it never appears in host `ps`.
+# Separate file (not `expect -c`) so neither bash nor Tcl mangles the
+# guest bytes: the script content passes through `send` verbatim.
 set timeout 300
 set ip [lindex $argv 0]
 set scriptfile [lindex $argv 1]
