@@ -341,11 +341,17 @@
               This drive has diverged ({status.observe.head_classes.eligible} eligible heads).
               Each branch below names the device that authored it.
             </p>
-            <ul class="flex flex-col gap-1">
-              {#each divergence.branches as branch (branch.snapshot)}
-                <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
-              {/each}
-            </ul>
+            {#if divergence.branches.length > 0}
+              <ul class="flex flex-col gap-1">
+                {#each divergence.branches as branch (branch.snapshot)}
+                  <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="text-muted-foreground">
+                Branches not observed — the count arrived without rows. Refresh to re-read.
+              </p>
+            {/if}
             <p class="text-muted-foreground">
               What differs is not compared in this view — the on-demand comparison refreshes
               against the live heads with its own inspection budget.

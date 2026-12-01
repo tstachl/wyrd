@@ -416,9 +416,7 @@ fn validate_public_hex(field: &str, value: &str) -> Result<(), String> {
 /// overwrite silently — so the adapter refuses first, uniformly.
 fn claim_out_path(out: &std::path::Path) -> Result<(), String> {
     if out.exists() {
-        return Err(
-            "invitation destination already exists; remove it or choose another path".to_string(),
-        );
+        return Err("destination already exists; remove it or choose another path".to_string());
     }
     Ok(())
 }

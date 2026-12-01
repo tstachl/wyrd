@@ -146,6 +146,9 @@ test("divergence renders as observed state, never a health verdict", () => {
   // picture makes no claim.
   expect(view).toContain("not compared in this view");
   expect(view).toContain("No divergence claim is made");
+  // A diverged count without rows names the gap instead of an
+  // empty list.
+  expect(view).toContain("Branches not observed");
   // The card reads from the terminal observe answer only.
   expect(view).toContain("observe.head_classes.eligible");
   expect(view).toContain("observe.live_heads");

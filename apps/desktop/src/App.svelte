@@ -1499,9 +1499,9 @@
               onDelete={(args: ProvisionDeleteArgs) =>
                 removalAndAdvance(args.driveDir, false, () => provisionDelete(args))
               }
-              onInvite={(args: ProvisionInviteArgs) => provisionInvite(args)}
-              onReissue={(args: ProvisionReissueArgs) => provisionReissue(args)}
-              onPairingExport={(args: PairingExportArgs) => pairingExport(args)}
+              onInvite={(args: ProvisionInviteArgs) => runProvision(() => provisionInvite(args))}
+              onReissue={(args: ProvisionReissueArgs) => runProvision(() => provisionReissue(args))}
+              onPairingExport={(args: PairingExportArgs) => runProvision(() => pairingExport(args))}
               onApply={(update: SparseUpdateArgs) =>
                 runSettingsWrite(selectedDriveDir, update)
               }
