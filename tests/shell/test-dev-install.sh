@@ -214,10 +214,16 @@ AGENT_TEMPLATE="$ROOT/packaging/macos/launchd/md.enesis.wyrd.domain-registrar.pl
   || die "registrar agent: launchd template missing"
 # XML comments are prose, not keys: strip them before pinning keys.
 AGENT_CODE="$(sed '/<!--/,/-->/d' "$AGENT_TEMPLATE")"
-for marker in 'md.enesis.wyrd.domain-registrar' '@WYRD_REGISTRAR_PATH@' '<key>RunAtLoad</key>' '<key>KeepAlive</key>' '<string>--watch</string>'; do
+for marker in 'md.enesis.wyrd.domain-registrar' '@WYRD_REGISTRAR_PATH@' '<key>RunAtLoad</key>' '<key>KeepAlive</key>' '<string>--watch</string>' '<key>EnvironmentVariables</key>' '<key>WYRD_APP_GROUP</key>'; do
   match "$marker" "$AGENT_CODE" \
     || die "registrar agent: template marker '$marker' missing"
 done
+# The argv group selects which aliases reconcile; the status-write
+# container comes from the agent environment instead. Without the env
+# stanza the registrar falls back to the baked-in default container
+# where the desktop never looks.
+match '<string>@WYRD_APP_GROUP@</string>' "$AGENT_CODE" \
+  || die "registrar agent: status-write group is not rendered"
 if match 'StartInterval' "$AGENT_CODE"; then
   die "registrar agent: StartInterval relaunches the helper and re-prompts"
 fi
