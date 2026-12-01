@@ -166,9 +166,7 @@ tokio = { version = "1", features = ["sync", "fs", "io-util", "rt", "macros", "n
 # and an old-iroh/new-blobs pairing is a combination upstream never
 # validated together. The cascade stayed one line deep: blobs 0.105
 # requires bao-tree 0.17 (unified pin, no dual-version types), while
-# n0-future stays 0.3.2 everywhere. Evidence: workspace check clean,
-# `cargo deny check` clean, mailbox classification plus the
-# sync/core/cli/contracts/daemon suites green.
+# n0-future stays 0.3.2 everywhere.
 iroh = "=1.5.0"
 iroh-blobs = { version = "=0.105.0", default-features = false, features = ["fs-store"] }
 # streaming primitives for bounded blob intake (versions match what the
