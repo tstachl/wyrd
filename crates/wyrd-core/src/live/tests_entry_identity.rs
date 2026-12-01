@@ -115,16 +115,19 @@ fn create(node: &mut LiveNode<TreeView>, path: &str) -> EntryIdentity {
     require_token(node, path)
 }
 
-/// Commit content through the loop against the current file identity.
+/// Commit content through the loop against the current file identity,
+/// preserving the entry's executable bit like the production
+/// content-write path (S1: submitting `false` here would silently
+/// clear the bit on executable files).
 fn commit(node: &mut LiveNode<TreeView>, path: &str, content: &[u8]) {
     let heads = node.live_heads_traced().unwrap();
-    let base = match node.current_node(&heads, path).unwrap() {
+    let (base, executable) = match node.current_node(&heads, path).unwrap() {
         Some(Node::File {
             size,
             executable,
             chunks,
             ..
-        }) => FileIdentity::new(size, executable, chunks),
+        }) => (FileIdentity::new(size, executable, chunks), executable),
         other => panic!("{path} is a committable file, saw {other:?}"),
     };
     node.apply_mutation(
@@ -132,7 +135,7 @@ fn commit(node: &mut LiveNode<TreeView>, path: &str, content: &[u8]) {
             expected: None,
             path: path.into(),
             base,
-            executable: false,
+            executable,
             content: content.to_vec(),
         },
         None,
@@ -190,6 +193,65 @@ fn content_modification_preserves_identity() {
         1,
         "one head throughout"
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// CommitFile preserves the submitted executable bit: an edit to an
+/// executable file with a matching executable base keeps the bit
+/// while content changes (S1: the File Provider used to submit
+/// executable:false on every edit, silently clearing the bit and
+/// propagating the loss to peers).
+#[test]
+fn commit_preserves_the_executable_bit() {
+    let (mut node, dir) = empty_live("exec-preserved");
+    create(&mut node, "run.sh");
+    commit(&mut node, "run.sh", b"#!/bin/sh\necho hi");
+    node.apply_mutation(
+        &MutationKind::SetAttrs {
+            expected: None,
+            path: "run.sh".into(),
+            size: None,
+            executable: Some(true),
+            base: None,
+        },
+        None,
+    )
+    .expect("setattr applies");
+    let heads = node.live_heads_traced().unwrap();
+    let base = match node.current_node(&heads, "run.sh").unwrap() {
+        Some(Node::File {
+            size,
+            executable,
+            chunks,
+            ..
+        }) => {
+            assert!(executable, "setattr marks the file executable");
+            FileIdentity::new(size, executable, chunks)
+        }
+        other => panic!("run.sh is a committable file, saw {other:?}"),
+    };
+    let next = b"#!/bin/sh\necho bye";
+    node.apply_mutation(
+        &MutationKind::CommitFile {
+            expected: None,
+            path: "run.sh".into(),
+            base,
+            executable: true,
+            content: next.to_vec(),
+        },
+        None,
+    )
+    .expect("commit applies");
+    let heads = node.live_heads_traced().unwrap();
+    match node.current_node(&heads, "run.sh").unwrap() {
+        Some(Node::File {
+            size, executable, ..
+        }) => {
+            assert!(executable, "the edit preserves the executable bit");
+            assert_eq!(size, next.len() as u64, "content changes land");
+        }
+        other => panic!("run.sh still resolves to a file, saw {other:?}"),
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -1563,6 +1563,39 @@ do {
 }
 
 do {
+    // Executable-bit preservation (S1): an edit through the
+    // content-write path keeps the executable bit the base carried.
+    // commitContent used to submit executable:false, so every edit
+    // silently cleared the bit and propagated the loss to peers.
+    let dirID = try store.enumerate(container: .rootContainer).items
+        .first(where: { $0.filename == "mut-dir" })!.itemIdentifier
+    let execFile = try store.createFile(
+        parent: dirID, name: "mut-exec.sh", contents: Data("#!/bin/sh\necho hi".utf8))
+    try debugStub(
+        socketPath: socketPath, op: "debug-set-executable",
+        params: ["path": "mut-dir/mut-exec.sh", "executable": true])
+    let edited = try store.writeContent(
+        for: execFile.itemIdentifier, data: Data("#!/bin/sh\necho bye".utf8))
+    let (served, _) = try store.contents(for: execFile.itemIdentifier)
+    checkEqual(
+        String(data: served, encoding: .utf8), "#!/bin/sh\necho bye",
+        "edited executable contents read back")
+    let client = OwnerClient(socketPath: socketPath)
+    let (node, _, _) = try client.lookup(path: "mut-dir/mut-exec.sh")
+    guard case .file(let size, let executable, _, _) = node else {
+        print("FAIL: executable edit serves a file")
+        failures += 1
+        throw HarnessError.socket("not a file")
+    }
+    check(executable, "an edit preserves the executable bit")
+    checkEqual(size, 18, "edited size comes from the owner")
+    checkEqual(edited.documentSize?.uint64Value, 18, "edited item serves the new size")
+} catch {
+    print("FAIL: executable-bit preservation: \(error)")
+    failures += 1
+}
+
+do {
     // Identity-bound hydration: a delete-plus-recreate between the
     // verify lookup and the read refuses instead of serving the
     // replacement's bytes under the old identifier and version. The
