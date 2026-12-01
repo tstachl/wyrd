@@ -9,11 +9,15 @@
 // Run: `bun run test` from `apps/desktop/`.
 
 import type {
+  PairingExportArgs,
   ProvisionCreateArgs,
   ProvisionDeleteArgs,
+  ProvisionInviteArgs,
   ProvisionJoinArgs,
   ProvisionLeaveArgs,
   ProvisionReconfigureArgs,
+  ProvisionReissueArgs,
+  SharingCredentials,
 } from "./operations.js";
 
 export type CredentialMode = "store" | "file";
@@ -181,5 +185,100 @@ export function buildDeleteArgs(input: {
     identityFile: input.identityFile ?? undefined,
     passphraseFile: input.passphraseFile ?? undefined,
     acknowledged: input.acknowledged,
+  };
+}
+
+/**
+ * One pairing-material public value: 64 hex characters (a device id
+ * or a registered encryption key). Fast feedback only — the backend
+ * and the CLI enforce it again before anything is admitted.
+ */
+export function isPairingHex(value: string): boolean {
+  return value.length === 64 && /^[0-9a-fA-F]+$/.test(value);
+}
+
+function sharingCredentials(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+}): SharingCredentials {
+  if (input.credentialMode === "store" && input.storeAccount !== null) {
+    return {
+      driveDir: input.driveDir,
+      credentialBackend: "os-store",
+      credentialAccount: input.storeAccount,
+    };
+  }
+  return {
+    driveDir: input.driveDir,
+    identityFile: input.identityFile ?? undefined,
+    passphraseFile: input.passphraseFile ?? undefined,
+  };
+}
+
+/**
+ * One invite payload: the pairing material's public lines plus the
+ * invitation destination and the reader toggle. Store mode names
+ * only the derived account (the provisioned item, never seeds);
+ * file mode carries the verified pair.
+ */
+export function buildInviteArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  device: string;
+  encryptionKey: string;
+  out: string;
+  reader: boolean;
+}): ProvisionInviteArgs {
+  return {
+    ...sharingCredentials(input),
+    device: input.device.trim(),
+    encryptionKey: input.encryptionKey.trim(),
+    out: input.out,
+    reader: input.reader,
+  };
+}
+
+/**
+ * One reissue payload: the device plus the invitation destination.
+ * Same credential reference shape as invite; authors nothing new.
+ */
+export function buildReissueArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  device: string;
+  out: string;
+}): ProvisionReissueArgs {
+  return {
+    ...sharingCredentials(input),
+    device: input.device.trim(),
+    out: input.out,
+  };
+}
+
+/**
+ * One pairing-export payload: only the credential reference and the
+ * material destination. The file holds two public lines and travels
+ * out-of-band to the owner.
+ */
+export function buildPairingExportArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  out: string;
+}): PairingExportArgs {
+  return {
+    ...sharingCredentials(input),
+    out: input.out,
   };
 }

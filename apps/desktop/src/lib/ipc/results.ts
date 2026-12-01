@@ -257,6 +257,33 @@ export interface WireParentToken {
   counter: number;
 }
 
+/** Retention policy on one path: keep everything local, or metadata only. */
+export type WireRetentionPolicy = "PINNED" | "REMOTE_ONLY";
+
+/** Local presence of one path's content. */
+export type WirePresence = "PRESENT" | "ABSENT";
+
+/** One reachable file's policy/presence row. File-level only by choice. */
+export interface WirePolicyRow {
+  path: string;
+  policy: WireRetentionPolicy;
+  presence: WirePresence;
+}
+
+/**
+ * One on-demand policy status answer: reachable rows plus walk
+ * coverage. `complete: false` is a prefix, never the whole — narrow
+ * the path or accept the aggregate as partial.
+ */
+export interface WirePolicyStatus {
+  files: WirePolicyRow[];
+  /** Conflicted paths skipped by the walk. */
+  conflicts: string[];
+  dirs: number;
+  symlinks_skipped: number;
+  complete: boolean;
+}
+
 export interface WireFoldMember {
   kind: WireMutationKind;
   forcer: boolean;

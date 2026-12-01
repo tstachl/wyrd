@@ -30,10 +30,17 @@
     onboardingDefaults,
     onboardingNewPassphrase,
     onboardingVerify,
+    pairingExport,
+    policyEvict,
+    policyPin,
+    policyStatus,
+    policyUnpin,
     provisionCreate,
     provisionDelete,
+    provisionInvite,
     provisionJoin,
     provisionLeave,
+    provisionReissue,
     provisionReconfigure,
     provisionServiceDisable,
     provisionServiceEnable,
@@ -47,10 +54,13 @@
     OnboardingAdoptArgs,
     OnboardingCommitArgs,
     OnboardingVerifyArgs,
+    PairingExportArgs,
     ProvisionCreateArgs,
     ProvisionDeleteArgs,
+    ProvisionInviteArgs,
     ProvisionJoinArgs,
     ProvisionLeaveArgs,
+    ProvisionReissueArgs,
     ProvisionServiceDisableArgs,
     ProvisionServiceEnableArgs,
     ProvisionServiceStartArgs,
@@ -1449,6 +1459,10 @@
               error={lastError}
               transportNotice={presentation.transportNotice}
               onRefresh={() => void refreshStatus(selectedDriveDir)}
+              onPolicyPin={(path: string) => policyPin(selectedDriveDir, path)}
+              onPolicyUnpin={(path: string) => policyUnpin(selectedDriveDir, path)}
+              onPolicyEvict={(path: string) => policyEvict(selectedDriveDir, path)}
+              onPolicyStatus={(path: string) => policyStatus(selectedDriveDir, path)}
             />
             {#if unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir}
               <Alert.Root variant="destructive" class="mt-4">
@@ -1485,6 +1499,9 @@
               onDelete={(args: ProvisionDeleteArgs) =>
                 removalAndAdvance(args.driveDir, false, () => provisionDelete(args))
               }
+              onInvite={(args: ProvisionInviteArgs) => provisionInvite(args)}
+              onReissue={(args: ProvisionReissueArgs) => provisionReissue(args)}
+              onPairingExport={(args: PairingExportArgs) => pairingExport(args)}
               onApply={(update: SparseUpdateArgs) =>
                 runSettingsWrite(selectedDriveDir, update)
               }

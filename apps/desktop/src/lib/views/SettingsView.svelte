@@ -40,8 +40,8 @@ after the choice and resumes it on a refusal. -->
   import type { Stamped } from "$lib/state/presentation.svelte.js";
   import type { IpcResult } from "$lib/ipc/types.js";
   import type { CredentialReference, Diagnostics, DiagnosticsExport, DriveSettingsState, EnablementState, FinderIntegration, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SocketResolution, SparseUpdateArgs, WireDiagnosticLevel, WireSoleOwnerState } from "$lib/ipc/results.js";
-  import type { ProvisionDeleteArgs, ProvisionLeaveArgs } from "$lib/ipc/operations.js";
-  import { buildDeleteArgs, buildLeaveArgs, type CredentialMode } from "$lib/ipc/provisioning-args.js";
+  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionReissueArgs, PairingExportArgs } from "$lib/ipc/operations.js";
+  import { buildDeleteArgs, buildInviteArgs, buildLeaveArgs, buildPairingExportArgs, buildReissueArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
   import {
     credentialModeFor,
     describeProvisionResult,
@@ -95,6 +95,17 @@ after the choice and resumes it on a refusal. -->
     onLeave: (args: ProvisionLeaveArgs) => Promise<ProvisionReport | null>;
     /** End membership and remove local data — the dialog's other choice. Same null-on-advance contract. */
     onDelete: (args: ProvisionDeleteArgs) => Promise<ProvisionReport | null>;
+    /**
+     * Admit one device and seal its invitation — the Share card's
+     * invite form. Resolves the report (with the post-run membership
+     * observation), or null where navigation took over; a transport
+     * throw is not an outcome. Reports render inline.
+     */
+    onInvite: (args: ProvisionInviteArgs) => Promise<ProvisionReport | null>;
+    /** Reseal one admitted device's invitation — the Share card's reissue form. Same report contract. */
+    onReissue: (args: ProvisionReissueArgs) => Promise<ProvisionReport | null>;
+    /** Write this device's public pairing material — the Share card's export form. Same report contract. */
+    onPairingExport: (args: PairingExportArgs) => Promise<ProvisionReport | null>;
     /** Apply one sparse update; the report carries the outcome plus the post-run observation. */
     onApply: (update: SparseUpdateArgs) => Promise<SettingsWriteReport>;
     /**
@@ -146,7 +157,7 @@ after the choice and resumes it on a refusal. -->
     onExport: () => Promise<DiagnosticsExport>;
   }
 
-  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
+  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
 
   const restartKind = $derived(restartKindFor(session));
 
@@ -366,7 +377,20 @@ after the choice and resumes it on a refusal. -->
   let toggling = $state(false);
   let toggleReport = $state<{ ok: boolean; detail?: string } | null>(null);
 
-  const busy = $derived(pending || removalWorking || saving || restarting || toggling);
+  // Share-card state lives beside `busy`: the sharing forms
+  // join the same per-drive busy discipline as removal.
+  let inviteDevice = $state("");
+  let inviteKey = $state("");
+  let inviteOut = $state("");
+  let inviteReader = $state(false);
+  let reissueDevice = $state("");
+  let reissueOut = $state("");
+  let pairingOut = $state("");
+  let shareWorking = $state(false);
+  let shareError = $state<string | null>(null);
+  let shareReport = $state<ProvisionReport | null>(null);
+
+  const busy = $derived(pending || removalWorking || shareWorking || saving || restarting || toggling);
 
   async function toggleEnablement(enable: boolean): Promise<void> {
     if (onToggleEnablement === undefined) return;
@@ -422,6 +446,91 @@ after the choice and resumes it on a refusal. -->
       removalWorking = false;
     }
   }
+
+  // One sharing surface: three small forms over the same credential
+  // reference the removal uses. Invite admits a device and seals its
+  // invitation; reissue reseals an existing admission; pairing export
+  // writes this device's public material for the owner. Reports
+  // render inline with their post-run membership observation — only
+  // that decides what changed, a transport throw is not an outcome.
+  function shareCredentialInput() {
+    return {
+      driveDir,
+      credentialMode,
+      storeAccount,
+      identityFile: effectiveIdentityFile,
+      passphraseFile: effectivePassphraseFile,
+    };
+  }
+
+  async function invite(): Promise<void> {
+    if (!credentialsReady || shareWorking) return;
+    if (!isPairingHex(inviteDevice.trim()) || !isPairingHex(inviteKey.trim()) || inviteOut.trim() === "") return;
+    shareWorking = true;
+    shareError = null;
+    shareReport = null;
+    try {
+      shareReport = await onInvite(
+        buildInviteArgs({
+          ...shareCredentialInput(),
+          device: inviteDevice,
+          encryptionKey: inviteKey,
+          out: inviteOut.trim(),
+          reader: inviteReader,
+        }),
+      );
+    } catch (failure: unknown) {
+      shareError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      shareWorking = false;
+    }
+  }
+
+  async function reissue(): Promise<void> {
+    if (!credentialsReady || shareWorking) return;
+    if (!isPairingHex(reissueDevice.trim()) || reissueOut.trim() === "") return;
+    shareWorking = true;
+    shareError = null;
+    shareReport = null;
+    try {
+      shareReport = await onReissue(
+        buildReissueArgs({
+          ...shareCredentialInput(),
+          device: reissueDevice,
+          out: reissueOut.trim(),
+        }),
+      );
+    } catch (failure: unknown) {
+      shareError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      shareWorking = false;
+    }
+  }
+
+  async function exportPairing(): Promise<void> {
+    if (!credentialsReady || shareWorking) return;
+    if (pairingOut.trim() === "") return;
+    shareWorking = true;
+    shareError = null;
+    shareReport = null;
+    try {
+      shareReport = await onPairingExport(
+        buildPairingExportArgs({ ...shareCredentialInput(), out: pairingOut.trim() }),
+      );
+    } catch (failure: unknown) {
+      shareError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      shareWorking = false;
+    }
+  }
+
+  const inviteValid = $derived(
+    isPairingHex(inviteDevice.trim()) && isPairingHex(inviteKey.trim()) && inviteOut.trim() !== "",
+  );
+  const reissueValid = $derived(
+    isPairingHex(reissueDevice.trim()) && reissueOut.trim() !== "",
+  );
+  const pairingValid = $derived(pairingOut.trim() !== "");
 </script>
 
 {#snippet credentialsHint()}
@@ -712,6 +821,189 @@ after the choice and resumes it on a refusal. -->
 <div class="mt-4">
   <ObservedNote observedAtMs={snapshot?.observedAtMs ?? null} />
 </div>
+
+<Card.Root class="mt-6">
+  <Card.Header>
+    <Card.Title class="flex items-center gap-1.5">
+      Share this drive
+      <InfoHint label="About sharing">
+        <p>
+          Admit another device by creating its invitation here, then send the invitation file
+          to that device out-of-band. The other device joins from the file on its own Add-drive
+          page.
+        </p>
+      </InfoHint>
+    </Card.Title>
+    <Card.Description>
+      Invite a device, reissue a lost invitation, or write this device's pairing material for
+      the owner.
+    </Card.Description>
+  </Card.Header>
+  <Card.Content class="flex flex-col gap-6">
+    <section aria-label="Invite a device">
+      <h3 class="text-sm font-medium">Invite a device</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Paste the new device's pairing material — two public lines, never secrets — choose
+        where to write the sealed invitation, and send that file to the other device.
+      </p>
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="share-invite-device">Device</Field.Label>
+          <Input
+            id="share-invite-device"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="64 hex characters"
+            bind:value={inviteDevice}
+          />
+          <Field.Description>The pairing material's device line.</Field.Description>
+        </Field.Field>
+        <Field.Field>
+          <Field.Label for="share-invite-key">Encryption key</Field.Label>
+          <Input
+            id="share-invite-key"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="64 hex characters"
+            bind:value={inviteKey}
+          />
+          <Field.Description>The pairing material's encryption-key line.</Field.Description>
+        </Field.Field>
+        <Field.Field>
+          <Field.Label for="share-invite-out">Invitation file</Field.Label>
+          <Input
+            id="share-invite-out"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="/path/to/invite.sealed"
+            bind:value={inviteOut}
+          />
+          <Field.Description>
+            A new file — an existing path refuses rather than overwriting.
+          </Field.Description>
+        </Field.Field>
+        <Field.Field orientation="horizontal">
+          <Checkbox
+            id="share-invite-reader"
+            checked={inviteReader}
+            disabled={busy}
+            onCheckedChange={(next) => {
+              if (typeof next === "boolean") inviteReader = next;
+            }}
+          />
+          <Field.Label for="share-invite-reader" class="font-normal">
+            Admit as a reader instead of a full member
+          </Field.Label>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !inviteValid} onclick={() => void invite()}>
+        {#if shareWorking}
+          <Spinner data-icon="inline-start" />
+          Creating…
+        {:else}
+          Create invitation
+        {/if}
+      </Button>
+    </section>
+
+    <section aria-label="Reissue an invitation">
+      <h3 class="text-sm font-medium">Reissue an invitation</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        An admission whose invitation never reached a file. Reseals the same admission — nothing
+        new is admitted.
+      </p>
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="share-reissue-device">Device</Field.Label>
+          <Input
+            id="share-reissue-device"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="64 hex characters"
+            bind:value={reissueDevice}
+          />
+        </Field.Field>
+        <Field.Field>
+          <Field.Label for="share-reissue-out">Invitation file</Field.Label>
+          <Input
+            id="share-reissue-out"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="/path/to/invite.sealed"
+            bind:value={reissueOut}
+          />
+          <Field.Description>
+            A new file — an existing path refuses rather than overwriting.
+          </Field.Description>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !reissueValid} onclick={() => void reissue()}>
+        {#if shareWorking}
+          <Spinner data-icon="inline-start" />
+          Reissuing…
+        {:else}
+          Reissue invitation
+        {/if}
+      </Button>
+    </section>
+
+    <section aria-label="This device's pairing material">
+      <h3 class="text-sm font-medium">This device's pairing material</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Write this device's public pairing material — device plus encryption key, no secrets —
+        and send the file to the drive's owner, who admits it above. Safe to repeat: writing
+        again returns the same key.
+      </p>
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="share-pairing-out">Pairing file</Field.Label>
+          <Input
+            id="share-pairing-out"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="/path/to/pairing.txt"
+            bind:value={pairingOut}
+          />
+          <Field.Description>
+            A new file — an existing path refuses rather than overwriting.
+          </Field.Description>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !pairingValid} onclick={() => void exportPairing()}>
+        {#if shareWorking}
+          <Spinner data-icon="inline-start" />
+          Writing…
+        {:else}
+          Write pairing material
+        {/if}
+      </Button>
+    </section>
+
+    {#if shareError !== null}
+      <Alert.Root variant="destructive">
+        <p>{shareError}</p>
+      </Alert.Root>
+    {/if}
+    {#if shareReport !== null}
+      <div class="rounded-xl border border-border bg-card px-4 py-3 text-sm leading-relaxed">
+        <p>{describeProvisionResult(shareReport)}</p>
+        <p class="mt-1 text-muted-foreground">{membershipSummary(shareReport)}</p>
+      </div>
+    {/if}
+  </Card.Content>
+</Card.Root>
 
 <Card.Root class="mt-6 ring-destructive/25">
   <Card.Header>

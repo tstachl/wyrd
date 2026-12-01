@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use wyrd_owner_client::{
     ClientError, OwnerClient, WireAttr, WireDiagnosticLevel, WireDirEntry, WireError,
     WireFreshness, WireLiveness, WireMutationKind, WireMutationOutcome, WireNode, WireParentToken,
-    WireSyncStatus,
+    WirePolicyStatus, WireSyncStatus,
 };
 
 /// The backend-side answer to one IPC request. The client's four-way
@@ -268,6 +268,39 @@ impl DesktopBackend {
         path: &str,
     ) -> Result<Option<(WireNode, u64, u64)>, BackendError> {
         self.with_client(|client| client.reconcile_lookup(path))
+    }
+
+    /// Promise retention for every chunk under a path: `(pinned,
+    /// already_pinned, files, dirs)`. A policy-executor operation,
+    /// not the mutation queue — it never authors drive content, only
+    /// what this device keeps. Refusals travel with their codes.
+    pub fn policy_pin(&self, path: &str) -> Result<(u64, u64, u64, u64), BackendError> {
+        self.with_client(|client| client.policy_pin(path))
+    }
+
+    /// Release the retention promise for every pinned chunk under a
+    /// path: `(released, already_unpinned, files, dirs)`. Same
+    /// policy-executor path as [`DesktopBackend::policy_pin`].
+    pub fn policy_unpin(&self, path: &str) -> Result<(u64, u64, u64, u64), BackendError> {
+        self.with_client(|client| client.policy_unpin(path))
+    }
+
+    /// Return unpinned content under a path to `REMOTE_ONLY` policy:
+    /// `(released, already_remote, files, dirs)`. Local availability
+    /// only — never deletion, never remote removal. A pinned subtree
+    /// refuses with `PinnedPresent` before committing anything, and
+    /// that refusal travels verbatim, never collapsed.
+    pub fn policy_evict(&self, path: &str) -> Result<(u64, u64, u64, u64), BackendError> {
+        self.with_client(|client| client.policy_evict(path))
+    }
+
+    /// One on-demand status read: the reachable rows plus the walk
+    /// coverage, with the serving generation and durable revision
+    /// the loop actually walked. `complete: false` is a prefix,
+    /// never the whole — the consumer narrows the path or accepts
+    /// the aggregate as partial.
+    pub fn policy_status(&self, path: &str) -> Result<(WirePolicyStatus, u64, u64), BackendError> {
+        self.with_client(|client| client.policy_status(path))
     }
 }
 

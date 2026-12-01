@@ -31,6 +31,10 @@ import {
   onboardingDefaults,
   onboardingNewPassphrase,
   onboardingVerify,
+  policyEvict,
+  policyPin,
+  policyStatus,
+  policyUnpin,
   provisionCreate,
   provisionJoin,
   provisionLeave,
@@ -106,6 +110,45 @@ test("captureParent names the parent, reconnect names the drive", async () => {
   expect(seen).toEqual([
     { cmd: "capture_parent", args: { driveDir: "/drives/alpha", path: "" } },
     { cmd: "reconnect", args: { driveDir: "/drives/alpha" } },
+  ]);
+});
+
+test("policy wrappers send the command name and path verbatim", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    if (cmd === "policy_status") {
+      return [
+        { files: [], conflicts: [], dirs: 1, symlinks_skipped: 0, complete: true },
+        3, 7,
+      ];
+    }
+    return [1, 0, 1, 0];
+  });
+  expect(await policyPin("/drives/alpha", "notes.txt")).toEqual({
+    ok: true,
+    value: [1, 0, 1, 0],
+  });
+  expect(await policyUnpin("/drives/alpha", "notes.txt")).toEqual({
+    ok: true,
+    value: [1, 0, 1, 0],
+  });
+  expect(await policyEvict("/drives/alpha", "notes.txt")).toEqual({
+    ok: true,
+    value: [1, 0, 1, 0],
+  });
+  expect(await policyStatus("/drives/alpha", "")).toEqual({
+    ok: true,
+    value: [
+      { files: [], conflicts: [], dirs: 1, symlinks_skipped: 0, complete: true },
+      3, 7,
+    ],
+  });
+  expect(seen).toEqual([
+    { cmd: "policy_pin", args: { driveDir: "/drives/alpha", path: "notes.txt" } },
+    { cmd: "policy_unpin", args: { driveDir: "/drives/alpha", path: "notes.txt" } },
+    { cmd: "policy_evict", args: { driveDir: "/drives/alpha", path: "notes.txt" } },
+    { cmd: "policy_status", args: { driveDir: "/drives/alpha", path: "" } },
   ]);
 });
 

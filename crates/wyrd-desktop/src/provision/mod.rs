@@ -40,12 +40,13 @@ mod reobserve;
 mod unlock;
 
 pub use argv::{
-    bootstrap_argv, delete_argv, leave_argv, reconfigure_argv, service_disable_argv,
-    service_enable_argv, service_start_argv, unlock_argv, CredentialSource, SeedFiles,
+    bootstrap_argv, delete_argv, invite_argv, leave_argv, pairing_export_argv, reconfigure_argv,
+    reissue_argv, service_disable_argv, service_enable_argv, service_start_argv, unlock_argv,
+    CredentialSource, SeedFiles,
 };
 pub use lifecycle::{
-    run_bootstrap, run_delete, run_leave, run_reconfigure, run_service_disable, run_service_enable,
-    run_service_start,
+    run_bootstrap, run_delete, run_invite, run_leave, run_pairing_export, run_reconfigure,
+    run_reissue, run_service_disable, run_service_enable, run_service_start,
 };
 pub use process::{
     bundled_cli_path, check_cli_version, desktop_build_version, parse_build_info, resolve_cli_bin,
@@ -143,6 +144,71 @@ pub struct LeaveRequest {
     /// Sole-owner terminal confirmation. The UI explains the
     /// consequences; this flag carries the acknowledgement to the CLI.
     pub acknowledged: bool,
+}
+
+/// Invite a device: admit its staged pairing key into the
+/// membership and seal the invitation file the new device joins
+/// from. A rerun against an already-admitted device resumes the
+/// interrupted fill and reissues the invitation (the CLI verifies
+/// the supplied key and role first); a reissue-only recovery lives
+/// in [`ReissueRequest`].
+#[derive(Debug, Clone)]
+pub struct InviteRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply — invite reads the
+    /// provisioned credential, never bootstrap input.
+    pub credentials: CredentialSource,
+    /// Device id to admit, 64 hex characters (the pairing material's
+    /// `device` line). Public, never a secret.
+    pub device: String,
+    /// Registered encryption key for the device, 64 hex characters
+    /// (the pairing material's `encryption-key` line). Public,
+    /// never a secret.
+    pub encryption_key: String,
+    /// Where to write the sealed invitation. An existing file is
+    /// refused before any process spawns — mirroring the CLI's
+    /// claim policy, which never silently overwrites.
+    pub out: PathBuf,
+    /// Admit as a reader instead of a full member.
+    pub reader: bool,
+}
+
+/// Reissue a device's sealed invitation from durable state: the
+/// recovery path for an admission whose invitation never reached a
+/// file. Authors nothing new.
+#[derive(Debug, Clone)]
+pub struct ReissueRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// Device whose invitation to reissue, 64 hex characters.
+    /// Public, never a secret.
+    pub device: String,
+    /// Where to write the sealed invitation. An existing file is
+    /// refused before any process spawns.
+    pub out: PathBuf,
+}
+
+/// Stage (or reuse) this device's pairing secret and write the
+/// public pairing material (device plus encryption key, no secrets)
+/// the owner admits via [`InviteRequest`]. Re-running returns the
+/// same key, never a fresh one — safe to retry. The file travels
+/// out-of-band to the owner.
+#[derive(Debug, Clone)]
+pub struct PairingExportRequest {
+    /// Directory holding the drive's keystore and object store.
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// Where to write the pairing material. An existing file is
+    /// refused before any process spawns: the CLI itself would
+    /// overwrite it silently, so the adapter refuses first.
+    pub out: PathBuf,
 }
 
 /// Remove this drive's local data: author `Remove(self)` through the

@@ -1723,3 +1723,189 @@ fn only_the_pending_outcome_earns_the_reobserve_wait() {
         );
     }
 }
+
+fn share_credentials() -> CredentialSource {
+    CredentialSource::File {
+        identity_file: Some(PathBuf::from("/keys/identity")),
+        passphrase_file: Some(PathBuf::from("/keys/passphrase")),
+    }
+}
+
+fn invite_request() -> InviteRequest {
+    InviteRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        encryption_key: "b".repeat(64),
+        out: PathBuf::from("/tmp/invite.sealed"),
+        reader: false,
+    }
+}
+
+/// Invite renders the member verb with credential flags before it
+/// and the device, key, and destination after it — one structured
+/// element per argument, never shell-constructed.
+#[test]
+fn invite_argv_orders_flags_device_key_and_destination() {
+    let argv = invite_argv(&invite_request()).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "invite",
+            "--device",
+            &"a".repeat(64),
+            "--encryption-key",
+            &"b".repeat(64),
+            "--out",
+            "/tmp/invite.sealed",
+        ]
+    );
+}
+
+/// The reader flag admits as a reader; absent it admits a full
+/// member. Nothing else changes.
+#[test]
+fn invite_argv_carries_the_reader_flag() {
+    let mut request = invite_request();
+    request.reader = true;
+    let rendered: Vec<String> = invite_argv(&request)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(rendered.contains(&"--reader".to_string()));
+    assert!(!invite_argv(&invite_request())
+        .unwrap()
+        .iter()
+        .any(|arg| arg == "--reader"));
+}
+
+/// Device and key must be 64 hex characters: the pairing
+/// material's public lines, not opaque strings. Anything else
+/// refuses before any process spawns.
+#[test]
+fn invite_argv_refuses_non_hex_device_and_key() {
+    let mut short = invite_request();
+    short.device = "abc".to_string();
+    assert!(invite_argv(&short).unwrap_err().contains("64 hex"));
+    let mut non_hex = invite_request();
+    non_hex.encryption_key = "z".repeat(64);
+    assert!(invite_argv(&non_hex).unwrap_err().contains("64 hex"));
+}
+
+/// An existing destination refuses before any process spawns:
+/// neither invite nor the CLI ever silently overwrites.
+#[test]
+fn invite_argv_refuses_an_existing_destination() {
+    let dir = std::env::temp_dir().join("wyrd-invite-claim-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("invite.sealed");
+    std::fs::write(&out, b"existing").unwrap();
+    let mut request = invite_request();
+    request.out = out;
+    let reason = invite_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("already exists"),
+        "refusal names the existing file: {reason}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Reissue renders the member verb with the device and the
+/// destination only — no key, no role: it reseals an existing
+/// admission rather than admitting.
+#[test]
+fn reissue_argv_names_device_and_destination() {
+    let request = ReissueRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        out: PathBuf::from("/tmp/reissue.sealed"),
+    };
+    let argv = reissue_argv(&request).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "reissue",
+            "--device",
+            &"a".repeat(64),
+            "--out",
+            "/tmp/reissue.sealed",
+        ]
+    );
+    assert!(reissue_argv(&ReissueRequest {
+        out: {
+            let dir = std::env::temp_dir().join("wyrd-reissue-claim-test");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.join("reissue.sealed")
+        },
+        ..request.clone()
+    })
+    .is_ok());
+    let dir = std::env::temp_dir().join("wyrd-reissue-claim-test");
+    std::fs::write(dir.join("reissue.sealed"), b"existing").unwrap();
+    let request = ReissueRequest {
+        out: dir.join("reissue.sealed"),
+        ..request
+    };
+    assert!(
+        reissue_argv(&request)
+            .unwrap_err()
+            .contains("already exists"),
+        "an existing destination refuses before any process spawns"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pairing export renders the device verb with the destination
+/// only: the secret stages inside the keystore, and only the
+/// public material reaches the file.
+#[test]
+fn pairing_export_argv_names_the_destination() {
+    let request = PairingExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: PathBuf::from("/tmp/pairing.txt"),
+    };
+    let argv = pairing_export_argv(&request).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "device",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "pairing-request",
+            "--out",
+            "/tmp/pairing.txt",
+        ]
+    );
+}

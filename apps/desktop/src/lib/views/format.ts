@@ -7,7 +7,7 @@
 // historical ("last observed …"), and every unknown state must read
 // as unknown — never as a negative, never as a default.
 
-import type { WireFreshnessState, WireRetention } from "$lib/ipc/results.js";
+import type { WireFreshnessState, WireHeadSummary, WireRetention } from "$lib/ipc/results.js";
 import type { DriveAvailability, SessionState } from "$lib/ipc/results.js";
 import type { ProvisionReport } from "$lib/ipc/results.js";
 import type { CredentialReference } from "$lib/ipc/results.js";
@@ -652,4 +652,119 @@ export function membershipSummary(report: ProvisionReport): string {
   if (membership === null) return "Membership: unknown (the owner did not answer).";
   const epoch = membership.epoch === null ? "no tip yet" : `epoch ${membership.epoch}`;
   return `Membership: ${membership.known_members} member(s), ${epoch}.`;
+}
+
+/**
+ * Divergence input, read straight from one terminal observe answer:
+ * the owner's eligible-head count plus its live-head rows and the
+ * pending/unfetchable remainder. Nothing is inferred, nothing is
+ * fetched — the verdict below only restates what the owner reported.
+ * The derivation mirrors `wyrd-core`'s `DivergenceState::from_branches`
+ * (more than one eligible head means diverged); the label mirrors
+ * `BranchHead::label` (`epoch … author … snapshot …`, first 8 hex of
+ * the snapshot id, never `@N`).
+ */
+export interface DivergenceInput {
+  eligible: number;
+  liveHeads: WireHeadSummary[];
+  pendingHeads: number;
+  unfetchableHeads: number;
+}
+
+/** One diverged branch, labelled by facts the owner already holds. */
+export interface DivergenceBranch {
+  epoch: number;
+  author: string;
+  snapshot: string;
+  label: string;
+}
+
+/**
+ * The desktop's divergence verdict. `diverged` and `none-observed`
+ * both require a complete head picture; `incomplete` makes no
+ * convergence claim at all — the observed rows ride along only so
+ * the card can show what was seen, never as a verdict.
+ */
+export type DivergenceVerdict =
+  | { kind: "diverged"; branches: DivergenceBranch[] }
+  | { kind: "none-observed" }
+  | { kind: "incomplete"; branches: DivergenceBranch[] };
+
+/** Branch label in the core's words: facts, never a number. */
+export function divergenceBranchLabel(epoch: number, author: string, id: string): string {
+  return `epoch ${epoch} author ${author} snapshot ${id.slice(0, 8)}`;
+}
+
+function divergenceBranches(liveHeads: WireHeadSummary[]): DivergenceBranch[] {
+  return liveHeads.map((head) => ({
+    epoch: head.epoch,
+    author: head.author,
+    snapshot: head.id,
+    label: divergenceBranchLabel(head.epoch, head.author, head.id),
+  }));
+}
+
+/**
+ * Verdict from one observe answer. Pending or unfetchable heads mean
+ * the head picture is incomplete, so no claim is made either way; a
+ * complete picture with two or more eligible heads is diverged,
+ * anything else is "no divergence observed" — never "converged",
+ * which would claim more than the observation supports.
+ */
+export function divergenceVerdict(input: DivergenceInput): DivergenceVerdict {
+  const branches = divergenceBranches(input.liveHeads);
+  if (input.pendingHeads > 0 || input.unfetchableHeads > 0) {
+    return { kind: "incomplete", branches };
+  }
+  if (input.eligible >= 2) {
+    return { kind: "diverged", branches };
+  }
+  return { kind: "none-observed" };
+}
+
+/**
+ * Divergence items for the attention area. Only an observed
+ * divergence qualifies — incompleteness is shown inline on the card,
+ * not as a problem, and a complete single-head picture adds nothing.
+ */
+export function divergenceAttention(input: DivergenceInput): string[] {
+  if (divergenceVerdict(input).kind === "diverged") {
+    return [
+      "This drive has diverged: more than one eligible head. Each branch below names its author.",
+    ];
+  }
+  return [];
+}
+
+/**
+ * One policy-operation outcome line. The counts are the owner's
+ * terminal answer — `(kept, already, files, dirs)` — never an
+ * optimistic update: the view re-reads status after success and
+ * renders that instead.
+ */
+export function describePolicyCounts(
+  op: "pin" | "unpin" | "evict",
+  counts: [number, number, number, number],
+): string {
+  const [kept, already, files, dirs] = counts;
+  switch (op) {
+    case "pin":
+      return `Kept ${kept} chunks (${already} already kept) across ${files} files, ${dirs} dirs.`;
+    case "unpin":
+      return `Released ${kept} chunks (${already} already released) across ${files} files, ${dirs} dirs.`;
+    case "evict":
+      return `Released ${kept} local chunks (${already} already remote) across ${files} files, ${dirs} dirs. Nothing was deleted.`;
+  }
+}
+
+/**
+ * The one refusal with a load-bearing meaning for the storage
+ * card: evicting under a pinned subtree refuses before committing
+ * anything. Every other code renders with its own message.
+ */
+export function policyRefusalNote(code: string): string | null {
+  if (code === "PinnedPresent") {
+    return "Kept data blocks this: the path holds pinned content. Unpin first, then release — nothing changed.";
+  }
+  return null;
 }

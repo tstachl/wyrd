@@ -27,6 +27,7 @@ import type {
   WireMutationOutcome,
   WireNode,
   WireParentToken,
+  WirePolicyStatus,
 } from "./results.js";
 
 function singleKey(value: object): string {
@@ -218,6 +219,23 @@ test("outcomes stay tagged; Done is bare", () => {
 test("reconcile absence is null, never a refusal shape", () => {
   const absent: Served<WireNode> | null = null;
   expect(absent).toBeNull();
+});
+
+test("policy status rides the tuple envelope with bare policy strings", () => {
+  const status: Served<WirePolicyStatus> = [
+    {
+      files: [{ path: "notes.txt", policy: "PINNED", presence: "PRESENT" }],
+      conflicts: ["duel.txt"],
+      dirs: 2,
+      symlinks_skipped: 1,
+      complete: false,
+    },
+    3, 7,
+  ];
+  expect(status[0].files[0]?.policy).toBe("PINNED");
+  expect(status[0].complete).toBe(false);
+  expect(status[1]).toBe(3);
+  expect(status[2]).toBe(7);
 });
 
 test("mutation errors keep code and message verbatim", () => {

@@ -7,8 +7,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::{
-    DeleteRequest, LeaveRequest, ProvisionRequest, ReconfigureRequest, ServiceDisableRequest,
-    ServiceEnableRequest, ServiceStartRequest, UnlockRequest,
+    DeleteRequest, InviteRequest, LeaveRequest, PairingExportRequest, ProvisionRequest,
+    ReconfigureRequest, ReissueRequest, ServiceDisableRequest, ServiceEnableRequest,
+    ServiceStartRequest, UnlockRequest,
 };
 
 /// Where one lifecycle operation reads the drive credential:
@@ -391,5 +392,94 @@ pub fn unlock_argv(request: &UnlockRequest) -> Result<Vec<OsString>, String> {
         argv.push("--retained-quota".into());
         argv.push(quota.to_string().into());
     }
+    Ok(argv)
+}
+
+/// One 32-byte public value as 64 lowercase hex characters (a
+/// device id or a registered encryption key). The CLI parses both
+/// strictly; the adapter refuses the obvious miss before any
+/// process spawns so the form error names the field, not the exit
+/// code. Public values only — never secrets.
+fn validate_public_hex(field: &str, value: &str) -> Result<(), String> {
+    if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    Err(format!(
+        "{field} must be 64 hex characters: paste the pairing material's `{field}` line"
+    ))
+}
+
+/// Claim an invitation or pairing destination before any process
+/// spawns. Mirrors the CLI's claim policy for invite/reissue (an
+/// existing file is refused, never silently overwritten) and
+/// extends it to pairing export, where the CLI itself would
+/// overwrite silently — so the adapter refuses first, uniformly.
+fn claim_out_path(out: &std::path::Path) -> Result<(), String> {
+    if out.exists() {
+        return Err(
+            "invitation destination already exists; remove it or choose another path".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Pure argv builder for `wyrd member <dir> invite …`: every
+/// argument is a separate argv element, never shell-constructed.
+/// Mirrors `crates/wyrd-cli/src/args.rs` (`MemberAction::Invite`).
+/// Credentials ride the `member` parent (flattened, not global),
+/// so the flags precede the `invite` verb — clap rejects them
+/// after it, like the `leave` argv above. Seeds refuse: invite
+/// reads the provisioned credential, never bootstrap input.
+pub fn invite_argv(request: &InviteRequest) -> Result<Vec<OsString>, String> {
+    validate_public_hex("device", &request.device)?;
+    validate_public_hex("encryption-key", &request.encryption_key)?;
+    claim_out_path(&request.out)?;
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("invite".into());
+    argv.push("--device".into());
+    argv.push(request.device.clone().into());
+    argv.push("--encryption-key".into());
+    argv.push(request.encryption_key.clone().into());
+    argv.push("--out".into());
+    argv.push(request.out.as_os_str().to_owned());
+    if request.reader {
+        argv.push("--reader".into());
+    }
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd member <dir> reissue …`: every
+/// argument is a separate argv element, never shell-constructed.
+/// Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`MemberAction::Reissue`). Same credential placement and
+/// destination claim as [`invite_argv`].
+pub fn reissue_argv(request: &ReissueRequest) -> Result<Vec<OsString>, String> {
+    validate_public_hex("device", &request.device)?;
+    claim_out_path(&request.out)?;
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("reissue".into());
+    argv.push("--device".into());
+    argv.push(request.device.clone().into());
+    argv.push("--out".into());
+    argv.push(request.out.as_os_str().to_owned());
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd device <dir> pairing-request …`:
+/// every argument is a separate argv element, never
+/// shell-constructed. Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`DeviceAction::PairingRequest`). Credentials ride the `device`
+/// parent (flattened, not global), so the flags precede the verb.
+/// The material written is public (device plus encryption key, no
+/// secrets — `args.rs` states it); re-running returns the same key.
+pub fn pairing_export_argv(request: &PairingExportRequest) -> Result<Vec<OsString>, String> {
+    claim_out_path(&request.out)?;
+    let mut argv: Vec<OsString> = vec!["device".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("pairing-request".into());
+    argv.push("--out".into());
+    argv.push(request.out.as_os_str().to_owned());
     Ok(argv)
 }
