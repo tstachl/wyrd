@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../apps/desktop/dist",
     "beforeDevCommand": "cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")/apps/desktop\" && bun run dev",
-    "beforeBuildCommand": "cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")/apps/desktop\" && bun run build && cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")\" && packaging/linux/stage-cli.sh",
-    "beforeBundleCommand": "cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")\" && packaging/macos/stage-appex.sh && packaging/macos/stage-registrar.sh && packaging/macos/stage-cli.sh"
+    "beforeBuildCommand": "cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")/apps/desktop\" && bun run build",
+    "beforeBundleCommand": "cd \"$(dirname \"$(cargo locate-project --workspace --message-format plain)\")\" && packaging/macos/stage-appex.sh && packaging/macos/stage-registrar.sh && packaging/macos/stage-cli.sh && packaging/linux/stage-cli.sh"
   },
   "app": {
     "windows": [

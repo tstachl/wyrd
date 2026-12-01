@@ -1,22 +1,22 @@
 #!/bin/sh
-# Stage the version-matched `wyrd` CLI as a Tauri sidecar for Linux bundles.
+# Stage the version-matched `wyrd` CLI for Linux bundles.
 #
-# Runs as part of `build.beforeBuildCommand` (Linux only): builds the
-# release CLI and leaves `wyrd-<target-triple>` at the fixed staging path
-# the bundler resolves from `bundle.externalBin` (`binaries/wyrd`, merged
-# in from `tauri.linux.conf.json`): the config names the bare binary, the
-# bundler appends the target triple, and `copy_binaries` strips it again
-# so the sidecar lands beside the app binary (AppImage: `usr/bin/wyrd`),
+# Runs as part of `build.beforeBundleCommand` (Linux only): builds the
+# release CLI and leaves a plain `wyrd` binary at the fixed staging path
+# `bundle.linux.appimage.files` maps into the bundle
+# (`tauri.linux.conf.json`): `usr/bin/wyrd` beside the desktop binary,
 # exactly the sibling the desktop's `resolve_cli_bin` falls back to when
-# no macOS-style `Contents/Resources` bundle exists. It must run before
-# the cargo build, not at bundle time: `tauri-build` resolves the sidecar
-# at compile time and fails the build when the file is missing. No Rust
-# changes: the existing sibling fallback covers Linux once the sidecar
-# ships.
+# no macOS-style `Contents/Resources` bundle exists. No Rust changes: the
+# existing sibling fallback covers Linux once the sidecar ships.
 #
-# Exits 0 on non-Linux platforms so macOS bundles are unaffected: the
-# `externalBin` key lives only in `tauri.linux.conf.json`, which the
-# platform merge never reads on other targets.
+# Bundle time, not build time, on purpose: the mapping rides
+# `bundle.<platform>.files`, which the bundler copies without resolving
+# at compile time — so plain `cargo check`/`cargo test` (CI gates run no
+# Tauri hooks) never need the staged file. That is also why this is not
+# `bundle.externalBin`: the sidecar glob is compile-time validated and
+# would fail every hook-less cargo invocation on Linux.
+#
+# Exits 0 on non-Linux platforms so macOS bundles are unaffected.
 #
 # Native per-arch builds only (same rule as the macOS stage): the triple
 # must agree with TAURI_ENV_TARGET_TRIPLE when Tauri exports it and with
@@ -89,15 +89,12 @@ if [ ! -f "$CLI_BIN" ]; then
     exit 1
 fi
 
-# Stage under the triple-suffixed name the bundler derives from
-# `bundle.externalBin` (`binaries/wyrd` relative to the Tauri config dir
-# plus `-<target-triple>`). Exactly one triple-suffixed file may exist:
-# a stale other-arch sidecar would otherwise sit beside the bundle
-# unreferenced, and the next cross-arch build could mistake it.
-STAGE_DIR="$ROOT/crates/wyrd-desktop/binaries"
+# Stage the plain-named binary the files mapping copies: no triple
+# suffix (unlike the externalBin sidecar shape) — one arch per bundle,
+# built natively, so the staged name is exact.
+STAGE_DIR="$ROOT/packaging/linux/stage"
 mkdir -p "$STAGE_DIR"
-rm -f "$STAGE_DIR"/wyrd-*
-STAGED="$STAGE_DIR/wyrd-$CLI_TRIPLE"
+STAGED="$STAGE_DIR/wyrd"
 cp "$CLI_BIN" "$STAGED"
 chmod +x "$STAGED"
 
