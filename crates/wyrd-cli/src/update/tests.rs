@@ -1480,6 +1480,39 @@ fn update_refuses_file_flags_beside_a_store_backend() {
 }
 
 #[test]
+fn update_refuses_the_passphrase_pipe_for_every_backend() {
+    // `wyrd update` spawns two verify children (plus a supervised
+    // owner under `--restart`) and forwards argv references: a
+    // stdin pipe reaches none of them, so the flag refuses rather
+    // than silently falling back to a configured file.
+    let temp = TempDir::new();
+    let drive = configured_drive(
+        &temp.0,
+        &format!(
+            "[drive]\nidentity_file = \"{}\"\npassphrase_file = \"{}\"\n",
+            temp.0.join("id").display(),
+            temp.0.join("pp").display()
+        ),
+    );
+    let config = load_drive_config(&drive, None)
+        .unwrap()
+        .expect("the configuration loads");
+    let mut piped = blank_credentials();
+    piped.passphrase_stdin = true;
+    let error = resolve_update_credentials(&piped, Some(&config)).unwrap_err();
+    assert!(error.to_string().contains("--passphrase-stdin"), "{error}");
+    let store_drive = configured_drive(
+        &temp.0,
+        "[drive]\ncredential_backend = \"os-store\"\ncredential_account = \"wyrd-drive-alpha\"\n",
+    );
+    let store_config = load_drive_config(&store_drive, None)
+        .unwrap()
+        .expect("the configuration loads");
+    let error = resolve_update_credentials(&piped, Some(&store_config)).unwrap_err();
+    assert!(error.to_string().contains("--passphrase-stdin"), "{error}");
+}
+
+#[test]
 fn update_resolves_the_store_reference_from_flags() {
     // A flag-sourced store reference needs no configuration: the
     // account flag plus the backend flag resolve on their own.

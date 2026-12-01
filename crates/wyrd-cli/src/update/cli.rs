@@ -24,6 +24,16 @@ pub(crate) fn resolve_update_credentials(
     credentials: &Credentials,
     config: Option<&LoadedConfig>,
 ) -> Result<CredentialForward, CliError> {
+    // The transaction spawns two verify children (and, under
+    // `--restart`, a supervised owner): a stdin pipe cannot be
+    // forwarded to any of them, and no child reads it — so the
+    // flag is refused for every backend rather than silently
+    // ignored beside a configured passphrase file.
+    if credentials.passphrase_stdin {
+        return Err(CliError::Usage(
+            "wyrd update never reads the passphrase pipe: --passphrase-stdin names stdin the transaction cannot forward to its verify children; omit it".to_string(),
+        ));
+    }
     match effective_backend(credentials, config)? {
         EffectiveBackend::File => {
             let identity_file = resolve_credential_path(
@@ -52,11 +62,6 @@ pub(crate) fn resolve_update_credentials(
             if credentials.identity_file.is_some() || credentials.passphrase_file.is_some() {
                 return Err(CliError::Usage(
                     "drive credentials name the OS credential store but --identity-file/--passphrase-file name files: one backend per drive".to_string(),
-                ));
-            }
-            if credentials.passphrase_stdin {
-                return Err(CliError::Usage(
-                    "drive credentials name the OS credential store: --passphrase-stdin names a pipe the store backend never reads".to_string(),
                 ));
             }
             Ok(CredentialForward::OsStore { account })
