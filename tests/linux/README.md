@@ -93,7 +93,8 @@ bundle: the exact layout the manifest's `type: dir` source expects
 `--expect-version` overrides the expected `update build:` line
 (default: the workspace `Cargo.toml` version). The golden stays
 flatpak-free: the leg installs `flatpak`/`flatpak-builder` on the
-clone, adds Flathub, fetches the 24.08 Platform/SDK, builds and
+clone, adds Flathub, fetches the runtime/SDK the manifest names
+(version read from the manifest, never pinned in the leg), builds and
 bundles, installs `--user`, proves the in-sandbox CLI reports the
 exact expected version, launches the desktop, asserts it stays alive,
 and screenshots it. AT-SPI driving inside the sandbox is out of scope;

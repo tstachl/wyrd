@@ -58,7 +58,7 @@ run_phase() {
     ssh_vm "$GUEST_ENV
 /bin/mkdir -p ~/wyrd-flatpak/logs
 nohup bash -c '$* ; echo DONE rc=\$?' > ~/wyrd-flatpak/logs/$log 2>&1 &
-echo \$! > ~/wyrd-flatpak/logs/$name.pid"
+echo \$! > ~/wyrd-flatpak/logs/$name.pid" || return 1
 }
 wait_phase() {
     local name="$1" i
@@ -82,7 +82,7 @@ set +e
     ssh_vm '/bin/rm -rf ~/wyrd-flatpak ~/wyrd-evidence; /bin/mkdir -p ~/wyrd-flatpak/src ~/wyrd-evidence'
     scp_to "$LINUX_LIB/../../packaging/linux/md.enesis.wyrd.yaml" "wyrd-flatpak/src/md.enesis.wyrd.yaml"
     scp_to "$STAGING" "wyrd-flatpak/src/staging"
-    check "staging_deployed" ssh_vm "test -f ~/wyrd-flatpak/src/staging/wyrd-desktop && test -f ~/wyrd-flatpak/src/staging/wyrd"
+    check "staging_deployed" ssh_vm "for f in wyrd-desktop wyrd md.enesis.wyrd.desktop md.enesis.wyrd.metainfo.xml md.enesis.wyrd.png; do test -f ~/wyrd-flatpak/src/staging/\$f || exit 1; done"
 
     # Toolchain on the clone (the golden stays flatpak-free).
     run_phase tools tools.log \
@@ -119,6 +119,7 @@ echo \$! > ~/wyrd-evidence/app.pid
 sleep 15
 /bin/kill -0 \"\$(cat ~/wyrd-evidence/app.pid)\""
     linux_screenshot "wyrd-flatpak-desktop.png"
+    check "screenshot_rendered" ssh_vm "test -s ~/wyrd-evidence/wyrd-flatpak-desktop.png"
 
     echo "TOTAL_FAILURES=$FAILURES"
     exit "$FAILURES"
