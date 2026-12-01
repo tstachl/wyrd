@@ -46,7 +46,7 @@ pass "workflow names the desktop gate with its ready-gated frontend job"
 # steps under fail-fast.
 match 'desktop.frontend = ' "$COMMANDS_CODE" \
   || die "default.nix: desktop.frontend command group missing"
-for step in 'bun install --frozen-lockfile' 'bun test' 'bun run typecheck' 'bun run build'; do
+for step in 'bun install --frozen-lockfile' 'bun test --isolate' 'bun run typecheck' 'bun run build'; do
   match "$step" "$COMMANDS_CODE" \
     || die "default.nix: desktop.frontend step '$step' missing"
 done
