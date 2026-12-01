@@ -101,6 +101,9 @@ grep -F >/dev/null 'wyrd_render_app_group "$HERE/WyrdCLI.entitlements"' \
 grep -F >/dev/null 'codesign --force --sign "$SIGN_IDENTITY" --entitlements "$CLI_ENTITLEMENTS" "$STAGED"' \
   "$ROOT/packaging/macos/stage-cli.sh" \
   || die "stage-cli.sh: CLI is not signed with its entitlements"
+grep -F >/dev/null 'wyrd_require_unambiguous_identity "$SIGN_IDENTITY"' \
+  "$ROOT/packaging/macos/stage-cli.sh" \
+  || die "stage-cli.sh: must refuse an ambiguous signing identity"
 grep -F >/dev/null 'staged CLI does not carry App Group' \
   "$ROOT/packaging/macos/stage-cli.sh" \
   || die "stage-cli.sh: missing post-sign entitlement check"

@@ -205,6 +205,7 @@ fi
 # The bundler seals the outer app over the staged tree, and the
 # install guard verifies the sealed copy deep-strict.
 SIGN_IDENTITY=${SIGN_IDENTITY:-$WYRD_ADHOC_IDENTITY}
+wyrd_require_unambiguous_identity "$SIGN_IDENTITY" || exit 1
 codesign --force --sign "$SIGN_IDENTITY" --entitlements "$CLI_ENTITLEMENTS" "$STAGED"
 
 # Fail closed if the entitlement did not survive signing: a CLI that

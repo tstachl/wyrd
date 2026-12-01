@@ -15,6 +15,7 @@ set -o pipefail 2>/dev/null || true
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 . "$ROOT/packaging/macos/app-group.sh"
+. "$ROOT/packaging/macos/sign-identity.sh"
 APP_GROUP=$(wyrd_app_group)
 echo "app group: $APP_GROUP" >&2
 OUT=${1:-"$HERE/build"}
@@ -79,6 +80,7 @@ rm -f "$HELPER"
 ENTITLEMENTS="$OUT/WyrdDomainRemover.entitlements"
 wyrd_render_app_group "$ROOT/packaging/macos/Wyrd.app.entitlements" \
     "$WYRD_APP_GROUP_DEFAULT" "$ENTITLEMENTS"
+wyrd_require_unambiguous_identity "$SIGN_IDENTITY" || exit 1
 codesign --force --sign "$SIGN_IDENTITY" \
     --identifier md.enesis.wyrd \
     --entitlements "$ENTITLEMENTS" \

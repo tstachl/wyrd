@@ -202,6 +202,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
         }
         APP_ENTITLEMENTS="$RELEASE_DIR/wyrd-app.entitlements"
         wyrd_render_app_group "$APP_ENTITLEMENTS_SRC" "$WYRD_APP_GROUP_DEFAULT" "$APP_ENTITLEMENTS"
+        wyrd_require_unambiguous_identity "${SIGN_IDENTITY:-}" || exit 1
         if wyrd_is_real_identity "${SIGN_IDENTITY:-}"; then
             codesign --force --sign "$SIGN_IDENTITY" --options runtime --timestamp \
                 --entitlements "$APP_ENTITLEMENTS" \

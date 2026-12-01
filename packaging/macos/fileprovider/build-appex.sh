@@ -204,6 +204,7 @@ fi
 # appex is the production signer output, and a Developer ID build
 # without it is not notarizable. Tauri's shallow outer-app signature
 # cannot repair a nested signature that lacks it.
+wyrd_require_unambiguous_identity "$SIGN_IDENTITY" || exit 1
 codesign --force --sign "$SIGN_IDENTITY" \
     --identifier md.enesis.wyrd.fileprovider \
     --entitlements "$ENTITLEMENTS" \
