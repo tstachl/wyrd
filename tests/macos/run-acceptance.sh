@@ -9,6 +9,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SCENARIO="$ROOT/tests/macos"
+# Verdict helper only: the lib's ssh/tart helpers stay unused here
+# (this runner keeps its own copies), but the exit verdict must come
+# from the same function the shell gate exercises.
+source "$SCENARIO/lib/common.sh"
 APP=""
 GOLDEN="${WYRD_TART_GOLDEN:-wyrd-macos-golden}"
 REVISION="unknown"
@@ -295,4 +299,8 @@ ssh_vm '/bin/sh -c '"'"'/usr/sbin/screencapture -x "$HOME/wyrd-accept-'"$DRIVE"'
 scp_from "$GUEST_HOME/wyrd-accept-$DRIVE-evidence/final-desktop.png" "$EVID/" || true
 
 echo "evidence: $EVID"
-exit "$STATUS"
+# A green driver without the serving precondition is not acceptance:
+# exit nonzero so a passing code can never accompany an
+# acceptance_pass:false metadata record.
+EXIT_STATUS="$(acceptance_exit_status "$STATUS" "$ACCEPTANCE_PASS")"
+exit "$EXIT_STATUS"

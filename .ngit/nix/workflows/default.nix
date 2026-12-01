@@ -118,6 +118,7 @@ in
       bash tests/shell/test-macos-link-order.sh
       bash tests/shell/test-dev-install.sh
       bash tests/shell/test-uninstall-dev.sh
+      bash tests/shell/test-acceptance-exit.sh
       bash tests/shell/test-registrar.sh
       bash tests/shell/test-deadwood.sh
       bash tests/shell/test-build-dmg.sh

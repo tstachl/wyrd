@@ -252,6 +252,20 @@ APPLESCRIPT
   [[ "$result" == "true" ]]
 }
 
+# Exit status for an acceptance run: a green driver without the
+# domain-serving precondition is not acceptance. The driver's own
+# failure status passes through when the precondition holds;
+# otherwise the run fails with 1 so automation cannot record a pass
+# while metadata.json says acceptance_pass:false.
+acceptance_exit_status() {
+  local driver_status="${1:-0}" serving="${2:-}"
+  if [[ "$serving" == "true" ]]; then
+    printf '%s\n' "$driver_status"
+  else
+    printf '1\n'
+  fi
+}
+
 tart_preflight() {
   command -v tart >/dev/null || { echo "tart not found; enter the devshell" >&2; exit 2; }
   tart list | grep -qE "[[:space:]]${GOLDEN}[[:space:]]" \
