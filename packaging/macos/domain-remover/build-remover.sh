@@ -79,11 +79,23 @@ rm -f "$HELPER"
 ENTITLEMENTS="$OUT/WyrdDomainRemover.entitlements"
 wyrd_render_app_group "$ROOT/packaging/macos/Wyrd.app.entitlements" \
     "$WYRD_APP_GROUP_DEFAULT" "$ENTITLEMENTS"
+# A display name can match several keychain items (an expired
+# certificate beside its replacement): codesign then fails with an
+# "ambiguous" error. A full hash always resolves uniquely, so only a
+# name needs the pre-check — fail closed here with the disambiguation
+# instead of aborting mid-build.
 codesign --force --sign "$SIGN_IDENTITY" \
     --identifier md.enesis.wyrd \
     --entitlements "$ENTITLEMENTS" \
     --options runtime \
-    "$HELPER"
+    "$HELPER" 2>"$OUT/codesign.err" || {
+    echo "error: signing the remover failed for identity '$SIGN_IDENTITY'." >&2
+    sed -n '1,3p' "$OUT/codesign.err" >&2
+    echo "If the name matches several keychain items, set SIGN_IDENTITY to the full" >&2
+    echo "40-character hash of the intended item from:" >&2
+    echo "  security find-identity -v -p codesigning" >&2
+    exit 1
+}
 
 echo "built $HELPER"
 codesign -dv "$HELPER" 2>&1 | sed -n '1,4p'

@@ -217,9 +217,17 @@ for agent in "$AGENTS_DIR"/md.enesis.wyrd.*.plist; do
 done
 
 # --- File Provider domains ---------------------------------------------
+# Without the app bundle there is nothing to stage the remover into
+# and no team to check it against, so domains can be neither verified
+# nor removed. Skip them with an explicit warning instead of aborting:
+# aborting would leave a half-uninstalled host with no way forward
+# short of reinstalling first. The final summary repeats the warning.
+DOMAINS_SKIPPED=0
 if [ "$REMOVE_DOMAINS" -eq 1 ] && [ -z "$APP" ] && [ "$DRY_RUN" -eq 0 ]; then
-    echo "error: no app bundle found; pass --app PATH so the signing team can be checked." >&2
-    exit 1
+    echo "warning: no app bundle found; domains can be neither verified nor removed." >&2
+    echo "warning: reinstall the app and re-run with --remove-domains for a full reset." >&2
+    REMOVE_DOMAINS=0
+    DOMAINS_SKIPPED=1
 fi
 # This is deliberately opt-in. The helper refuses to remove fewer than
 # every domain of the provider, so a stale subset can never wedge Finder.
@@ -241,7 +249,26 @@ if [ "$REMOVE_DOMAINS" -eq 1 ]; then
             echo "the app must be team-signed and SIGN_IDENTITY must name that team's identity." >&2
             exit 1
         fi
-        "$OUT/WyrdDomainRemover" --all
+        # File Provider resolves the caller's provider association from
+        # the containing app bundle: the same helper run standalone
+        # from a temp directory fails enumeration with -2001/-2014.
+        # Stage it inside the app it is about to clean, run it there,
+        # and remove the staged copy at once — the app removal below
+        # would take it anyway, but a failed removal must not leave a
+        # helper behind in an installed bundle.
+        if [ ! -d "$APP/Contents/MacOS" ]; then
+            echo "error: no Contents/MacOS in $APP; refusing to stage the remover." >&2
+            exit 1
+        fi
+        STAGED="$APP/Contents/MacOS/WyrdDomainRemover"
+        cp "$OUT/WyrdDomainRemover" "$STAGED"
+        if "$STAGED" --all; then
+            rm -f "$STAGED"
+        else
+            status=$?
+            rm -f "$STAGED"
+            exit $status
+        fi
     fi
 else
     echo "note: domains left in place; pass --remove-domains for a full reset"
@@ -305,11 +332,12 @@ if [ -e "$SUPPORT_DIR" ]; then
 fi
 
 # --- diagnostics exports -----------------------------------------------
+# These are files or whole mirrored trees, depending on the exporter.
 for export in "${TMPDIR:-/tmp}"/wyrd-diagnostics-*; do
     [ -e "$export" ] || continue
     say "remove temporary diagnostics export $export"
     if [ "$DRY_RUN" -eq 0 ]; then
-        rm -f -- "$export"
+        rm -rf -- "$export"
     fi
 done
 
@@ -334,7 +362,11 @@ if [ "$DRY_RUN" -eq 1 ]; then
 else
     echo "uninstall complete"
     if [ "$REMOVE_DOMAINS" -eq 0 ]; then
-        echo "warning: domains remain registered; this is not a full reset"
+        if [ "$DOMAINS_SKIPPED" -eq 1 ]; then
+            echo "warning: no app bundle, so domains were neither verified nor removed"
+        else
+            echo "warning: domains remain registered; this is not a full reset"
+        fi
     fi
     if [ "$DELETE_DATA" -eq 0 ]; then
         echo "warning: drive data and credentials remain on this host"
