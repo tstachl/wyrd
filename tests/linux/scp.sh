@@ -13,7 +13,6 @@ command -v expect >/dev/null 2>&1 || { echo "error: expect not found." >&2; exit
 
 IP="$(tart ip "$VM" 2>/dev/null | tail -1)"
 [ -n "$IP" ] || { echo "error: no IP for VM: $VM" >&2; exit 2; }
-PASSWORD="${WYRD_TART_PASSWORD:-admin}"
 
 case "$DIR" in
   up) SRC_ARG="$SRC"; DST_ARG="admin@$IP:$DST" ;;
@@ -21,4 +20,5 @@ case "$DIR" in
   *) echo "error: direction must be up or down." >&2; exit 2 ;;
 esac
 
-expect "$HERE/scp.exp" "$SRC_ARG" "$DST_ARG" "$PASSWORD"
+export WYRD_SSH_PASSWORD="${WYRD_TART_PASSWORD:-admin}"
+expect "$HERE/scp.exp" "$SRC_ARG" "$DST_ARG"

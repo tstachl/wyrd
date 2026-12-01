@@ -29,8 +29,8 @@ sudo -n pacman -S --needed --noconfirm \
 # else in the template firewall stays as shipped.
 echo "provision: ssh throttle"
 sudo -n ufw status numbered 2>/dev/null \
-    | grep -E '22/tcp.*LIMIT' | sed -E 's/^[^0-9]*([0-9]+).*/\1/' | sort -rn \
-    | while read -r n; do printf 'y\n' | sudo -n ufw delete "$n"; done
+    | { grep -E '22/tcp.*LIMIT' || true; } | sed -E 's/^[^0-9]*([0-9]+).*/\1/' \
+    | sort -rn | while read -r n; do printf 'y\n' | sudo -n ufw delete "$n"; done
 sudo -n ufw status 2>/dev/null | grep -q '22/tcp.*LIMIT' && {
     echo "error: ssh LIMIT rule still present." >&2
     exit 1

@@ -2,11 +2,13 @@
 # its status. Args: <ip> <password> <script> <envoy>. Separate file (not
 # `expect -c`) so neither bash nor Tcl mangles the guest bytes: the
 # script content passes through `send` verbatim.
+# Args: <ip> <script> <envoy>. The password travels in
+# WYRD_SSH_PASSWORD, not argv, so it never appears in host `ps`.
 set timeout 300
 set ip [lindex $argv 0]
-set password [lindex $argv 1]
-set scriptfile [lindex $argv 2]
-set envoy [lindex $argv 3]
+set scriptfile [lindex $argv 1]
+set envoy [lindex $argv 2]
+set password $env(WYRD_SSH_PASSWORD)
 
 spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=15 admin@$ip
@@ -16,7 +18,13 @@ expect {
   timeout { puts "ssh: timeout waiting for password prompt"; exit 3 }
 }
 expect {
+  # Shell-readiness handshake: the golden's default prompt first, then
+  # common sh/bash/zsh/root endings, so a prompt-theme change degrades
+  # instead of hanging every connection for the full 300 s timeout.
   "❯" { }
+  "$ " { }
+  "# " { }
+  "% " { }
   timeout { puts "ssh: timeout waiting for shell"; exit 4 }
 }
 send "$envoy"

@@ -28,4 +28,5 @@ while IFS='=' read -r name value; do
     esac
 done < <(env)
 
-expect "$HERE/ssh.exp" "$IP" "${WYRD_TART_PASSWORD:-admin}" "$SCRIPT" "$ENVOY"
+export WYRD_SSH_PASSWORD="${WYRD_TART_PASSWORD:-admin}"
+expect "$HERE/ssh.exp" "$IP" "$SCRIPT" "$ENVOY"

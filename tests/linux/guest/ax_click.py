@@ -46,7 +46,11 @@ def main():
             return
         try:
             name = node.name or ""
-            if label in name and (not role or node.getRoleName() == role):
+            role_name = node.getRoleName() or ""
+            # Substring on both sides: WebKitGTK reports this button's role
+            # as `button` here, while other AT-SPI stacks say `push
+            # button`. The leg passes "button" and matches either.
+            if label in name and (not role or role.lower() in role_name.lower()):
                 try:
                     node.queryAction()
                     found.append(node)

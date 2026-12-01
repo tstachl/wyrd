@@ -1,9 +1,10 @@
-# Expect companion to scp.sh. Args: <src> <dst> <password>.
+# Expect companion to scp.sh. Args: <src> <dst>. The password travels
+# in WYRD_SSH_PASSWORD, not argv, so it never appears in host `ps`.
 # Separate file (not `expect -c`) so neither bash nor Tcl mangles paths.
 set timeout 300
 set srcarg [lindex $argv 0]
 set dstarg [lindex $argv 1]
-set password [lindex $argv 2]
+set password $env(WYRD_SSH_PASSWORD)
 
 spawn scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o ConnectTimeout=15 -r $srcarg $dstarg
