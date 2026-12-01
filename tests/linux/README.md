@@ -101,6 +101,45 @@ and screenshots it. AT-SPI driving inside the sandbox is out of scope;
 process-alive plus screenshot plus in-sandbox CLI output is the v1
 bar.
 
+## Flatpak create+mount leg
+
+`leg-flatpak-create-mount.sh` proves what the audit needs after
+install: create, mount, and file-manager visibility. It takes a
+prebuilt bundle plus the staging dir (the `wyrd` CLI doubles as the
+out-of-sandbox mounter), then on a fresh clone: install the bundle,
+generate the identity and bootstrap the drive `--no-service`
+(in-sandbox CLI against an explicit `--filesystem` grant — the
+sandbox home is an empty per-run view, so credential and drive paths
+must live in the granted dir), mount out-of-sandbox with the staging
+CLI (in-sandbox FUSE has no helper), round-trip a file, and
+screenshot Folio on the live projection.
+
+```sh
+./tests/linux/leg-flatpak-create-mount.sh \
+  --bundle /path/to/Wyrd.flatpak \
+  --staging /path/to/staging \
+  --revision <git-sha>
+```
+
+## Flatpak second-device leg
+
+`leg-flatpak-second-device.sh` proves admission end to end on paired
+fresh clones: device one (owner) acts through the installed Flatpak,
+device two (newcomer) through the same-build staging CLI. Offline
+ceremony, no relay: pairing-request, owner invite sealing the
+invitation file (ferried host-side), newcomer join, then both sides
+agree — the owner lists both members and the genesis hashes match
+across the two keystores. Live sync convergence stays with the
+convergence suite; the join itself states catch-up arrives on the
+next mounted sync.
+
+```sh
+./tests/linux/leg-flatpak-second-device.sh \
+  --bundle /path/to/Wyrd.flatpak \
+  --staging /path/to/staging \
+  --revision <git-sha>
+```
+
 ## Rebuilding
 
 Rebuild when the base moves (weekly upstream rebuilds) or the baseline
