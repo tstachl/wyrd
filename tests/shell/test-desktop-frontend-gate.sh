@@ -63,11 +63,16 @@ for path in 'apps/desktop/**' 'crates/wyrd-desktop/tauri.conf.json' 'crates/wyrd
 done
 pass "trigger paths cover the frontend, the shell identity, the bun pins, and the gate"
 
-# 4. The package scripts the gate calls exist.
+# 4. The package scripts the gate calls exist, and the local test
+# script keeps `--isolate`: without it `bun run test` silently shares
+# one registry across files while CI stays isolated, so the
+# happy-dom lifecycle pollution would return locally unnoticed.
 for script in '"test":' '"typecheck":' '"build":'; do
   grep -F >/dev/null -- "$script" "$PACKAGE" \
     || die "package.json: script $script missing"
 done
+grep -F >/dev/null -- 'bun test --isolate' "$PACKAGE" \
+  || die "package.json: test script lost --isolate"
 pass "package scripts test, typecheck, and build exist"
 
 # 5. The suite itself is wired into the native CI shell job.
