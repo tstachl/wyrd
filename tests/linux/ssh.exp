@@ -1,0 +1,36 @@
+# Expect companion to ssh.sh: run a local script in the guest, exit with
+# its status. Args: <ip> <password> <script> <envoy>. Separate file (not
+# `expect -c`) so neither bash nor Tcl mangles the guest bytes: the
+# script content passes through `send` verbatim.
+set timeout 300
+set ip [lindex $argv 0]
+set password [lindex $argv 1]
+set scriptfile [lindex $argv 2]
+set envoy [lindex $argv 3]
+
+spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=15 admin@$ip
+expect {
+  "are you sure you want to continue connecting" { send "yes\r"; exp_continue }
+  "password:" { send "$password\r" }
+  timeout { puts "ssh: timeout waiting for password prompt"; exit 3 }
+}
+expect {
+  "❯" { }
+  timeout { puts "ssh: timeout waiting for shell"; exit 4 }
+}
+send "$envoy"
+send "bash -s <<'WYRD_SSH_EOF'\r"
+set fh [open $scriptfile r]
+send [read $fh]
+close $fh
+send "WYRD_SSH_EOF\r"
+expect {
+  "WYRD_SSH_EOF" { }
+  timeout { puts "ssh: timeout waiting for script"; exit 5 }
+}
+send "echo \"WYRD_SSH_DONE:\$?\"\r"
+expect {
+  -re {WYRD_SSH_DONE:([0-9]+)} { exit $expect_out(1,string) }
+  timeout { puts "ssh: timeout waiting for completion"; exit 6 }
+}

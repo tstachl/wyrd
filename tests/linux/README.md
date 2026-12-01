@@ -1,0 +1,80 @@
+# Linux desktop UI testing (Tart + Omarchy golden)
+
+Linux UI legs run on Tart, on the same Mac host as the macOS legs — not on
+Incus. The stock Cirrus Linux images (`ubuntu`/`debian`/`fedora`) are
+headless server images, so the Linux golden is Omarchy (Arch + Hyprland):
+a real Wayland desktop with autologin, SSH, and AT-SPI on the session bus.
+
+## Golden image (one-time per rebuild)
+
+The golden is local-only (`wyrd-linux-golden`), never pushed. Build it
+from the pinned base digest, never `latest` (Omarchy rebuilds weekly):
+
+```sh
+tart clone ghcr.io/cirruslabs/omarchy@sha256:25ea6edc3b55ffdc01324b30ad94d356709636839fe3a429b99df4a0b65f5293 wyrd-linux-golden
+tart set wyrd-linux-golden --disk-size 50
+tart run --no-graphics wyrd-linux-golden
+```
+
+First boot provisions the `admin` account (password `admin`) and takes
+~10 minutes; SSH fails cleanly until it finishes. Then provision the
+leg baseline from the repo root:
+
+```sh
+WYRD_LINUX_BASE=ghcr.io/cirruslabs/omarchy@sha256:25eaed... \
+  ./tests/linux/ssh.sh wyrd-linux-golden ./tests/linux/provision-golden.sh
+```
+
+The provisioner ends with `sync`: Tart stop does not cleanly shut the
+guest down, so un-synced home writes vanish across a stop/boot cycle
+(pacman installs survive because pacman syncs itself — verified
+empirically on the golden). Never stop the VM between provisioning and
+that sync.
+
+`provision-golden.sh` is idempotent: FUSE runtime (AppImage execution),
+`grim`/`slurp`, `python-atspi`, `webkit2gtk-4.1`, plus a manifest at
+`~/.wyrd-golden/manifest.txt` and the session baseline (Wayland socket,
+`org.a11y.Bus`, trial screenshot). It fails loudly on any miss — a
+golden that provisions green is the whole baseline contract. It also
+deletes the template's `ufw limit 22/tcp` rate-limit and allows SSH
+outright: a leg opens a connection per check and trips the limit
+mid-run, locking itself out with "Connection refused" (three dead legs
+verified it). The Tart bridge is host-isolated; the rest of the
+template firewall stays as shipped.
+
+```sh
+tart stop wyrd-linux-golden
+```
+
+Do not install Wyrd in the golden image, and do not create drives or
+credentials there: legs deploy the exact artifact under test onto a
+clean home, the same rule as the macOS golden.
+
+## Legs
+
+`leg-*.sh` drives one scenario on a disposable golden clone, mirroring
+`tests/macos/`: clone, wait for the session baseline (SSH, Wayland,
+a11y bus, golden manifest), deploy the exact AppImage under test, drive
+the app over AT-SPI with the `guest/ax_*.py` helpers, screenshot with
+`grim`, pull evidence and destroy the clone.
+
+```sh
+./tests/linux/leg-onboarding-create.sh \
+  --appimage /path/to/Wyrd_0.4.0_aarch64.AppImage \
+  --revision <git-sha>
+```
+
+All legs take `--keep` to leave the clone for debugging and `--revision`
+to stamp `metadata.json`. `WYRD_LINUX_GOLDEN` overrides the golden name;
+`WYRD_TART_PASSWORD` overrides the SSH password (default `admin`, the
+template contract). `tests/linux/ssh.sh` and `scp.sh` are the only
+transport: password auth via expect, guest exit status propagated, no
+agent or key setup in the golden.
+
+## Rebuilding
+
+Rebuild when the base moves (weekly upstream rebuilds) or the baseline
+package set changes: delete the golden, repeat the clone above with the
+new digest, update the digest in this file and in `provision-golden.sh`
+callers. Legs take the golden name from `WYRD_LINUX_GOLDEN` (default
+`wyrd-linux-golden`) and pin the base digest they were verified against.
