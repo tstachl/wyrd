@@ -1,0 +1,43 @@
+# Expect companion to ssh.sh: run a local script in the guest, exit with
+# its status. Args: <ip> <script> <envoy>. The password travels in
+# WYRD_SSH_PASSWORD, not argv, so it never appears in host `ps`.
+# Separate file (not `expect -c`) so neither bash nor Tcl mangles the
+# guest bytes: the script content passes through `send` verbatim.
+set timeout 300
+set ip [lindex $argv 0]
+set scriptfile [lindex $argv 1]
+set envoy [lindex $argv 2]
+set password $env(WYRD_SSH_PASSWORD)
+
+spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=15 admin@$ip
+expect {
+  "are you sure you want to continue connecting" { send "yes\r"; exp_continue }
+  "password:" { send "$password\r" }
+  timeout { puts "ssh: timeout waiting for password prompt"; exit 3 }
+}
+expect {
+  # Shell-readiness handshake: the golden's default prompt first, then
+  # common sh/bash/zsh/root endings, so a prompt-theme change degrades
+  # instead of hanging every connection for the full 300 s timeout.
+  "❯" { }
+  "$ " { }
+  "# " { }
+  "% " { }
+  timeout { puts "ssh: timeout waiting for shell"; exit 4 }
+}
+send "$envoy"
+send "bash -s <<'WYRD_SSH_EOF'\r"
+set fh [open $scriptfile r]
+send [read $fh]
+close $fh
+send "WYRD_SSH_EOF\r"
+expect {
+  "WYRD_SSH_EOF" { }
+  timeout { puts "ssh: timeout waiting for script"; exit 5 }
+}
+send "echo \"WYRD_SSH_DONE:\$?\"\r"
+expect {
+  -re {WYRD_SSH_DONE:([0-9]+)} { exit $expect_out(1,string) }
+  timeout { puts "ssh: timeout waiting for completion"; exit 6 }
+}
