@@ -10,11 +10,16 @@ t = "nextest run"
 # reach wyrd-core/wyrd-daemon/wyrd-cli, which fast-sync does not run).
 # `fast-all` is the whole workspace under the local profile; the PR gate
 # stays `cargo nextest run` (default profile), and master CI runs only
-# `--profile slow` plus doctests (rust-slow.yaml).
+# `--profile slow` plus doctests (rust-slow.yaml). `fast-all` passes
+# `--no-fail-fast` on purpose: nextest stops scheduling after the first
+# failure by default, so one wall-clock miss used to skip hundreds of
+# tests and hide real regressions behind the flake (see the wall-clock
+# flake issue). The pre-push lane must run everything; the per-crate
+# loops above stay fail-fast for edit-loop speed.
 fast-format = "nextest run --profile local -p wyrd-format -p wyrd-namespace"
 fast-view = "nextest run --profile local -p wyrd-view"
 fast-sync = "nextest run --profile local -p wyrd-sync"
 fast-core = "nextest run --profile local -p wyrd-core"
 fast-daemon = "nextest run --profile local -p wyrd-daemon"
 fast-cli = "nextest run --profile local -p wyrd-cli"
-fast-all = "nextest run --profile local"
+fast-all = "nextest run --profile local --no-fail-fast"

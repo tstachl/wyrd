@@ -8,6 +8,29 @@ Object.defineProperty(globalThis, "window", {
   configurable: true,
 });
 
+// Fail the run on errors the harness otherwise prints and ignores:
+// Svelte reports effect faults that escape a test (pending effects
+// firing after happy-dom teardown, across files sharing one
+// registry) through `console.error`, which `bun test` prints beside
+// a green summary and a zero exit. bun attributes in-test faults to
+// the running test itself; this trap covers the remainder: any
+// `console.error` carrying an `Error` marks the run failed. Plain
+// text logs pass through untouched. Installed once per process (the
+// preload loads per worker under `--isolate`, and twice under
+// `bun run test`, whose explicit `--preload` stacks on the bunfig
+// entry).
+if (!(globalThis as Record<string, unknown>).__wyrdHarnessGuard) {
+  (globalThis as Record<string, unknown>).__wyrdHarnessGuard = true;
+  const originalError = console.error.bind(console);
+  console.error = (...args: unknown[]) => {
+    if (args.some((arg) => arg instanceof Error)) {
+      process.exitCode = 1;
+      originalError("[wyrd-harness] console.error carried an Error; failing the run.");
+    }
+    originalError(...args);
+  };
+}
+
 // Svelte component loader for behavioral tests (see
 // `src/lib/views/unlock-behavior.test.ts`). Compiles `.svelte`
 // sources to DOM-target JS on import: TypeScript script blocks are

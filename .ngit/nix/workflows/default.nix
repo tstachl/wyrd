@@ -282,8 +282,8 @@ in
       cd apps/desktop
       say "bun install (frozen lockfile)"
       bun install --frozen-lockfile
-      say "bun test"
-      bun test
+      say "bun test (isolated: one file's pending Svelte effects must never traverse the next file's DOM)"
+      bun test --isolate
       say "svelte-check"
       bun run typecheck
       say "vite build"
