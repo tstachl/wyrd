@@ -1,0 +1,20 @@
+# Expect companion to scp.sh. Args: <src> <dst> <password>.
+# Separate file (not `expect -c`) so neither bash nor Tcl mangles paths.
+set timeout 300
+set srcarg [lindex $argv 0]
+set dstarg [lindex $argv 1]
+set password [lindex $argv 2]
+
+spawn scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o ConnectTimeout=15 -r $srcarg $dstarg
+expect {
+  "are you sure you want to continue connecting" { send "yes\r"; exp_continue }
+  "password:" { send "$password\r" }
+  timeout { puts "scp: timeout waiting for password prompt"; exit 3 }
+}
+expect {
+  "100%" { }
+  eof { }
+  timeout { puts "scp: transfer timeout"; exit 4 }
+}
+expect eof
