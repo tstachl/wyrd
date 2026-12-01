@@ -1,6 +1,7 @@
 //! Transaction orchestration: the full `wyrd update` flow from
 //! quiescence through staging, swap, and verify. Runs below secrets —
-//! credential paths forward to the verification child, never opened here.
+//! the credential reference forwards to the verification child,
+//! never opened here.
 //!
 use crate::CliError;
 use std::path::{Path, PathBuf};
@@ -14,10 +15,10 @@ use super::supervise::*;
 /// converge leftovers, resolve, require quiescence, stage,
 /// preflight, early verification refusal, swap (recording
 /// `Swapped` between the renames), authoritative verify, commit
-/// or roll back, hand back. Credential paths are forwarded to
-/// the verification child, never read here: the parent's
-/// failures stay usage errors, and secrets stay in the child
-/// that opens custody.
+/// or roll back, hand back. Runs below secrets — the credential
+/// reference forwards to the verification child, never read here:
+/// the parent's failures stay usage errors, and secrets stay in
+/// the child that opens custody.
 ///
 /// The request carries `exe` (not `current_exe`) so tests run
 /// the whole transaction against scratch binaries without
@@ -27,8 +28,7 @@ use super::supervise::*;
 pub(crate) struct UpdateRequest<'a> {
     pub drive_dir: &'a Path,
     pub archive: &'a Path,
-    pub identity_file: &'a Path,
-    pub passphrase_file: &'a Path,
+    pub credentials: &'a CredentialForward,
     pub relays: &'a [String],
     pub restart: bool,
     pub exe: &'a Path,
@@ -51,8 +51,7 @@ pub(crate) enum UpdateOutcome {
         exe: PathBuf,
         drive: PathBuf,
         relays: Vec<String>,
-        identity_file: PathBuf,
-        passphrase_file: PathBuf,
+        credentials: CredentialForward,
     },
 }
 
@@ -60,8 +59,7 @@ pub(crate) fn update_run(request: &UpdateRequest<'_>) -> Result<UpdateOutcome, C
     let UpdateRequest {
         drive_dir,
         archive,
-        identity_file,
-        passphrase_file,
+        credentials,
         relays,
         restart,
         exe,
@@ -151,13 +149,7 @@ pub(crate) fn update_run(request: &UpdateRequest<'_>) -> Result<UpdateOutcome, C
         request,
         &identity,
         &own,
-        run_verify_child(
-            &next_path(exe),
-            drive_dir,
-            identity_file,
-            passphrase_file,
-            VERIFY_TIMEOUT,
-        ),
+        run_verify_child(&next_path(exe), drive_dir, credentials, VERIFY_TIMEOUT),
     )? {
         return Ok(outcome);
     }
@@ -168,13 +160,7 @@ pub(crate) fn update_run(request: &UpdateRequest<'_>) -> Result<UpdateOutcome, C
         "update swapped: {} in place, verification next",
         exe.display()
     );
-    match run_verify_child(
-        exe,
-        drive_dir,
-        identity_file,
-        passphrase_file,
-        VERIFY_TIMEOUT,
-    ) {
+    match run_verify_child(exe, drive_dir, credentials, VERIFY_TIMEOUT) {
         Ok(VerifyOutcome::Verified) => {}
         Ok(VerifyOutcome::Rejected) => {
             return rollback_swapped(
@@ -213,13 +199,7 @@ pub(crate) fn update_run(request: &UpdateRequest<'_>) -> Result<UpdateOutcome, C
         },
     );
     if *restart {
-        Ok(supervise_outcome(
-            exe,
-            drive_dir,
-            relays,
-            identity_file,
-            passphrase_file,
-        ))
+        Ok(supervise_outcome(exe, drive_dir, relays, credentials))
     } else {
         println!(
             "update handoff: start the service to run {}",
@@ -318,8 +298,7 @@ fn finish_early_refusal(
             request.exe,
             request.drive_dir,
             request.relays,
-            request.identity_file,
-            request.passphrase_file,
+            request.credentials,
         )))
     } else {
         Err(failure)
@@ -365,8 +344,7 @@ fn rollback_swapped(
             request.exe,
             request.drive_dir,
             request.relays,
-            request.identity_file,
-            request.passphrase_file,
+            request.credentials,
         ));
     }
     Err(failure)
@@ -376,14 +354,12 @@ fn supervise_outcome(
     exe: &Path,
     drive: &Path,
     relays: &[String],
-    identity_file: &Path,
-    passphrase_file: &Path,
+    credentials: &CredentialForward,
 ) -> UpdateOutcome {
     UpdateOutcome::Supervise {
         exe: exe.to_path_buf(),
         drive: drive.to_path_buf(),
         relays: relays.to_vec(),
-        identity_file: identity_file.to_path_buf(),
-        passphrase_file: passphrase_file.to_path_buf(),
+        credentials: credentials.clone(),
     }
 }

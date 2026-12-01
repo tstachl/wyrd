@@ -2,6 +2,8 @@ use super::identity::*;
 use super::snapshot::*;
 use super::state::*;
 use super::*;
+use crate::args::Credentials;
+use crate::drive_config::load_drive_config;
 use crate::tests_harness::TempDir;
 use crate::CliError;
 use std::collections::BTreeMap;
@@ -672,12 +674,15 @@ fn test_identity(name: &str, version: &str) -> ArchiveIdentity {
 /// Credential paths the parent forwards without reading: real
 /// files (the child would open them), owned by this test's
 /// directory so no two tests share a path.
-fn forward_creds(dir: &Path) -> (PathBuf, PathBuf) {
+fn forward_creds(dir: &Path) -> CredentialForward {
     let identity = dir.join("fwd-identity");
     let passphrase = dir.join("fwd-passphrase");
     fs::write(&identity, b"forwarded").unwrap();
     fs::write(&passphrase, b"forwarded").unwrap();
-    (identity, passphrase)
+    CredentialForward::File {
+        identity_file: identity,
+        passphrase_file: passphrase,
+    }
 }
 
 /// A drive-shaped directory for transaction tests: the shape
@@ -712,7 +717,7 @@ fn check_drive_dir_refuses_non_drives() {
 fn update_request<'a>(
     drive: &'a Path,
     archive: &'a Path,
-    creds: &'a (PathBuf, PathBuf),
+    creds: &'a CredentialForward,
     relays: &'a [String],
     restart: bool,
     exe: &'a Path,
@@ -721,8 +726,7 @@ fn update_request<'a>(
     UpdateRequest {
         drive_dir: drive,
         archive,
-        identity_file: &creds.0,
-        passphrase_file: &creds.1,
+        credentials: creds,
         relays,
         restart,
         exe,
@@ -1322,8 +1326,10 @@ fn owner_command_names_the_hand_run_argv() {
         Path::new("/opt/wyrd"),
         Path::new("/srv/drive"),
         &["ws://localhost:9".to_owned()],
-        Path::new("/srv/id"),
-        Path::new("/srv/pp"),
+        &CredentialForward::File {
+            identity_file: PathBuf::from("/srv/id"),
+            passphrase_file: PathBuf::from("/srv/pp"),
+        },
     );
     assert_eq!(command.get_program(), Path::new("/opt/wyrd"));
     let args: Vec<_> = command
@@ -1347,6 +1353,239 @@ fn owner_command_names_the_hand_run_argv() {
 }
 
 #[test]
+fn owner_command_names_the_store_reference_argv() {
+    // The `--restart` handoff for a store-backed drive renders the
+    // same argv a hand-run owner takes: the backend plus the
+    // account, never file paths.
+    let command = owner_command(
+        Path::new("/opt/wyrd"),
+        Path::new("/srv/drive"),
+        &["ws://localhost:9".to_owned()],
+        &CredentialForward::OsStore {
+            account: "wyrd-drive-alpha".to_owned(),
+        },
+    );
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        vec![
+            "owner",
+            "/srv/drive",
+            "--relay",
+            "ws://localhost:9",
+            "--credential-backend",
+            "os-store",
+            "--credential-account",
+            "wyrd-drive-alpha",
+            "start",
+        ]
+    );
+}
+
+/// Blank credential flags: everything resolves from the drive
+/// configuration, exactly like every other subcommand.
+fn blank_credentials() -> Credentials {
+    Credentials {
+        identity_file: None,
+        passphrase_file: None,
+        passphrase_stdin: false,
+        credential_backend: None,
+        credential_account: None,
+    }
+}
+
+/// A drive directory carrying the given `default.toml`: the shape
+/// `load_drive_config` reads without a `--config` override.
+fn configured_drive(dir: &Path, config: &str) -> PathBuf {
+    let drive = dir.join("drive");
+    fs::create_dir_all(&drive).unwrap();
+    fs::write(drive.join("LOCK"), b"").unwrap();
+    fs::write(drive.join("default.toml"), config).unwrap();
+    drive
+}
+
+#[test]
+fn update_resolves_the_store_reference_from_config() {
+    // The S2 regression: a drive migrated to (or provisioned with)
+    // OS credential storage carries no file paths, so the old
+    // unconditional path resolution refused before staging. The
+    // reference — backend plus account — is what forwards.
+    let temp = TempDir::new();
+    let drive = configured_drive(
+        &temp.0,
+        "[drive]\ncredential_backend = \"os-store\"\ncredential_account = \"wyrd-drive-alpha\"\n",
+    );
+    let config = load_drive_config(&drive, None)
+        .unwrap()
+        .expect("the configuration loads");
+    assert_eq!(
+        resolve_update_credentials(&blank_credentials(), Some(&config)).unwrap(),
+        CredentialForward::OsStore {
+            account: "wyrd-drive-alpha".to_owned(),
+        }
+    );
+}
+
+#[test]
+fn update_resolves_file_paths_from_config() {
+    // The file backend keeps its exact shape: flags, then the
+    // configuration, refused where nothing names a path.
+    let temp = TempDir::new();
+    let identity = temp.0.join("id");
+    let passphrase = temp.0.join("pp");
+    let drive = configured_drive(
+        &temp.0,
+        &format!(
+            "[drive]\nidentity_file = \"{}\"\npassphrase_file = \"{}\"\n",
+            identity.display(),
+            passphrase.display()
+        ),
+    );
+    let config = load_drive_config(&drive, None)
+        .unwrap()
+        .expect("the configuration loads");
+    assert_eq!(
+        resolve_update_credentials(&blank_credentials(), Some(&config)).unwrap(),
+        CredentialForward::File {
+            identity_file: identity,
+            passphrase_file: passphrase,
+        }
+    );
+}
+
+#[test]
+fn update_refuses_file_flags_beside_a_store_backend() {
+    // File flags beside a store configuration are ambiguity, not
+    // precedence: one backend per drive, refused with its name —
+    // the same refusal the loader applies, so the parent and the
+    // verify child can never resolve different backends.
+    let temp = TempDir::new();
+    let drive = configured_drive(
+        &temp.0,
+        "[drive]\ncredential_backend = \"os-store\"\ncredential_account = \"wyrd-drive-alpha\"\n",
+    );
+    let config = load_drive_config(&drive, None)
+        .unwrap()
+        .expect("the configuration loads");
+    let mut flagged = blank_credentials();
+    flagged.identity_file = Some(PathBuf::from("/k/id"));
+    let error = resolve_update_credentials(&flagged, Some(&config)).unwrap_err();
+    assert!(
+        error.to_string().contains("one backend per drive"),
+        "{error}"
+    );
+}
+
+#[test]
+fn update_resolves_the_store_reference_from_flags() {
+    // A flag-sourced store reference needs no configuration: the
+    // account flag plus the backend flag resolve on their own.
+    let mut flagged = blank_credentials();
+    flagged.credential_backend = Some("os-store".to_owned());
+    flagged.credential_account = Some("flag-acct".to_owned());
+    assert_eq!(
+        resolve_update_credentials(&flagged, None).unwrap(),
+        CredentialForward::OsStore {
+            account: "flag-acct".to_owned(),
+        }
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn verify_child_receives_the_store_reference() {
+    // The staged double only verifies when the store account it is
+    // told to open arrives on its command line: the forwarded
+    // reference, never secret material.
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempDir::new();
+    let script = temp.0.join("account-gated-wyrd");
+    fs::write(
+        &script,
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"__update_verify\" ]; then\n\
+           printf 'update compatibility: verified (1 checks)\\nupdate check: script\\n'\n\
+           case \" $* \" in\n\
+             *\" --credential-account store-acct \"*) exit 0;;\n\
+             *) exit 3;;\n\
+           esac\n\
+         fi\n\
+         exit 9\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = run_verify_child(
+        &script,
+        Path::new("/srv/drive"),
+        &CredentialForward::OsStore {
+            account: "store-acct".to_owned(),
+        },
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(outcome, VerifyOutcome::Verified);
+    // A different account does not verify: the child opens what
+    // it is told, nothing else.
+    let outcome = run_verify_child(
+        &script,
+        Path::new("/srv/drive"),
+        &CredentialForward::OsStore {
+            account: "other-acct".to_owned(),
+        },
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    assert_eq!(outcome, VerifyOutcome::Rejected);
+}
+
+#[test]
+#[cfg(unix)]
+fn update_run_verifies_a_store_backed_drive_and_supervises() {
+    // End to end at the transaction level: with a store reference
+    // the whole flow — early verify, swap, authoritative verify,
+    // commit, `--restart` handoff — completes and the supervision
+    // request carries the same reference onward.
+    let temp = TempDir::new();
+    let exe = fake_exe(&temp.0);
+    let drive = fake_drive(&temp.0);
+    let credentials = CredentialForward::OsStore {
+        account: "wyrd-drive-alpha".to_owned(),
+    };
+    let script = script_binary(&temp.0, 0);
+    let archive = script_archive(&temp.0, &script);
+    let relays = vec!["ws://localhost:9".to_owned()];
+    let outcome = update_run(&update_request(
+        &drive,
+        &archive,
+        &credentials,
+        &relays,
+        true,
+        &exe,
+        None,
+    ))
+    .unwrap();
+    match outcome {
+        UpdateOutcome::Supervise {
+            exe: supervised,
+            drive: supervised_drive,
+            relays: supervised_relays,
+            credentials: supervised_credentials,
+        } => {
+            assert_eq!(supervised, exe);
+            assert_eq!(supervised_drive, drive);
+            assert_eq!(supervised_relays, relays);
+            assert_eq!(supervised_credentials, credentials);
+        }
+        UpdateOutcome::Done => panic!("restart must supervise, got Done"),
+    }
+    let verdict = read_verdict(&exe).unwrap().expect("verdict recorded");
+    assert_eq!(verdict.outcome, "done");
+}
+
+#[test]
 #[cfg(unix)]
 fn verify_child_timeout_is_an_operational_rollback() {
     let temp = TempDir::new();
@@ -1358,8 +1597,7 @@ fn verify_child_timeout_is_an_operational_rollback() {
     let error = run_verify_child(
         &script,
         Path::new("/srv/drive"),
-        &creds.0,
-        &creds.1,
+        &creds,
         Duration::from_secs(1),
     )
     .unwrap_err();

@@ -2,6 +2,9 @@
 //! binary and commits or rolls back. Owns the timeout that calls a
 //! wedged verification failed, never hung.
 //!
+//! The parent forwards the credential reference, never secrets:
+//! each child renders it as argv and resolves it through the
+//! normal loader, which opens custody.
 use crate::CliError;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -16,6 +19,53 @@ use super::state::*;
 /// child without hurrying a slow disk. A timeout rolls back like
 /// any other unverified outcome.
 pub(crate) const VERIFY_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The credential reference the update parent forwards to its
+/// children: file paths or the OS-store account, never secret
+/// material. The parent resolves the effective backend once
+/// (flags, then the drive configuration) and every child — the
+/// staged verify child, the authoritative verify child, and the
+/// supervised owner — receives the same reference rendered as
+/// argv, which each child's own `Credentials` parse resolves
+/// through the normal loader.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CredentialForward {
+    /// The hardened file backend: resolved paths.
+    File {
+        identity_file: PathBuf,
+        passphrase_file: PathBuf,
+    },
+    /// The OS credential store: the account label naming the
+    /// drive's item (a reference, never a secret).
+    OsStore { account: String },
+}
+
+impl CredentialForward {
+    /// Render the credential flags onto a child command: the same
+    /// flags a hand-run invocation takes, so supervised and manual
+    /// runs diverge nowhere.
+    pub(crate) fn push_credential_flags(&self, command: &mut std::process::Command) {
+        match self {
+            CredentialForward::File {
+                identity_file,
+                passphrase_file,
+            } => {
+                command
+                    .arg("--identity-file")
+                    .arg(identity_file)
+                    .arg("--passphrase-file")
+                    .arg(passphrase_file);
+            }
+            CredentialForward::OsStore { account } => {
+                command
+                    .arg("--credential-backend")
+                    .arg("os-store")
+                    .arg("--credential-account")
+                    .arg(account);
+            }
+        }
+    }
+}
 
 /// What the verification child reported. The child's own stdout
 /// (forwarded through) carries the U4 lines; this carries the
@@ -38,17 +88,13 @@ pub(crate) enum VerifyOutcome {
 pub(crate) fn run_verify_child(
     exe: &Path,
     drive: &Path,
-    identity_file: &Path,
-    passphrase_file: &Path,
+    credentials: &CredentialForward,
     timeout: Duration,
 ) -> Result<VerifyOutcome, CliError> {
-    let mut child = std::process::Command::new(exe)
-        .arg("__update_verify")
-        .arg(drive)
-        .arg("--identity-file")
-        .arg(identity_file)
-        .arg("--passphrase-file")
-        .arg(passphrase_file)
+    let mut child = std::process::Command::new(exe);
+    child.arg("__update_verify").arg(drive);
+    credentials.push_credential_flags(&mut child);
+    let mut child = child
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -274,19 +320,14 @@ pub(crate) fn owner_command(
     exe: &Path,
     drive: &Path,
     relays: &[String],
-    identity_file: &Path,
-    passphrase_file: &Path,
+    credentials: &CredentialForward,
 ) -> std::process::Command {
     let mut command = std::process::Command::new(exe);
     command.arg("owner").arg(drive);
     for relay in relays {
         command.arg("--relay").arg(relay);
     }
-    command
-        .arg("--identity-file")
-        .arg(identity_file)
-        .arg("--passphrase-file")
-        .arg(passphrase_file);
+    credentials.push_credential_flags(&mut command);
     command.arg("start");
     command
 }
@@ -305,11 +346,10 @@ pub(crate) fn supervise(
     exe: &Path,
     drive: &Path,
     relays: &[String],
-    identity_file: &Path,
-    passphrase_file: &Path,
+    credentials: &CredentialForward,
 ) -> Result<(), CliError> {
     crate::install_shutdown_handler()?;
-    let mut child = owner_command(exe, drive, relays, identity_file, passphrase_file)
+    let mut child = owner_command(exe, drive, relays, credentials)
         .spawn()
         .map_err(|source| CliError::Usage(format!("restart child failed to start ({source})")))?;
     // Grace mirrors the owner's own teardown horizon: its TERM

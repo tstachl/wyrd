@@ -1,6 +1,7 @@
 //! Verification child: opens the drive without disturbing the live
 //! owner and runs the compatibility checks. The only update path that
-//! opens custody — the parent forwards credential paths, never secrets.
+//! opens custody — the parent forwards the credential reference,
+//! never secrets.
 //!
 use crate::CliError;
 use std::path::Path;
