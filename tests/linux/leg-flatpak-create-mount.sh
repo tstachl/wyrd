@@ -90,7 +90,7 @@ set +e
     scp_to "$STAGING/wyrd" "wyrd-proof/wyrd-cli"
     scp_to "$LINUX_LIB/guest" "wyrd-leg"
     scp_to "$LINUX_LIB/../../packaging/linux/md.enesis.wyrd.yaml" "wyrd-proof/md.enesis.wyrd.yaml"
-    check "staging_deployed" ssh_vm "test -f ~/wyrd-proof/Wyrd.flatpak && test -f ~/wyrd-proof/wyrd-cli && test -f ~/wyrd-leg/ax_list.py"
+    check "staging_deployed" ssh_vm "test -f ~/wyrd-proof/Wyrd.flatpak && test -f ~/wyrd-proof/wyrd-cli && test -f ~/wyrd-proof/md.enesis.wyrd.yaml"
     ssh_vm 'chmod +x ~/wyrd-proof/wyrd-cli'
 
     # Toolchain plus the Platform runtime the manifest names. No SDK,
