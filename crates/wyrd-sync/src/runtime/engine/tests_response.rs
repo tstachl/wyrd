@@ -20,6 +20,7 @@ use crate::durable::{
 };
 use crate::keys::DeviceEncryptionSecret;
 use crate::membership::test_util::{drive as member_drive, Builder};
+use crate::membership::TransitionStatus;
 use crate::runtime::author::{capability_obligation, transition_obligation};
 use crate::runtime::respond::{AnswerReport, MAX_RESPONSE_SENDS_PER_STATEMENT};
 use crate::runtime::test_util::{
@@ -404,6 +405,113 @@ fn successor_statement_retires_the_ancestor_it_validates() {
     assert_eq!(report.sent, 0, "nothing missing, nothing sends");
     let loaded = fx.engine.store.load().unwrap();
     assert_eq!(loaded.transition_reconciled.len(), 2);
+}
+
+/// A pending successor retires nothing: the sender observed the
+/// successor but not its predecessor, so the successor is Pending
+/// (gap at the outstanding predecessor) and its ancestry is
+/// unvalidated. The predecessor obligation stays pending and no
+/// `TransitionReconciled` commits for it.
+#[test]
+fn pending_successor_retires_nothing() {
+    let mut fx = fixture();
+    let (_, r) = requester();
+    let (mut builder, genesis) = Builder::genesis(10);
+    let middle = builder.child(vec![Change::Rotate]);
+    let tip = builder.child(vec![Change::Rotate]);
+    let middle_id = middle.transition_id();
+    let tip_id = tip.transition_id();
+    fx.engine
+        .commit_facts(&[
+            Fact::Transition(genesis),
+            Fact::Transition(tip),
+            Fact::TransitionQueued(middle_id, r),
+        ])
+        .unwrap();
+    let rebuilt = fx.engine.cached_rebuilt().unwrap();
+    assert_eq!(
+        rebuilt.log.status(&tip_id),
+        Some(TransitionStatus::Pending),
+        "the successor is pending on the missing predecessor"
+    );
+    let evidence = ReconciliationEvidence {
+        transitions: BTreeSet::from([tip_id]),
+        snapshots: BTreeSet::new(),
+        capabilities: BTreeSet::new(),
+    };
+    state(&mut fx, r, evidence);
+    let mut mailbox = NullMailbox;
+    let report = fx
+        .engine
+        .answer_reconciliation(&mut mailbox, &mut PublishBudget::unbounded())
+        .unwrap();
+    assert_eq!(report.retired, 0, "unvalidated ancestry retires nothing");
+    assert_eq!(
+        fx.engine.runtime_state().unwrap().pending_transitions(),
+        vec![(middle_id, r)],
+        "the predecessor obligation stays pending"
+    );
+    let loaded = fx.engine.store.load().unwrap();
+    assert!(
+        loaded.transition_reconciled.is_empty(),
+        "no retirement commits for the uncovered predecessor"
+    );
+}
+
+/// An invalid successor retires nothing: the sender observed the
+/// successor but it fails validation, so its ancestry is
+/// unvalidated even though the predecessor is valid and observed.
+/// The predecessor obligation stays pending and no
+/// `TransitionReconciled` commits for it.
+#[test]
+fn invalid_successor_retires_nothing() {
+    let mut fx = fixture();
+    let (_, r) = requester();
+    let (mut builder, genesis) = Builder::genesis(10);
+    let middle = builder.child(vec![Change::Rotate]);
+    let valid_tip = builder.child(vec![Change::Rotate]);
+    let mut invalid_tip = valid_tip;
+    invalid_tip.signature = [0xFF; 64];
+    let middle_id = middle.transition_id();
+    let invalid_id = invalid_tip.transition_id();
+    fx.engine
+        .commit_facts(&[
+            Fact::Transition(genesis),
+            Fact::Transition(middle),
+            Fact::Transition(invalid_tip),
+            Fact::TransitionQueued(middle_id, r),
+        ])
+        .unwrap();
+    let rebuilt = fx.engine.cached_rebuilt().unwrap();
+    assert!(
+        matches!(
+            rebuilt.log.status(&invalid_id),
+            Some(TransitionStatus::Invalid(_))
+        ),
+        "the tampered successor is invalid"
+    );
+    let evidence = ReconciliationEvidence {
+        transitions: BTreeSet::from([invalid_id]),
+        snapshots: BTreeSet::new(),
+        capabilities: BTreeSet::new(),
+    };
+    state(&mut fx, r, evidence);
+    let mut mailbox = NullMailbox;
+    let report = fx
+        .engine
+        .answer_reconciliation(&mut mailbox, &mut PublishBudget::unbounded())
+        .unwrap();
+    assert_eq!(report.retired, 0, "unvalidated ancestry retires nothing");
+    assert_eq!(
+        fx.engine.runtime_state().unwrap().pending_transitions(),
+        vec![(middle_id, r)],
+        "the predecessor obligation stays pending"
+    );
+    let loaded = fx.engine.store.load().unwrap();
+    assert!(
+        loaded.transition_reconciled.is_empty(),
+        "no retirement commits for the uncovered predecessor"
+    );
 }
 
 /// An unknown successor proves nothing: the evidence names a

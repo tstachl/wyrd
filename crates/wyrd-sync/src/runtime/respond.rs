@@ -425,18 +425,22 @@ fn outstanding_capabilities(runtime: &RuntimeState, recipient: &DeviceId) -> Vec
 /// the chain through T requires T, so the successor case cannot
 /// false-positive. A successor the sender never observed proves
 /// nothing: divergent histories are the case being reconciled, and
-/// an unknown id is retransmitted, never retired. The conservative
-/// direction throughout: omission costs retransmission, assertion
-/// would cost the obligation.
+/// an unknown id is retransmitted, never retired. Only valid
+/// history (Canonical, Contested, Voided) evidences or carries
+/// ancestry: a pending, invalid, orphaned, or unobserved successor
+/// contributes nothing, and the walk stops at the first such link.
+/// The conservative direction throughout: omission costs
+/// retransmission, assertion would cost the obligation.
 ///
 /// One ancestry pass per statement, not one walk per pair: every
 /// evidenced transition's prev-chain is walked once and its
 /// ancestors marked, then outstanding filters against the marked
 /// set. Predicate bit-identical to the pairwise form — a statement
-/// covers T iff T is held or some known evidenced successor's
-/// validated chain passes through T, with unknown links
-/// (unobserved successors, gaps mid-chain) contributing nothing
-/// either way — without the multiplicative re-walk.
+/// covers T iff T is held or some valid evidenced successor's
+/// validated chain passes through T, with unknown or unvalidated
+/// links (unobserved successors, gaps mid-chain, pending, invalid,
+/// orphaned) contributing nothing either way — without the
+/// multiplicative re-walk.
 fn covered_transitions(
     outstanding: &[TransitionId],
     evidence: &ReconciliationEvidence,
@@ -447,7 +451,7 @@ fn covered_transitions(
     }
     let mut ancestral = BTreeSet::new();
     for successor in &evidence.transitions {
-        if log.transition(successor).is_none() {
+        if !is_valid_history(log, successor) {
             continue;
         }
         let mut cursor = *successor;
@@ -457,6 +461,9 @@ fn covered_transitions(
             };
             match t.prev {
                 Some(prev) => {
+                    if !is_valid_history(log, &prev) {
+                        break;
+                    }
                     ancestral.insert(prev);
                     cursor = prev;
                 }
@@ -469,6 +476,21 @@ fn covered_transitions(
         .copied()
         .filter(|id| evidence.transitions.contains(id) || ancestral.contains(id))
         .collect()
+}
+
+/// Valid history for reconciliation ancestry: Canonical, Contested,
+/// and Voided alike are valid (all carry derived state). Pending,
+/// Invalid, Orphaned, and unobserved ids never evidence ancestry —
+/// a chain through them is unvalidated, so it retires nothing.
+fn is_valid_history(log: &MembershipLog, id: &TransitionId) -> bool {
+    matches!(
+        log.status(id),
+        Some(
+            crate::membership::TransitionStatus::Canonical
+                | crate::membership::TransitionStatus::Contested
+                | crate::membership::TransitionStatus::Voided
+        )
+    )
 }
 
 /// Stage 2 for capabilities: which outstanding epochs R's evidence
