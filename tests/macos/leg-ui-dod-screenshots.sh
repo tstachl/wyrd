@@ -62,10 +62,32 @@ page_down() {
   ssh_vm '/usr/bin/osascript -e '"'"'tell application "System Events" to key code 121'"'"'' >/dev/null 2>&1 || true
   sleep 1
 }
+safari_page_down() {
+  ssh_vm '/usr/bin/osascript -e '"'"'tell application "Safari" to activate'"'"'' >/dev/null 2>&1 || true
+  sleep 1
+  ssh_vm '/usr/bin/osascript -e '"'"'tell application "System Events" to key code 121'"'"'' >/dev/null 2>&1 || true
+  sleep 1
+}
+safari_load() {
+  # Fresh load per frame: each load resets the scroll to the top,
+  # and the page's own anchor handling positions content — no
+  # paging keys needed (the capture dialog eats them).
+  ssh_vm "/usr/bin/open -a Safari 'http://localhost:8123/shots.html$1'" >/dev/null 2>&1 || true
+  sleep 6
+}
 shot() {
-  local name="$1"
-  tart_screenshot "$name" "$EVID" || true
-  echo "shot $name"
+  # File-first capture: streaming `screencapture -` over SSH yields
+  # empty output on a headless clone, while a guest-side file plus
+  # scp carries the real bytes (probe-shot.sh).
+  local name="$1" tmp="/tmp/wyrd-shot.png"
+  ssh_vm "/usr/sbin/screencapture -x $tmp" >/dev/null 2>&1 || true
+  scp_from "$tmp" "$EVID/$name" >/dev/null 2>&1 || true
+  if [[ -s "$EVID/$name" ]]; then
+    echo "shot $name ($(wc -c < "$EVID/$name") bytes)"
+  else
+    echo "shot $name FAILED (empty)"
+    FAILURES=$((FAILURES+1))
+  fi
 }
 DRIVE="uishots-$(date -u +%y%m%d-%H%M%S)-$RANDOM"
 
@@ -109,10 +131,55 @@ set +e
   AX="$(wyrd_ax)"; printf '%s\n' "$AX" > "$EVID/ax-03-drives.txt"
   check "drive_visible_after_create" ax_has "$DRIVE"
 
-  # Open the drive's Status view.
+  # Seed one real file through the owner socket so Status renders
+  # its Understand grid (divergence + storage cards) instead of
+  # the first-run card. Same ops the desktop backend forwards
+  # (capture-parent, submit, lookup, observe); the terminal
+  # answers decide. Best-effort: a refusal keeps the first-run
+  # shots and skips the seeded ones.
+  SEED_OK=0
+  scp_to "$(dirname "$0")/lib/seed-drive.py" "seed-drive.py"
+  SEED_OUT="$(ssh_vm '/usr/bin/python3 ~/seed-drive.py "$HOME/Library/Application Support/Wyrd/drives/'"$DRIVE"'"' 2>&1)" || true
+  printf '%s\n' "$SEED_OUT" > "$EVID/seed-drive.txt"
+  if printf '%s\n' "$SEED_OUT" | grep -q "FRESH=1"; then
+    echo "seeded drive with real content"
+    SEED_OK=1
+  else
+    echo "seed refused or drive still fresh; keeping first-run shots only"
+  fi
+
+  # Open the drive's Status view. Where the seed landed, the
+  # grid below is the real Understand state (divergence card,
+  # storage card); otherwise it is the first-run card and the
+  # Check click below is a no-op that still screenshots.
   wyrd_click "$DRIVE" >/dev/null || true
   sleep 5
+  if [[ "$SEED_OK" -eq 1 ]]; then
+    # The open-drive read can still be in flight (Refresh disabled
+    # while pending), and the snapshot may predate the seed.
+    # Tab switches re-read via refreshCurrent, so toggle past
+    # Settings and back; the header Refresh is the fallback.
+    # Click outcomes log — a silent miss here used to cost a run.
+    for _ in $(seq 1 6); do
+      AX="$(wyrd_ax)"
+      if printf '%s\n' "$AX" | grep -qF "Kept on this device"; then
+        echo "seeded grid visible"
+        break
+      fi
+      if click_tab "Settings"; then echo "tab Settings ok"; else echo "tab Settings MISS"; fi
+      sleep 2
+      if click_tab "Status"; then echo "tab Status ok"; else echo "tab Status MISS"; fi
+      sleep 4
+      if wyrd_click "Refresh"; then echo "header Refresh ok"; else echo "header Refresh MISS"; fi
+      sleep 4
+    done
+  fi
   AX="$(wyrd_ax)"; printf '%s\n' "$AX" > "$EVID/ax-04-status.txt"
+  if printf '%s\n' "$AX" | grep -qF "Kept on this device"; then
+    echo "seeded grid visible at shot time"
+  else
+    echo "seeded grid NOT visible at shot time (keeping shots anyway)"
+  fi
   shot "01-status-top.png"
   page_down
   AX="$(wyrd_ax)"; printf '%s\n' "$AX" > "$EVID/ax-05-status-mid.txt"
@@ -135,6 +202,32 @@ set +e
   shot "06-settings-share.png"
   page_down
   shot "07-settings-share-bottom.png"
+
+  # Mock-data preview of states a fresh drive cannot show (diverged
+  # branches, a populated storage table, the incomplete picture).
+  # Same Svelte components, hand-written fixture answers — labeled
+  # as preview in the page itself. Skipped where the host did not
+  # build the preview bundle.
+  ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+  if [[ -d "$ROOT/apps/desktop/dist-shots" ]]; then
+    scp_to "$ROOT/apps/desktop/dist-shots" "wyrd-shots-preview"
+    ssh_vm 'cd "$HOME/wyrd-shots-preview" && (nohup python3 -m http.server 8123 >/tmp/wyrd-shots-server.log 2>&1 &)' >/dev/null 2>&1 || true
+    sleep 2
+    if ssh_vm '/usr/bin/curl -sf http://localhost:8123/shots.html >/dev/null 2>&1'; then
+      echo "preview server up"
+      ssh_vm '/usr/bin/open -a Safari http://localhost:8123/shots.html' >/dev/null 2>&1 || true
+      sleep 6
+      shot "08-preview-diverged.png"
+      safari_load "#storage"
+      shot "09-preview-storage.png"
+      safari_load "#incomplete"
+      shot "10-preview-incomplete.png"
+    else
+      echo "preview server did not answer; skipping preview shots"
+    fi
+  else
+    echo "no preview dist at apps/desktop/dist-shots; skipping preview shots"
+  fi
 
   echo "TOTAL_FAILURES=$FAILURES"
   exit "$FAILURES"
