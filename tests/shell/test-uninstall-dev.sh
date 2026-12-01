@@ -105,6 +105,8 @@ match 'rm -f -- "$STAGED"' "$UNINSTALL_CODE" \
   || die "the staged helper copy must be removed after the run"
 match 'refusing to overwrite pre-existing' "$UNINSTALL_CODE" \
   || die "staging must refuse to overwrite a pre-existing helper copy"
+match 'STAGED_CANDIDATE' "$UNINSTALL_CODE" \
+  || die "the refusal must precede the assignment the trap cleans"
 match 'rm -f "$OUT/codesign.err"' "$(code "$BUILDER")" \
   || die "a successful build must leave no error capture behind"
 pass "domain removal is supervised, re-read and fails closed"

@@ -270,12 +270,13 @@ if [ "$REMOVE_DOMAINS" -eq 1 ]; then
             echo "error: no Contents/MacOS in $APP; refusing to stage the remover." >&2
             exit 1
         fi
-        STAGED="$APP/Contents/MacOS/WyrdDomainRemover"
-        if [ -e "$STAGED" ]; then
-            echo "error: refusing to overwrite pre-existing $STAGED." >&2
+        STAGED_CANDIDATE="$APP/Contents/MacOS/WyrdDomainRemover"
+        if [ -e "$STAGED_CANDIDATE" ]; then
+            echo "error: refusing to overwrite pre-existing $STAGED_CANDIDATE." >&2
             echo "remove it by hand if no WyrdDomainRemover run is in flight, then retry." >&2
             exit 1
         fi
+        STAGED="$STAGED_CANDIDATE"
         cp "$OUT/WyrdDomainRemover" "$STAGED"
         if "$STAGED" --all; then
             rm -f "$STAGED"
