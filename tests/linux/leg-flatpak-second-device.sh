@@ -105,18 +105,17 @@ test -f ~/.wyrd-golden/manifest.txt || exit 13" 2>/dev/null; then
 STAMP="$(date -u +%Y%m%dT%H%M%SZ | tr A-Z a-z)"
 VM1="wyrd-flatpak-owner-${STAMP}"
 VM2="wyrd-flatpak-newcomer-${STAMP}"
+FAILURES=0
+check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); return 1; fi; }
 start_clone "$VM1"
 start_clone "$VM2"
 baseline_vm "$VM1"
-check() { local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAIL $name"; FAILURES=$((FAILURES+1)); return 1; fi; }
 check "owner_baseline" true
 baseline_vm "$VM2"
 check "newcomer_baseline" true
 
 EVID="${TMPDIR:-/tmp}/wyrd-leg-flatpak-second-device-${STAMP}"
 mkdir -p "$EVID"
-
-FAILURES=0
 
 PHASE_ROUNDS="${WYRD_LINUX_PHASE_ROUNDS:-60}"
 run_phase1() {
@@ -167,22 +166,23 @@ set +e
 flatpak install --user --assumeyes --reinstall ~/wyrd-proof/Wyrd.flatpak && flatpak info md.enesis.wyrd >/dev/null"
     check "owner_identity" ssh_vm1 "$GUEST_ENV
 P=/home/admin/wyrd-proof
-flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd identity generate --identity-file \$P/id.sec --passphrase-file \$P/pass.txt >/dev/null && test -f ~/wyrd-proof/id.sec"
+flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd identity generate --identity-file \$P/id.sec --passphrase-file \$P/pass.txt >/dev/null && test -f ~/wyrd-proof/id.sec && test \"\$(stat -c %a ~/wyrd-proof/id.sec)\" = 600 && test \"\$(stat -c %a ~/wyrd-proof/pass.txt)\" = 600"
     check "owner_drive" ssh_vm1 "$GUEST_ENV
 P=/home/admin/wyrd-proof
-flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd drive --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive bootstrap --name proof --no-service; test -f ~/wyrd-proof/drive/keystore"
+flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd drive --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive bootstrap --name proof --no-service > ~/wyrd-proof/logs/bootstrap.log 2>&1; rc=\$?
+test -f ~/wyrd-proof/drive/keystore && { test \$rc -eq 0 || grep -q 'owner.sock never appeared' ~/wyrd-proof/logs/bootstrap.log; }"
 
     # Newcomer (device two): staging CLI only, identity, pairing.
     ssh_vm2 '/bin/rm -rf ~/wyrd-second ~/wyrd-evidence; /bin/mkdir -p ~/wyrd-second ~/wyrd-evidence'
     "$LINUX_LIB/scp.sh" up "$VM2" "$STAGING/wyrd" "wyrd-second/wyrd-cli"
     check "newcomer_deployed" ssh_vm2 "test -f ~/wyrd-second/wyrd-cli"
     ssh_vm2 'chmod +x ~/wyrd-second/wyrd-cli'
-    check "newcomer_identity" ssh_vm2 "~/wyrd-second/wyrd-cli identity generate --identity-file ~/wyrd-second/id.sec --passphrase-file ~/wyrd-second/pass.txt >/dev/null && test -f ~/wyrd-second/id.sec"
+    check "newcomer_identity" ssh_vm2 "~/wyrd-second/wyrd-cli identity generate --identity-file ~/wyrd-second/id.sec --passphrase-file ~/wyrd-second/pass.txt >/dev/null && test -f ~/wyrd-second/id.sec && test \"\$(stat -c %a ~/wyrd-second/id.sec)\" = 600 && test \"\$(stat -c %a ~/wyrd-second/pass.txt)\" = 600"
     check "pairing_staged" ssh_vm2 "~/wyrd-second/wyrd-cli device --identity-file ~/wyrd-second/id.sec --passphrase-file ~/wyrd-second/pass.txt ~/wyrd-second/newcomer pairing-request ~/wyrd-second/pairing.txt && test -f ~/wyrd-second/pairing.txt"
     "$LINUX_LIB/scp.sh" down "$VM2" "wyrd-second/pairing.txt" "$EVID/pairing.txt"
     DEV="$(awk '/^device /{print $2}' "$EVID/pairing.txt" | head -1)"
     KEY="$(awk '/^encryption-key /{print $2}' "$EVID/pairing.txt" | head -1)"
-    check "pairing_parsed" test "${#DEV}" -eq 64 -a "${#KEY}" -eq 64
+    check "pairing_parsed" test "${#DEV}" -eq 64 && test "${#KEY}" -eq 64
 
     # Owner admits: invite seals the file, ferried host-side.
     check "invitation_sealed" ssh_vm1 "$GUEST_ENV
@@ -205,7 +205,7 @@ flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd member --identity-fil
     OWNER_GENESIS="$(ssh_vm1 "$GUEST_ENV flatpak run --filesystem=/home/admin/wyrd-proof --command=wyrd md.enesis.wyrd member --identity-file /home/admin/wyrd-proof/id.sec --passphrase-file /home/admin/wyrd-proof/pass.txt /home/admin/wyrd-proof/drive log" | tr -d '\000' | grep -a -o -E 'epoch 1 [0-9a-f]{64}' | awk '{print $3}' | head -1 || true)"
     NEWCOMER_GENESIS="$(ssh_vm2 "~/wyrd-second/wyrd-cli member --identity-file ~/wyrd-second/id.sec --passphrase-file ~/wyrd-second/pass.txt ~/wyrd-second/newcomer log" | tr -d '\000' | grep -a -o -E 'epoch 1 [0-9a-f]{64}' | awk '{print $3}' | head -1 || true)"
     printf 'owner=%s newcomer=%s\n' "$OWNER_GENESIS" "$NEWCOMER_GENESIS" > "$EVID/genesis-match.txt"
-    check "genesis_matches" test -n "$OWNER_GENESIS" -a "$OWNER_GENESIS" = "$NEWCOMER_GENESIS"
+    check "genesis_matches" test -n "$OWNER_GENESIS" && test "$OWNER_GENESIS" = "$NEWCOMER_GENESIS"
 
     echo "TOTAL_FAILURES=$FAILURES"
     exit "$FAILURES"
@@ -215,6 +215,12 @@ set -e
 
 "$LINUX_LIB/scp.sh" down "$VM1" "wyrd-proof/logs" "$EVID/owner-guest-logs" \
     || echo "warning: could not pull owner guest logs" >&2
+# Evidence intent: pairing/invitation/ids/genesis are pulled
+# explicitly above; this leg takes no screenshots, so the guest dir
+# pull below is a formality. It follows $VM, which baseline_vm leaves
+# pointing at the newcomer (baselined last); pin the owner for a
+# deterministic (empty-but-stable) pull.
+VM="$VM1"
 linux_evidence "flatpak-second-device" "$STATUS" "$EVID" \
     ",\"failures\":$STATUS"
 exit "$STATUS"

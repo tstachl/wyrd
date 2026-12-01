@@ -125,10 +125,11 @@ flatpak install --user --assumeyes --reinstall ~/wyrd-proof/Wyrd.flatpak && flat
     # socket); the artifacts below are the creation bar.
     check "identity_created" ssh_vm "$GUEST_ENV
 P=/home/admin/wyrd-proof
-flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd identity generate --identity-file \$P/id.sec --passphrase-file \$P/pass.txt >/dev/null && test -f ~/wyrd-proof/id.sec && test \"\$(stat -c %a ~/wyrd-proof/id.sec)\" = 600"
+flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd identity generate --identity-file \$P/id.sec --passphrase-file \$P/pass.txt >/dev/null && test -f ~/wyrd-proof/id.sec && test \"\$(stat -c %a ~/wyrd-proof/id.sec)\" = 600 && test \"\$(stat -c %a ~/wyrd-proof/pass.txt)\" = 600"
     check "drive_bootstrapped" ssh_vm "$GUEST_ENV
 P=/home/admin/wyrd-proof
-flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd drive --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive bootstrap --name proof --no-service; test -f ~/wyrd-proof/drive/keystore"
+flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd drive --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive bootstrap --name proof --no-service > ~/wyrd-proof/logs/bootstrap.log 2>&1; rc=\$?
+test -f ~/wyrd-proof/drive/keystore && { test \$rc -eq 0 || grep -q 'owner.sock never appeared' ~/wyrd-proof/logs/bootstrap.log; }"
     MEMBER_LIST="$(ssh_vm "$GUEST_ENV flatpak run --filesystem=/home/admin/wyrd-proof --command=wyrd md.enesis.wyrd member --identity-file /home/admin/wyrd-proof/id.sec --passphrase-file /home/admin/wyrd-proof/pass.txt /home/admin/wyrd-proof/drive list" | grep -a '^owner ' | head -2 || true)"
     printf '%s\n' "$MEMBER_LIST" > "$EVID/member-list.txt"
     check "owner_listed" grep -q '^owner ' "$EVID/member-list.txt"
@@ -139,8 +140,8 @@ flatpak run --filesystem=\$P --command=wyrd md.enesis.wyrd drive --identity-file
     check "mount_live" ssh_vm "$GUEST_ENV
 P=/home/admin/wyrd-proof
 /bin/mkdir -p \$P/mnt
-nohup ~/wyrd-proof/wyrd-cli mount --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive \$P/mnt > ~/wyrd-proof/mount.log 2>&1 </dev/null &
-sleep 20
+nohup ~/wyrd-proof/wyrd-cli mount --identity-file \$P/id.sec --passphrase-file \$P/pass.txt \$P/drive \$P/mnt >> ~/wyrd-proof/logs/mount-fuse.log 2>&1 </dev/null &
+for i in \$(seq 1 12); do mountpoint -q \$P/mnt && break; sleep 5; done
 mountpoint -q \$P/mnt"
     check "file_roundtrip" ssh_vm "$GUEST_ENV
 P=/home/admin/wyrd-proof
@@ -149,8 +150,8 @@ grep -q 'proof file from the flatpak-created drive' \$P/mnt/proof-note.txt"
     check "filemanager_shown" ssh_vm "$GUEST_ENV
 P=/home/admin/wyrd-proof
 pkill -x folio 2>/dev/null; sleep 1
-nohup folio \$P/mnt > /tmp/folio.log 2>&1 </dev/null &
-sleep 8
+nohup folio \$P/mnt > ~/wyrd-proof/logs/folio.log 2>&1 </dev/null &
+for i in \$(seq 1 6); do pgrep -x folio >/dev/null && break; sleep 5; done
 pgrep -x folio >/dev/null"
     linux_screenshot "wyrd-flatpak-filemanager.png"
     check "screenshot_rendered" ssh_vm "test -s ~/wyrd-evidence/wyrd-flatpak-filemanager.png"
