@@ -85,21 +85,35 @@ set +e
     check "staging_deployed" ssh_vm "for f in wyrd-desktop wyrd md.enesis.wyrd.desktop md.enesis.wyrd.metainfo.xml md.enesis.wyrd.png; do test -f ~/wyrd-flatpak/src/staging/\$f || exit 1; done"
 
     # Toolchain on the clone (the golden stays flatpak-free).
-    run_phase tools tools.log \
-        "sudo -n pacman -S --needed --noconfirm flatpak flatpak-builder && flatpak --version && flatpak-builder --version"
-    check "flatpak_toolchain" wait_phase tools
+    # A dead launch fails the phase here instead of burning the
+    # full poll budget waiting for a DONE marker that never comes.
+    if run_phase tools tools.log \
+        "sudo -n pacman -S --needed --noconfirm flatpak flatpak-builder && flatpak --version && flatpak-builder --version"; then
+        check "flatpak_toolchain" wait_phase tools
+    else
+        echo "FAIL phase_launch_tools"
+        FAILURES=$((FAILURES+1))
+    fi
 
     # Flathub plus the runtime/SDK the manifest names (GNOME carries
     # the WebKitGTK the link needs): the GB-scale fetch, hence the
     # background phase. `--user` keeps the golden home clean.
-    run_phase sdk sdk.log \
-        "MANIFEST=~/wyrd-flatpak/src/md.enesis.wyrd.yaml && RUNTIME=\$(grep -m1 '^runtime:' \$MANIFEST | cut -d\" \" -f2) && SDK=\$(grep -m1 '^sdk:' \$MANIFEST | cut -d\" \" -f2) && VER=\$(grep -m1 '^runtime-version:' \$MANIFEST | sed -e \"s/[^0-9.]//g\") && flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install --user --assumeyes flathub \$RUNTIME//\$VER \$SDK//\$VER && flatpak list --user --runtime"
-    check "flathub_sdk" wait_phase sdk
+    if run_phase sdk sdk.log \
+        "MANIFEST=~/wyrd-flatpak/src/md.enesis.wyrd.yaml && RUNTIME=\$(grep -m1 '^runtime:' \$MANIFEST | cut -d\" \" -f2) && SDK=\$(grep -m1 '^sdk:' \$MANIFEST | cut -d\" \" -f2) && VER=\$(grep -m1 '^runtime-version:' \$MANIFEST | sed -e \"s/[^0-9.]//g\") && flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo && flatpak install --user --assumeyes flathub \$RUNTIME//\$VER \$SDK//\$VER && flatpak list --user --runtime"; then
+        check "flathub_sdk" wait_phase sdk
+    else
+        echo "FAIL phase_launch_sdk"
+        FAILURES=$((FAILURES+1))
+    fi
 
     # Build and bundle from the deployed manifest.
-    run_phase build build.log \
-        "cd ~/wyrd-flatpak/src && flatpak-builder --force-clean --repo=../repo ../build md.enesis.wyrd.yaml && flatpak build-bundle ../repo ~/wyrd-flatpak/Wyrd.flatpak md.enesis.wyrd && ls -la ~/wyrd-flatpak/Wyrd.flatpak"
-    check "bundle_built" wait_phase build
+    if run_phase build build.log \
+        "cd ~/wyrd-flatpak/src && flatpak-builder --force-clean --repo=../repo ../build md.enesis.wyrd.yaml && flatpak build-bundle ../repo ~/wyrd-flatpak/Wyrd.flatpak md.enesis.wyrd && ls -la ~/wyrd-flatpak/Wyrd.flatpak"; then
+        check "bundle_built" wait_phase build
+    else
+        echo "FAIL phase_launch_build"
+        FAILURES=$((FAILURES+1))
+    fi
 
     # Install and prove the app id resolves. `flatpak info` exits
     # nonzero for a missing app, and the list grep names the id.
