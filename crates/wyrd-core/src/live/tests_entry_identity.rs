@@ -115,16 +115,19 @@ fn create(node: &mut LiveNode<TreeView>, path: &str) -> EntryIdentity {
     require_token(node, path)
 }
 
-/// Commit content through the loop against the current file identity.
+/// Commit content through the loop against the current file identity,
+/// preserving the entry's executable bit like the production
+/// content-write path (S1: submitting `false` here would silently
+/// clear the bit on executable files).
 fn commit(node: &mut LiveNode<TreeView>, path: &str, content: &[u8]) {
     let heads = node.live_heads_traced().unwrap();
-    let base = match node.current_node(&heads, path).unwrap() {
+    let (base, executable) = match node.current_node(&heads, path).unwrap() {
         Some(Node::File {
             size,
             executable,
             chunks,
             ..
-        }) => FileIdentity::new(size, executable, chunks),
+        }) => (FileIdentity::new(size, executable, chunks), executable),
         other => panic!("{path} is a committable file, saw {other:?}"),
     };
     node.apply_mutation(
@@ -132,7 +135,7 @@ fn commit(node: &mut LiveNode<TreeView>, path: &str, content: &[u8]) {
             expected: None,
             path: path.into(),
             base,
-            executable: false,
+            executable,
             content: content.to_vec(),
         },
         None,
