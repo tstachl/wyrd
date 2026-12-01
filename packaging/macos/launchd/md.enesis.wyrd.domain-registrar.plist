@@ -23,5 +23,15 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- The registrar resolves its status-write container from
+    WYRD_APP_GROUP in its own environment (AppGroup.identifier): the
+    launchd context carries no shell environment, so without this the
+    statuses land in the baked-in default container where the desktop
+    never looks. Rendered with the same id as the argv group above. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>WYRD_APP_GROUP</key>
+        <string>@WYRD_APP_GROUP@</string>
+    </dict>
 </dict>
 </plist>

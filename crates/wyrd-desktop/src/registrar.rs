@@ -127,6 +127,11 @@ mod tests {
         assert!(plist.contains("TEAM.g"));
         assert!(!plist.contains(TOKEN_PATH));
         assert!(!plist.contains(TOKEN_GROUP));
+        // The group id must land in exactly two places: the argv group
+        // the reconciler reads and the env stanza the status writer
+        // resolves. One of the two regresses silently to the default
+        // container if a render drops either.
+        assert_eq!(plist.matches("TEAM.g").count(), 2);
     }
 
     #[test]
@@ -142,6 +147,7 @@ mod tests {
         assert!(TEMPLATE.contains("<string>--watch</string>"));
         assert!(TEMPLATE.contains("<key>RunAtLoad</key>"));
         assert!(TEMPLATE.contains("<key>KeepAlive</key>"));
+        assert!(TEMPLATE.contains("<key>EnvironmentVariables</key>"));
         assert!(!TEMPLATE.contains("remove"));
     }
 }
