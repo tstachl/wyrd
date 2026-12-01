@@ -69,7 +69,36 @@ to stamp `metadata.json`. `WYRD_LINUX_GOLDEN` overrides the golden name;
 `WYRD_TART_PASSWORD` overrides the SSH password (default `admin`, the
 template contract). `tests/linux/ssh.sh` and `scp.sh` are the only
 transport: password auth via expect, guest exit status propagated, no
-agent or key setup in the golden.
+agent or key setup in the golden. Each guest call caps at 300 s
+(`ssh.exp`); legs run longer phases as background jobs with host
+polling (`WYRD_LINUX_PHASE_ROUNDS`, default 60 × 30 s).
+
+## Flatpak install leg
+
+`leg-install-flatpak.sh` builds, bundles, installs, and launches the
+desktop Flatpak on a disposable clone — the release-time bundle
+verified per PR instead of per cut. It takes a staging dir, not a
+bundle: the exact layout the manifest's `type: dir` source expects
+(`wyrd-desktop`, `wyrd`, the desktop file, metainfo, and icon):
+
+```sh
+# Produce the staging dir first: the wyrd CLI plus the per-arch
+# desktop binary from the release tag (see
+# packaging/linux/md.enesis.wyrd.yaml preparation comment).
+./tests/linux/leg-install-flatpak.sh \
+  --staging /path/to/staging \
+  --revision <git-sha>
+```
+
+`--expect-version` overrides the expected `update build:` line
+(default: the workspace `Cargo.toml` version). The golden stays
+flatpak-free: the leg installs `flatpak`/`flatpak-builder` on the
+clone, adds Flathub, fetches the 24.08 Platform/SDK, builds and
+bundles, installs `--user`, proves the in-sandbox CLI reports the
+exact expected version, launches the desktop, asserts it stays alive,
+and screenshots it. AT-SPI driving inside the sandbox is out of scope;
+process-alive plus screenshot plus in-sandbox CLI output is the v1
+bar.
 
 ## Rebuilding
 
