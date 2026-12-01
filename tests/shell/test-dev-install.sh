@@ -224,6 +224,12 @@ done
 # where the desktop never looks.
 match '<string>@WYRD_APP_GROUP@</string>' "$AGENT_CODE" \
   || die "registrar agent: status-write group is not rendered"
+# Arity, not just presence: the reconciler reads the argv group while
+# the status writer resolves the env stanza. A template with only one
+# of the two regresses half the registrar silently to the default
+# container, so both occurrences are pinned.
+[ "$(grep -o '@WYRD_APP_GROUP@' <<<"$AGENT_CODE" | wc -l)" -eq 2 ] \
+  || die "registrar agent: group token must occur exactly twice (argv and env)"
 if match 'StartInterval' "$AGENT_CODE"; then
   die "registrar agent: StartInterval relaunches the helper and re-prompts"
 fi
