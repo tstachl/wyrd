@@ -107,8 +107,8 @@ match 'refusing to overwrite pre-existing' "$UNINSTALL_CODE" \
   || die "staging must refuse to overwrite a pre-existing helper copy"
 match 'STAGED_CANDIDATE' "$UNINSTALL_CODE" \
   || die "the refusal must precede the assignment the trap cleans"
-match 'rm -f "$OUT/codesign.err"' "$(code "$BUILDER")" \
-  || die "a successful build must leave no error capture behind"
+match 'wyrd_require_unambiguous_identity "$SIGN_IDENTITY"' "$(code "$BUILDER")" \
+  || die "the builder must refuse an ambiguous signing identity before codesigning"
 pass "domain removal is supervised, re-read and fails closed"
 
 match 'NSFileProviderManager.remove' "$REMOVER_CODE" \

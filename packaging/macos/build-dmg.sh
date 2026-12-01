@@ -209,6 +209,7 @@ IMAGE="$IMAGE_DIR/Wyrd.dmg"
     || die "hdiutil could not create the image."
 # Signing the image gives a verifiable signature on the artifact. It is
 # not a notarization ticket and does not change Gatekeeper's verdict.
+wyrd_require_unambiguous_identity "$IDENTITY" || die "ambiguous signing identity $IDENTITY."
 /usr/bin/codesign --force --sign "$IDENTITY" "$IMAGE" \
     || die "could not sign the image with $IDENTITY."
 /usr/bin/codesign --verify --strict "$IMAGE" \

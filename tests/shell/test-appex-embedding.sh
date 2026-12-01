@@ -145,12 +145,18 @@ grep -F >/dev/null '<string>md.enesis.wyrd.fileprovider</string>' \
 grep -F >/dev/null -- '--identifier md.enesis.wyrd.fileprovider' \
   "$ROOT/packaging/macos/fileprovider/build-appex.sh" \
   || die "build-appex.sh: codesign identifier drifted"
+grep -F >/dev/null -- 'wyrd_require_unambiguous_identity "$SIGN_IDENTITY"' \
+  "$ROOT/packaging/macos/fileprovider/build-appex.sh" \
+  || die "build-appex.sh: must refuse an ambiguous signing identity"
 grep -F >/dev/null '"PlugIns/WyrdFileProvider.appex"' \
   "$ROOT/crates/wyrd-desktop/tauri.conf.json" \
   || die "tauri.conf.json: appex bundle mapping missing"
 grep -F >/dev/null -- '--identifier md.enesis.wyrd' \
   "$ROOT/packaging/macos/domain-registrar/build-registrar.sh" \
   || die "build-registrar.sh: helper must sign as the containing app"
+grep -F >/dev/null -- 'wyrd_require_unambiguous_identity "$SIGN_IDENTITY"' \
+  "$ROOT/packaging/macos/domain-registrar/build-registrar.sh" \
+  || die "build-registrar.sh: must refuse an ambiguous signing identity"
 grep -F >/dev/null "<string>$GROUP</string>" \
   "$ROOT/packaging/macos/Wyrd.app.entitlements" \
   || die "app entitlements: missing <$GROUP>"

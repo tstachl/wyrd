@@ -18,6 +18,7 @@ set -o pipefail 2>/dev/null || true
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 . "$ROOT/packaging/macos/app-group.sh"
+. "$ROOT/packaging/macos/sign-identity.sh"
 # Validate before the minutes-long swiftc: a bad override must fail
 # here, as it does in build-appex.sh, not after a full compile.
 APP_GROUP=$(wyrd_app_group)
@@ -85,6 +86,7 @@ rm -f "$HELPER"
 ENTITLEMENTS="$OUT/WyrdDomainRegistrar.entitlements"
 wyrd_render_app_group "$ROOT/packaging/macos/Wyrd.app.entitlements" \
     "$WYRD_APP_GROUP_DEFAULT" "$ENTITLEMENTS"
+wyrd_require_unambiguous_identity "$SIGN_IDENTITY" || exit 1
 codesign --force --sign "$SIGN_IDENTITY" \
     --identifier md.enesis.wyrd \
     --entitlements "$ENTITLEMENTS" \

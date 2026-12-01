@@ -101,6 +101,8 @@ match 'mv -f -- "$IMAGE" "$OUT"' "$DMG_CODE" \
   || die "the verified image must be moved to the output"
 match 'codesign --force --sign "$IDENTITY" "$IMAGE"' "$DMG_CODE" \
   || die "the image is not signed with the rehearsal identity"
+match 'wyrd_require_unambiguous_identity "$IDENTITY"' "$DMG_CODE" \
+  || die "the image must not be signed under an ambiguous identity"
 match 'codesign --verify --strict "$IMAGE"' "$DMG_CODE" \
   || die "the staged image signature is not verified"
 match 'hdiutil verify "$IMAGE"' "$DMG_CODE" \

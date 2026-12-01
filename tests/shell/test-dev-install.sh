@@ -103,6 +103,8 @@ pass "install builds through the wrapper with the CLI staged"
 WRAPPER_CODE="$(grep -v '^[[:space:]]*#' "$ROOT/packaging/macos/build-bundle.sh")"
 match 'codesign --force --sign' "$WRAPPER_CODE" \
   || die "wrapper: no post-bundle reseal"
+match 'wyrd_require_unambiguous_identity "${SIGN_IDENTITY:-}"' "$WRAPPER_CODE" \
+  || die "wrapper: reseal must refuse an ambiguous signing identity"
 match 'bundle/macos/Wyrd.app' "$WRAPPER_CODE" \
   || die "wrapper: reseal names no bundle path"
 match '--entitlements "$APP_ENTITLEMENTS"' "$WRAPPER_CODE" \
