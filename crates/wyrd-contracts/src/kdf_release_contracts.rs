@@ -89,13 +89,13 @@ fn release_assets_cover_every_platform_tag() {
     );
 
     // The Linux installer the assets promise has a manifest with the
-    // release app-id and the host as its command, each on its own
-    // line: a marker embedded in a longer line does not count.
-    // Structure only: the bundle itself builds at release time on the
-    // publisher's machine.
+    // release app-id and the desktop application as its command, each
+    // on its own line: a marker embedded in a longer line does not
+    // count. Structure only: the bundle itself builds at release time
+    // on the publisher's machine.
     let flatpak = fs::read_to_string(root.join("packaging/linux/md.enesis.wyrd.yaml"))
         .expect("the Flatpak manifest exists");
-    for marker in ["app-id: md.enesis.wyrd", "command: wyrd-host"]
+    for marker in ["app-id: md.enesis.wyrd", "command: wyrd-desktop"]
         .iter()
         .copied()
     {
