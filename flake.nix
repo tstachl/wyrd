@@ -221,21 +221,34 @@
               runHook postInstall
             '';
           };
-          srcWithDist = pkgs.runCommand "wyrd-src-with-dist-${version}" { } ''
-            cp -r ${workspaceSrc} $out
-            chmod -R u+w $out
-            rm -rf $out/apps/desktop/dist
-            mkdir -p $out/apps/desktop
-            cp -r ${frontendDist} $out/apps/desktop/dist
-          '';
+          # No intermediate source wrapper: the prebuilt dist is
+          # injected in preConfigure (tauri-build embeds it at
+          # compile time, so it must exist with real content
+          # before the cargo build starts). A runCommand layer
+          # here adds a derivation the checker must resolve without
+          # adding anything the build needs.
+          pristineSrc = workspaceSrc;
         in
         craneLib.buildPackage {
           pname = "wyrd-desktop";
           inherit version;
-          src = srcWithDist;
+          src = pristineSrc;
           cargoExtraArgs = "-p wyrd-desktop";
           strictDeps = true;
           doCheck = false;
+          # The Tauri build script embeds apps/desktop/dist at
+          # compile time: place the prebuilt frontend before the
+          # cargo build starts. Guarded: crane's dependency-only
+          # build runs on a Cargo-files-only source tree with no
+          # apps/ — dependencies never read the frontend, so only
+          # the final build injects it.
+          preConfigure = ''
+            if [ -d apps/desktop ]; then
+              chmod -R u+w apps/desktop
+              rm -rf apps/desktop/dist
+              cp -r ${frontendDist} apps/desktop/dist
+            fi
+          '';
           nativeBuildInputs = [ pkgs.pkg-config pkgs.patchelf ];
           buildInputs = lib.optionals stdenv.isLinux [
             pkgs.webkitgtk_4_1
