@@ -657,6 +657,12 @@ where
         // respawn failure overrides the operation outcome with an
         // `Unknown` naming the restart — a committed mutation with
         // a dead owner must never read success.
+        //
+        // The pending re-observe wait below gates on the CLI
+        // outcome, not the restart override: only bootstrap emits
+        // the pending outcome, and bootstrap never takes a session,
+        // so the two coincide wherever the wait can trigger.
+        let earns_reobserve = crate::provision::should_reobserve(&outcome.result);
         let result = match admin_session.take() {
             Some(session)
                 if !(release_session_on_success
@@ -685,9 +691,11 @@ where
         // gave up. Keep observing the socket for one bounded window
         // through the same membership path the report uses below —
         // reads only, never a CLI re-run — so a late answer is
-        // picked up without another operator step. Every other
-        // outcome already carries its definitive observation.
-        if crate::provision::should_reobserve(&result) {
+        // picked up without another operator step, gated above on
+        // the CLI outcome (a restart failure carries its definitive
+        // observation already). Every other outcome already carries
+        // its definitive observation.
+        if earns_reobserve {
             let pending_dir = dir.clone();
             crate::provision::await_pending_owner(
                 || observe_membership(&pending_dir).is_some(),
