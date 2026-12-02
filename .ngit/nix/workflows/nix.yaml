@@ -71,6 +71,8 @@ on:
 jobs:
   build-wyrd:
     build: checks.x86_64-linux.wyrd
+  build-desktop:
+    build: checks.x86_64-linux.wyrd-desktop
   build-dist:
     build: checks.x86_64-linux.wyrd-dist
   flake-check:
