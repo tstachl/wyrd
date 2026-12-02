@@ -503,6 +503,18 @@ test("provisioning report pairs the outcome with the observation", () => {
     detail: "drive alpha registered but unavailable: verify-socket: owner.sock never appeared",
   };
   expect(pending.result).toBe("permissionpending");
+  // The restart-failure state carries both halves: what the
+  // operation did and why the drive is down. Copied from the Rust
+  // test `provision_report_serializes_verbatim` verbatim — the
+  // shell branches its recovery on the tag, never on the text.
+  const restartFailed: ProvisionResult = {
+    result: "restartfailed",
+    operation: "committed",
+    detail: "connection refused; unlock the drive again to resume serving",
+  };
+  expect(restartFailed.result).toBe("restartfailed");
+  if (restartFailed.result !== "restartfailed") throw new Error("narrow");
+  expect(restartFailed.operation).toBe("committed");
 });
 
 // Onboarding mirrors. Source of truth: `report_serializes_verbatim`

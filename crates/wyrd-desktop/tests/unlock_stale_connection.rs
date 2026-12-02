@@ -14,9 +14,8 @@
 //! drops first makes `set_read_timeout` fail with EINVAL). Then the
 //! lifecycle operation under test runs against an immediately-exiting
 //! fake CLI, and a second `liveness` decides: evicting operations
-//! reconnect fresh and report Unavailable (nothing serves); the
-//! non-evicting leave path keeps the poisoned client and still
-//! reports Unconfirmed.
+//! (including leave, whose owner restarts around the mutation)
+//! reconnect fresh and report Unavailable (nothing serves).
 //!
 //! Process note: the registry path resolves from `HOME` (macOS) and
 //! `XDG_STATE_HOME` (Linux), so the harness points both at a temp
@@ -266,11 +265,12 @@ fn reconfigure_evicts_the_stale_cached_connection() {
     );
 }
 
-/// Leave keeps its connection: authoring membership does not replace
-/// the server, so a poisoned cache stays poisoned — the evict flag
-/// is load-bearing, and this pins `false`.
+/// Leave evicts the restarted connection: authoring membership
+/// stops and restarts the serving owner, so the cache is dropped
+/// with every other owner-restarting operation — the evict flag is
+/// load-bearing, and this pins `true`.
 #[test]
-fn leave_keeps_the_cached_connection() {
+fn leave_evicts_the_restarted_connection() {
     let _env = ENV_LOCK.lock().unwrap();
     let mut harness = Harness::setup("leave");
     harness.poison();
@@ -296,9 +296,9 @@ fn leave_keeps_the_cached_connection() {
         report.result
     );
 
-    let still = harness.liveness();
+    let fresh = harness.liveness();
     assert!(
-        matches!(still, Err(wyrd_desktop::BackendError::Unconfirmed { .. })),
-        "leave evicts nothing: the poisoned cache still reports unconfirmed: {still:?}"
+        matches!(fresh, Err(wyrd_desktop::BackendError::Unavailable { .. })),
+        "leave evicts the restarted connection: a fresh probe reports unavailable, not poisoned: {fresh:?}"
     );
 }

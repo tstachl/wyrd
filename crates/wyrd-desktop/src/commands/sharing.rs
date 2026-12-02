@@ -70,6 +70,8 @@ pub async fn provision_invite<R: Runtime>(
         app,
         "provision_invite",
         args.credentials.drive_dir.clone(),
+        true,
+        true,
         false,
         move |state, dir| {
             let credentials = match credential_source(
@@ -143,6 +145,8 @@ pub async fn provision_reissue<R: Runtime>(
         app,
         "provision_reissue",
         args.credentials.drive_dir.clone(),
+        true,
+        true,
         false,
         move |state, dir| {
             let credentials = match credential_source(
@@ -215,6 +219,8 @@ pub async fn pairing_export<R: Runtime>(
         app,
         "pairing_export",
         args.credentials.drive_dir.clone(),
+        true,
+        true,
         false,
         move |state, dir| {
             let credentials = match credential_source(

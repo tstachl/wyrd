@@ -371,6 +371,20 @@ pub enum ProvisionResult {
         /// Why the outcome is unknown; triggers observation, never re-execution.
         detail: String,
     },
+    /// The operation finished but the administered owner could not
+    /// be restarted: the drive is down and nothing supervises it.
+    /// `operation` summarizes what the CLI did (committed, refused,
+    /// or unknown); `detail` names the restart failure and the
+    /// unlock recovery. Never success and never the operation's own
+    /// error — a committed mutation with a dead owner reads
+    /// exactly this, so the shell can branch its recovery on the
+    /// tag instead of parsing text.
+    RestartFailed {
+        /// What the CLI operation did before the restart failed.
+        operation: String,
+        /// Why the restart failed and how to recover (unlock again).
+        detail: String,
+    },
 }
 
 /// One completed operation: the opaque outcome plus the raw CLI

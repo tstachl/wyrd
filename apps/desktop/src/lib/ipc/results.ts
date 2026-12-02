@@ -472,7 +472,8 @@ export type ProvisionResult =
   | { result: "permissionpending"; detail: string }
   | { result: "versionmismatch"; reason: string }
   | { result: "busy"; drive_dir: string }
-  | { result: "unknown"; detail: string };
+  | { result: "unknown"; detail: string }
+  | { result: "restartfailed"; operation: string; detail: string };
 
 /** The operated drive's membership tip as re-observed: terminal owner answer only, never guessed. */
 export interface MembershipObservation {

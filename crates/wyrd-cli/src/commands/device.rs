@@ -21,7 +21,58 @@ pub(crate) fn device(
     passphrase: &str,
     identity: DeviceIdentitySecret,
 ) -> Result<(), CliError> {
+    device_with_control(
+        drive_dir,
+        action,
+        passphrase,
+        identity,
+        Some(&super::drive::ManagedServiceControl),
+        None,
+        None,
+    )
+}
+
+/// Run one `device` action, stopping the managed owner around the
+/// pairing export so the keystore can open against a served drive.
+/// Reads and the join (a fresh directory, never a served store)
+/// never stop anything. `registry` is the test seam for the
+/// stop-target resolver; production passes `None`.
+pub(crate) fn device_with_control(
+    drive_dir: PathBuf,
+    action: DeviceAction,
+    passphrase: &str,
+    identity: DeviceIdentitySecret,
+    control: Option<&dyn super::drive::DeleteServiceControl>,
+    registry: Option<PathBuf>,
+    service_definition: Option<PathBuf>,
+) -> Result<(), CliError> {
     match action {
+        DeviceAction::PairingRequest { out } => super::drive::with_managed_owner_stopped(
+            &drive_dir,
+            registry,
+            service_definition,
+            control,
+            || {
+                let pairing = Engine::pairing_request(&drive_dir, passphrase, &identity)?;
+                fs::write(
+                    &out,
+                    format!(
+                        "device {}\nencryption-key {}\n",
+                        pairing.device, pairing.encryption_key
+                    ),
+                )
+                .map_err(|source| CliError::Io {
+                    path: out.clone(),
+                    source,
+                })?;
+                println!(
+                    "pairing material for {} -> {}",
+                    pairing.device,
+                    out.display()
+                );
+                Ok(())
+            },
+        ),
         DeviceAction::Id => {
             let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
             print!("{}", device_id_report(&engine)?);
@@ -36,26 +87,6 @@ pub(crate) fn device(
             let mut err = std::io::stderr();
             let engine = open_with_notice(drive_dir, passphrase, identity, &mut err)?;
             print!("{}", device_keys_report(&engine)?);
-            Ok(())
-        }
-        DeviceAction::PairingRequest { out } => {
-            let pairing = Engine::pairing_request(&drive_dir, passphrase, &identity)?;
-            fs::write(
-                &out,
-                format!(
-                    "device {}\nencryption-key {}\n",
-                    pairing.device, pairing.encryption_key
-                ),
-            )
-            .map_err(|source| CliError::Io {
-                path: out.clone(),
-                source,
-            })?;
-            println!(
-                "pairing material for {} -> {}",
-                pairing.device,
-                out.display()
-            );
             Ok(())
         }
         DeviceAction::Join {

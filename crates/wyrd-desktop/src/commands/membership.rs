@@ -59,6 +59,8 @@ pub async fn provision_leave<R: Runtime>(
         app,
         "provision_leave",
         args.drive_dir.clone(),
+        true,
+        true,
         false,
         move |state, dir| {
             let credentials = match credential_source(

@@ -65,8 +65,8 @@ pub fn await_pending_owner(
 /// pending bootstrap (socket absent while a consent wait may be
 /// pending) can transition on a late answer. Every other outcome —
 /// success, expected failure, held drive, version mismatch, busy,
-/// unknown — already carries its definitive observation, so the
-/// wait would only delay the report.
+/// unknown, restart failure — already carries its definitive
+/// observation, so the wait would only delay the report.
 pub fn should_reobserve(result: &super::ProvisionResult) -> bool {
     matches!(result, super::ProvisionResult::PermissionPending { .. })
 }
