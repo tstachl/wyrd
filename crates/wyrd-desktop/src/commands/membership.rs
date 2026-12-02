@@ -59,7 +59,7 @@ pub async fn provision_leave<R: Runtime>(
         app,
         "provision_leave",
         args.drive_dir.clone(),
-        false,
+        true,
         true,
         false,
         move |state, dir| {

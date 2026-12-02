@@ -672,11 +672,11 @@ where
             }
             _ => outcome.result,
         };
-        // Owner-restarting operations evict the cached connection:
-        // the next exchange mints a fresh one instead of breaking
-        // on the pre-restart stream (see `evict_drive`). Leave
-        // authors membership without replacing the server, so it
-        // keeps the connection it had.
+        // The owner restarts around every member mutation now
+        // (session respawn here, managed stop/start in the CLI), so
+        // the cached connection is always evicted: the next exchange
+        // mints a fresh one instead of breaking on the pre-restart
+        // stream (see `evict_drive`).
         if evict_after {
             state.evict_drive(&dir);
         }
