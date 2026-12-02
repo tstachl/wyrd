@@ -140,6 +140,138 @@
           # user-facing CLI build.
         in
         binFor pname mainProgram cargoExtraArgs description;
+      # Desktop GUI binary for Linux (Tauri/WebKitGTK): the exact
+      # publisher path (`bun run build`, then `cargo build
+      # --release -p wyrd-desktop`), mechanized so bundles stop
+      # depending on hand-builds. Crane's cargo-only source filter
+      # would strip the statics the Tauri build script reads, so the
+      # workspace is filtered explicitly and the prebuilt frontend
+      # dist is injected before the cargo build. The binary ships
+      # no RUNPATH: the Flatpak runtime provides WebKitGTK/GTK at
+      # /usr and the nix store is not mounted in the sandbox — the
+      # same resolution the documented manual (Arch-built) binary
+      # relies on.
+      wyrdDesktopFor = system: src:
+        let
+          pkgs = pkgsFor system;
+          unstable = pkgsUnstableFor system;
+          inherit (pkgs) lib stdenv;
+          toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
+          manifest = builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"));
+          version = manifest.workspace.package.version or manifest.package.version or (throw "wyrdDesktopFor Cargo.toml has neither [workspace.package] nor [package] version: ${toString src}");
+          workspaceSrc = lib.cleanSourceWith {
+            inherit src;
+            filter = path: _type:
+              !(lib.lists.any (d: baseNameOf path == d)
+                [ "target" ".git" "node_modules" "dist" ".direnv" "result" ]);
+          };
+          bunDeps = stdenv.mkDerivation {
+            name = "wyrd-desktop-bun-deps-${version}";
+            src = workspaceSrc + "/apps/desktop";
+            nativeBuildInputs = [ unstable.bun unstable.nodejs ];
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              export HOME="$NIX_BUILD_TOP/home"
+              mkdir -p "$HOME"
+              bun install --frozen-lockfile
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              cp -r node_modules $out
+              runHook postInstall
+            '';
+            outputHashMode = "recursive";
+            outputHashAlgo = "sha256";
+            # Fixed-output, but arch-dependent: bun resolves optional
+            # native bindings (rollup, esbuild, …) for the BUILDING
+            # arch, so aarch64 and x86_64 outputs differ. One hash
+            # per arch keeps the two derivations distinct — a single
+            # hash would let one arch substitute the other's
+            # node_modules and fail at vite with a missing binding.
+            outputHash =
+              if stdenv.hostPlatform.isAarch64 then
+                "sha256-SDFvzfq9AhP9AsoyynmpXOU+IyRiBkizDJhjrdP/naE="
+              else
+                "sha256-7Edu+ilklMAqlRwEoPav6/ee82kvWRZ26DMGBtlPBGM=";
+          };
+          frontendDist = stdenv.mkDerivation {
+            name = "wyrd-desktop-frontend-${version}";
+            src = workspaceSrc + "/apps/desktop";
+            nativeBuildInputs = [ unstable.bun unstable.nodejs ];
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              export HOME="$NIX_BUILD_TOP/home"
+              mkdir -p "$HOME"
+              cp -r ${bunDeps} node_modules
+              chmod -R u+w node_modules
+              # node_modules/.bin shims carry /usr/bin/env shebangs,
+              # which do not exist in the sandbox. Rewrite them to
+              # the store interpreters before vite runs.
+              patchShebangs node_modules
+              bun run build
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              cp -r dist $out
+              runHook postInstall
+            '';
+          };
+          # No intermediate source wrapper: the prebuilt dist is
+          # injected in preConfigure (tauri-build embeds it at
+          # compile time, so it must exist with real content
+          # before the cargo build starts). A runCommand layer
+          # here adds a derivation the checker must resolve without
+          # adding anything the build needs.
+          pristineSrc = workspaceSrc;
+        in
+        craneLib.buildPackage {
+          pname = "wyrd-desktop";
+          inherit version;
+          src = pristineSrc;
+          cargoExtraArgs = "-p wyrd-desktop";
+          strictDeps = true;
+          doCheck = false;
+          # The Tauri build script embeds apps/desktop/dist at
+          # compile time: place the prebuilt frontend before the
+          # cargo build starts. Guarded: crane's dependency-only
+          # build runs on a Cargo-files-only source tree with no
+          # apps/ — dependencies never read the frontend, so only
+          # the final build injects it.
+          preConfigure = ''
+            if [ -d apps/desktop ]; then
+              chmod -R u+w apps/desktop
+              rm -rf apps/desktop/dist
+              cp -r ${frontendDist} apps/desktop/dist
+            fi
+          '';
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.patchelf ];
+          buildInputs = lib.optionals stdenv.isLinux [
+            pkgs.webkitgtk_4_1
+            pkgs.gtk3
+            pkgs.libsoup_3
+            pkgs.openssl
+          ];
+          postFixup = lib.optionalString stdenv.isLinux ''
+            # Staging-only binary: the Flatpak runtime provides
+            # WebKitGTK/GTK at /usr and the nix store is not mounted
+            # in the sandbox, so a nix RUNPATH would break launch
+            # (staging sets the system loader at bundle time).
+            # Do not `nix run` this output outside the sandbox.
+            patchelf --remove-rpath $out/bin/wyrd-desktop || true
+          '';
+          meta = with lib; {
+            description = "Wyrd desktop management UI backend (Tauri client, Linux)";
+            homepage = "https://gitworkshop.dev";
+            license = licenses.mit;
+            platforms = platforms.linux;
+            mainProgram = "wyrd-desktop";
+          };
+        };
       # Deterministic release archive for one system: the tarball named in
       # .ngit/release.yaml for that system's platform tag. The release
       # procedure builds one per platform and publishes the set, so a main
@@ -232,6 +364,11 @@
     {
       packages = forAllSystems (system: {
         wyrd = wyrdFor system ./. { };
+        # Linux-only: no WebKitGTK closure on darwin, so the
+        # attribute exists only where it can build.
+      } // nixpkgs.lib.optionalAttrs (nixpkgs.lib.hasSuffix "-linux" system) {
+        wyrd-desktop = wyrdDesktopFor system ./.;
+      } // {
         # Developer-run desktop host (06): the headless owner process
         # for the Linux guest-contract order-evidence leg. Never distributed (07 owns
         # the shipped artifact); the flake contract pins only that
@@ -281,7 +418,12 @@
       checks = forAllSystems (system: {
         wyrd = self.packages.${system}.wyrd;
         wyrd-dist = self.packages.${system}.wyrd-dist;
-      } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") ({
+      } // nixpkgs.lib.optionalAttrs (system == "aarch64-linux" || system == "x86_64-linux") ({
+        # Desktop GUI binary: attested on both Linux systems (the
+        # Flatpak target and the native CI host). Darwin evaluates
+        # the package but carries no check: no WebKitGTK closure.
+        wyrd-desktop = self.packages.${system}.wyrd-desktop;
+      }) // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") ({
         wyrd-image-peer-o = self.images.peer-o;
         wyrd-image-peer-n = self.images.peer-n;
         wyrd-image-relay = self.images.relay;

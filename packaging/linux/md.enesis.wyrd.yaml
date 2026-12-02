@@ -25,6 +25,11 @@ finish-args:
   - --socket=fallback-x11
   - --socket=wayland
   - --device=dri
+  # OS credential store: the backend reads and writes the drive
+  # passphrase through Secret Service on the session bus. Without
+  # this, in-sandbox keyring access fails with ServiceUnknown and
+  # OS-store drives register with no retrievable credential.
+  - --talk-name=org.freedesktop.secrets
 modules:
   - name: wyrd-desktop
     buildsystem: simple
