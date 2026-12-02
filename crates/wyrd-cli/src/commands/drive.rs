@@ -130,6 +130,38 @@ pub(crate) trait DeleteServiceControl {
 /// neither of which persists a login-start preference.
 pub(crate) struct ManagedServiceControl;
 
+/// How long a stopped managed owner may take to release the
+/// store before the CLI opens it anyway and reports what it finds.
+/// Teardown runs past the manager's stop: the socket, mailbox and
+/// lock release over roughly a second, while the open would
+/// otherwise race it and lose with a stale 78.
+const STORE_RELEASE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Poll interval for the store-release wait: one lock probe per
+/// beat, no keystore derivation, no state reads.
+const STORE_RELEASE_POLL: Duration = Duration::from_millis(100);
+
+/// Wait until no live process holds the drive's store lock, or the
+/// bound expires. A stopped manager's teardown releases the lock
+/// asynchronously after the stop returns; opening without waiting
+/// races it and reports a contention that is already gone. Any
+/// probe failure proceeds: the open itself is the authority, and
+/// an out-of-band holder still refuses honestly.
+pub(crate) fn wait_for_store_release(drive_dir: &Path) {
+    use wyrd_sync::durable::{probe_lock, LockProbe};
+    let deadline = std::time::Instant::now() + STORE_RELEASE_TIMEOUT;
+    loop {
+        match probe_lock(drive_dir) {
+            Ok(LockProbe::Free) | Err(_) => return,
+            Ok(LockProbe::Held) => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(STORE_RELEASE_POLL);
+    }
+}
+
 impl DeleteServiceControl for ManagedServiceControl {
     fn stop(&self, entry: &RegistryEntry, definition: &Path) -> Result<bool, String> {
         stop_service_only(entry, definition).map_err(|error| error.to_string())
@@ -173,16 +205,19 @@ pub(crate) fn resolve_managed_stop_target(
 }
 
 /// Run an offline store mutation with the managed owner stopped:
-/// stop the service the resolver names, run `op`, then resume —
-/// on every path, including a refused or failed operation. A
-/// failed stop warns and runs the operation anyway, so a live
-/// owner the stop did not release still refuses with the
-/// held-drive exit. A failed resume after a commit never reports
-/// success: it returns the restart failure with the restart
-/// pointer. A failed operation that also failed to resume keeps
-/// the operation's own error (and its exit code — 78 stays 78 for
-/// the supervisor mapping) with the resume failure warned on
-/// stderr, mirroring the delete path.
+/// stop the service the resolver names, wait for the dying owner
+/// to release the store, run `op`, then resume — on every path,
+/// including a refused or failed operation. The wait matters: the
+/// manager's stop returns while teardown still releases the lock,
+/// and an immediate open would race the dying owner and report a
+/// contention that is already gone. A failed stop warns and runs
+/// the operation anyway, so a live owner the stop did not release
+/// still refuses with the held-drive exit. A failed resume after a
+/// commit never reports success: it returns the restart failure
+/// with the restart pointer. A failed operation that also failed
+/// to resume keeps the operation's own error (and its exit code —
+/// 78 stays 78 for the supervisor mapping) with the resume
+/// failure warned on stderr, mirroring the delete path.
 pub(crate) fn with_managed_owner_stopped<T>(
     drive_dir: &Path,
     registry_path: Option<PathBuf>,
@@ -198,7 +233,16 @@ pub(crate) fn with_managed_owner_stopped<T>(
     };
     let (entry, definition, stopped) = match (target, control) {
         (Some((entry, definition)), Some(control)) => match control.stop(&entry, &definition) {
-            Ok(stopped) => (Some(entry), Some(definition), stopped),
+            Ok(stopped) => {
+                // A stopped manager's teardown releases the lock
+                // asynchronously: wait for the release before the
+                // open, or the open races the dying owner and
+                // reports a contention that is already gone.
+                if stopped {
+                    wait_for_store_release(drive_dir);
+                }
+                (Some(entry), Some(definition), stopped)
+            }
             Err(error) => {
                 eprintln!("warning: service stop: {error}");
                 (None, None, false)

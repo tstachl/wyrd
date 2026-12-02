@@ -3,7 +3,8 @@ use super::*;
 use crate::args::{DeviceAction, MemberAction};
 use crate::commands::device::device_with_control;
 use crate::commands::drive::{
-    resolve_managed_stop_target, with_managed_owner_stopped, DeleteCleanup, DeleteServiceControl,
+    resolve_managed_stop_target, wait_for_store_release, with_managed_owner_stopped, DeleteCleanup,
+    DeleteServiceControl,
 };
 use crate::commands::member::member_with_control;
 use wyrd_core::lifecycle_surface::DELETION_LOCALITY;
@@ -918,6 +919,44 @@ fn exclusivity_without_a_control_runs_directly() {
     let outcome =
         with_managed_owner_stopped(&fixture.drive, None, None, None, || Ok::<_, CliError>(7));
     assert_eq!(outcome.unwrap(), 7, "the operation runs directly");
+}
+
+/// The release wait returns at once on a free store: no holder,
+/// no delay.
+#[test]
+fn store_release_wait_returns_at_once_when_free() {
+    let fixture = Fixture::new();
+    let start = std::time::Instant::now();
+    wait_for_store_release(&fixture.drive);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "a free store never waits out the bound"
+    );
+}
+
+/// The release wait bridges a dying holder: a lock released
+/// mid-wait reads free without waiting out the bound.
+#[test]
+fn store_release_wait_bridges_a_dying_holder() {
+    let fixture = Fixture::new();
+    let held = fixture.open();
+    let drive = fixture.drive.clone();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+    });
+    let start = std::time::Instant::now();
+    wait_for_store_release(&drive);
+    releaser.join().expect("the releaser joins");
+    let waited = start.elapsed();
+    assert!(
+        waited < Duration::from_secs(10),
+        "a released lock never waits out the bound (waited {waited:?})"
+    );
+    assert!(
+        waited >= Duration::from_millis(300),
+        "the wait actually bridged the holder (waited {waited:?})"
+    );
 }
 
 /// A failed operation that also failed to resume keeps the
