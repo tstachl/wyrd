@@ -64,7 +64,7 @@ pub use onboarding::{
     OnboardingVerifyArgs, RevealArgs,
 };
 #[cfg(test)]
-pub(crate) use provision::credential_source;
+pub(crate) use provision::{combine_restart, credential_source};
 pub use provision::{
     provision_create, provision_join, provision_reconfigure, provision_service_disable,
     provision_service_enable, provision_service_start, ProvisionCreateArgs, ProvisionJoinArgs,

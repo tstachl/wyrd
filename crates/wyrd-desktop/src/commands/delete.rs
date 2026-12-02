@@ -51,6 +51,10 @@ pub async fn provision_delete<R: Runtime>(
         // the next operation mints a fresh one instead of using a socket
         // that no longer exists.
         true,
+        // A committed delete removes the directory: the taken
+        // session stays released instead of respawning into it.
+        true,
+        true,
         move |state, dir| {
             let credentials = match credential_source(
                 args.credential_backend,

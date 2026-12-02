@@ -454,7 +454,10 @@ fn store_unlock_session<R>(
 /// refusal still proves the owner answers (transport exists), so
 /// it reads ready — availability is transport-level, never a
 /// judgment on the drive. Anything else is not-an-answer-yet.
-fn unlock_socket_answers(drive_dir: &std::path::Path) -> bool {
+/// Shared with the session-administration respawn verify in
+/// `provision`, which needs the same readiness question after
+/// restarting a stopped owner.
+pub(crate) fn unlock_socket_answers(drive_dir: &std::path::Path) -> bool {
     const UNLOCK_SOCKET_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
     let client = match OwnerClient::connect_drive(drive_dir) {
         Ok(client) => client,

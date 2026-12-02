@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::commands::combine_restart;
 use crate::provision::*;
 
 fn create_request() -> ProvisionRequest {
@@ -1902,4 +1903,52 @@ fn pairing_export_argv_names_the_destination() {
             "/tmp/pairing.txt",
         ]
     );
+}
+
+/// A respawn failure after a commit never reads success: the
+/// restart is named with the unlock recovery, and the committed
+/// fact survives inside the detail.
+#[test]
+fn restart_failure_after_commit_is_unknown_not_success() {
+    let result = combine_restart(
+        ProvisionResult::Completed {
+            detail: "invited".to_string(),
+        },
+        "connection refused".to_string(),
+    );
+    match result {
+        ProvisionResult::Unknown { detail } => {
+            assert!(
+                detail.contains("committed") && detail.contains("could not be restarted"),
+                "both facts named: {detail}"
+            );
+            assert!(
+                detail.contains("unlock the drive again"),
+                "the recovery named: {detail}"
+            );
+        }
+        other => panic!("a dead owner never reads success: {other:?}"),
+    }
+}
+
+/// A respawn failure after a refusal keeps the refusal visible:
+/// the operation summary rides the detail, never replaced by the
+/// restart.
+#[test]
+fn restart_failure_after_refusal_keeps_the_refusal() {
+    let result = combine_restart(
+        ProvisionResult::ExpectedFailure {
+            detail: "already a member".to_string(),
+        },
+        "spawn refused".to_string(),
+    );
+    match result {
+        ProvisionResult::Unknown { detail } => {
+            assert!(
+                detail.contains("already a member"),
+                "the refusal survives: {detail}"
+            );
+        }
+        other => panic!("a dead owner resolves Unknown: {other:?}"),
+    }
 }

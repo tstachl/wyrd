@@ -191,6 +191,8 @@ pub async fn provision_create<R: Runtime>(
         "provision_create",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let credentials = match credential_source(
                 args.credential_backend,
@@ -258,6 +260,8 @@ pub async fn provision_join<R: Runtime>(
         "provision_join",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let credentials = match credential_source(
                 args.credential_backend,
@@ -362,6 +366,8 @@ pub async fn provision_reconfigure<R: Runtime>(
         "provision_reconfigure",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let credentials = match credential_source(
                 args.credential_backend,
@@ -434,6 +440,8 @@ pub async fn provision_service_start<R: Runtime>(
         "provision_service_start",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let request = crate::provision::ServiceStartRequest {
                 drive_dir: dir,
@@ -480,6 +488,8 @@ pub async fn provision_service_enable<R: Runtime>(
         "provision_service_enable",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let request = crate::provision::ServiceEnableRequest {
                 drive_dir: dir,
@@ -527,6 +537,8 @@ pub async fn provision_service_disable<R: Runtime>(
         "provision_service_disable",
         args.drive_dir.clone(),
         true,
+        false,
+        false,
         move |state, dir| {
             let request = crate::provision::ServiceDisableRequest {
                 drive_dir: dir,
@@ -551,11 +563,12 @@ pub async fn provision_service_disable<R: Runtime>(
 }
 
 /// Run one lifecycle operation serialized per drive: validate the
-/// identity, claim the flight (refuse `Busy` when held), run the
-/// blocking CLI exchange, release the flight, then re-read the
-/// registry, probe every drive, and re-observe the operated drive's
-/// membership — verification-via-reread on every path, including
-/// timeouts and spawn failures. Everything runs on the blocking
+/// identity, claim the flight (refuse `Busy` when held), take an
+/// administered session where asked, run the blocking CLI exchange,
+/// restart the taken session unless the operation released it, then
+/// re-read the registry, probe every drive, and re-observe the
+/// operated drive's membership — verification-via-reread on every
+/// path, including timeouts and spawn failures. Everything runs on the blocking
 /// pool (the registry probe fans out over sockets with a per-drive
 /// bound and must never park an async runtime worker). A dead
 /// blocking worker resolves `Unknown`, never success: the outcome
@@ -564,11 +577,26 @@ pub async fn provision_service_disable<R: Runtime>(
 /// panicking exchange can never wedge the drive as busy — and the
 /// CLI process itself is killed and reaped past the timeout before
 /// the release, so no two operations can overlap.
+///
+/// Session administration (`stop_session`): member mutations need
+/// exclusive store access the serving session owner holds, so the
+/// command takes its app-held session out of the map (the monitor
+/// can never respawn a removed drive), kills and reaps the child,
+/// and evicts the connection before the CLI runs — the same
+/// take-then-kill discipline as `drive_lock`. After the exchange
+/// the child is respawned from the stored secret and verified
+/// before the session is restored; a respawn failure resolves
+/// `Unknown` with the restart named, never success and never the
+/// operation's own error. `release_session_on_success` covers
+/// `drive delete`: a committed removal leaves the session removed
+/// (the directory is gone) instead of respawning into it.
 pub(crate) async fn run_provision<R, F>(
     app: AppHandle<R>,
     op: &'static str,
     drive_dir: String,
     evict_after: bool,
+    stop_session: bool,
+    release_session_on_success: bool,
     call: F,
 ) -> ProvisionReport
 where
@@ -599,7 +627,51 @@ where
             };
         }
         let _release = FlightRelease::claim(&state, dir.clone());
+        // Session-backed drives serve from an app-held child that
+        // holds the exclusive store lock: take the session out of
+        // the map before the CLI runs, so the monitor can never
+        // respawn it mid-operation, then kill and reap the child
+        // and evict the connection. No entry means no app-held
+        // owner (service-backed, reattached, or stopped) — the CLI
+        // handles the managed stop itself, and a live out-of-band
+        // owner still refuses honestly.
+        let mut admin_session = if stop_session {
+            state
+                .sessions()
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .remove(&dir)
+        } else {
+            None
+        };
+        if let Some(session) = admin_session.as_mut() {
+            if let Some(mut child) = session.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            state.evict_drive(&dir);
+        }
         let outcome = call(&state, dir.clone());
+        // Restart the taken session unless the operation released
+        // it (a committed delete: the directory is gone). A
+        // respawn failure overrides the operation outcome with an
+        // `Unknown` naming the restart — a committed mutation with
+        // a dead owner must never read success.
+        let result = match admin_session.take() {
+            Some(session)
+                if !(release_session_on_success
+                    && matches!(
+                        outcome.result,
+                        crate::provision::ProvisionResult::Completed { .. }
+                    )) =>
+            {
+                match respawn_admin_session(&state, &app, &dir, session) {
+                    SessionRestart::Restarted | SessionRestart::Unverified => outcome.result,
+                    SessionRestart::Failed { detail } => combine_restart(outcome.result, detail),
+                }
+            }
+            _ => outcome.result,
+        };
         // Owner-restarting operations evict the cached connection:
         // the next exchange mints a fresh one instead of breaking
         // on the pre-restart stream (see `evict_drive`). Leave
@@ -615,7 +687,7 @@ where
         // reads only, never a CLI re-run — so a late answer is
         // picked up without another operator step. Every other
         // outcome already carries its definitive observation.
-        if crate::provision::should_reobserve(&outcome.result) {
+        if crate::provision::should_reobserve(&result) {
             let pending_dir = dir.clone();
             crate::provision::await_pending_owner(
                 || observe_membership(&pending_dir).is_some(),
@@ -630,7 +702,7 @@ where
         // timeout — so holding here serializes observation, never
         // process overlap.)
         let report = ProvisionReport {
-            result: outcome.result,
+            result,
             observed: registry::list_drives(),
             membership: observe_membership(&dir),
         };
@@ -654,4 +726,151 @@ where
         },
         membership: None,
     })
+}
+
+/// What the administered-session respawn concluded. `Restarted`
+/// and `Unverified` both restore the session entry and its monitor —
+/// the drive is supervised either way, so the operation outcome
+/// stands. `Failed` stores nothing: the owner is down and the
+/// drive reads locked until an explicit unlock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SessionRestart {
+    /// The child serves (socket verified) under a fresh generation.
+    Restarted,
+    /// The child spawned but stayed silent past the bound: stored
+    /// and supervised like the unlock path, so a late owner still
+    /// comes up under the monitor instead of leaving the drive
+    /// stopped.
+    Unverified,
+    /// Nothing serves and nothing supervises: the detail names the
+    /// restart failure for the report.
+    Failed { detail: String },
+}
+
+/// Respawn a taken admin session from its stored secret and verify
+/// it serves, restoring the session entry and its monitor on any
+/// path where a child exists. An early child exit reads failed,
+/// never unknown: the child is gone and nothing supervises it. A
+/// spawn refusal from the CLI adapter reads failed the same way.
+fn respawn_admin_session<R: Runtime>(
+    state: &crate::AppState,
+    app: &AppHandle<R>,
+    dir: &std::path::Path,
+    session: crate::session::UnlockSession,
+) -> SessionRestart {
+    use crate::provision::{spawn_unlock, UNLOCK_VERIFY_TIMEOUT};
+    let crate::session::UnlockSession {
+        secret,
+        cli_bin,
+        request,
+        ..
+    } = session;
+    let mut spawned = match spawn_unlock(&cli_bin, &request, &secret) {
+        Ok(spawned) => spawned,
+        Err(result) => {
+            let detail = match result {
+                crate::provision::ProvisionResult::ExpectedFailure { detail } => detail,
+                other => format!("{other:?}"),
+            };
+            return SessionRestart::Failed { detail };
+        }
+    };
+    state.evict_drive(dir);
+    let deadline = std::time::Instant::now() + UNLOCK_VERIFY_TIMEOUT;
+    loop {
+        match spawned.child.try_wait() {
+            Ok(Some(_)) => {
+                let (_, detail) = crate::provision::collect_unlock_exit_detail(spawned);
+                return SessionRestart::Failed { detail };
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = spawned.child.kill();
+                let _ = spawned.child.wait();
+                return SessionRestart::Failed {
+                    detail: format!("cannot poll the restarted owner: {error}"),
+                };
+            }
+        }
+        if super::unlock::unlock_socket_answers(dir) {
+            store_admin_session(state, app, dir, secret, spawned, &cli_bin, request);
+            return SessionRestart::Restarted;
+        }
+        if std::time::Instant::now() >= deadline {
+            store_admin_session(state, app, dir, secret, spawned, &cli_bin, request);
+            return SessionRestart::Unverified;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Move a respawned child and its secret back into the session map
+/// and restart its monitor under a fresh generation: the app owns
+/// this drive's session again, and the stale pre-stop monitor exits
+/// on the generation mismatch instead of racing the new one.
+fn store_admin_session<R>(
+    state: &crate::AppState,
+    app: &AppHandle<R>,
+    dir: &std::path::Path,
+    secret: zeroize::Zeroizing<Vec<u8>>,
+    spawned: crate::provision::SpawnedUnlock,
+    cli: &std::path::Path,
+    request: crate::provision::UnlockRequest,
+) where
+    R: Runtime,
+{
+    let crate::provision::SpawnedUnlock {
+        child,
+        stdout_thread,
+        stderr_thread,
+    } = spawned;
+    drop(stdout_thread);
+    drop(stderr_thread);
+    let generation = state.next_generation();
+    state
+        .sessions()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(
+            dir.to_path_buf(),
+            crate::session::UnlockSession::new(
+                secret,
+                child,
+                cli.to_path_buf(),
+                request,
+                generation,
+            ),
+        );
+    crate::session::watch_session(app.clone(), dir.to_path_buf(), generation);
+}
+
+/// Fold a respawn failure into the report: the operation outcome is
+/// summarized, never replaced — a committed mutation with a dead
+/// owner reads `Unknown` with the restart named and the unlock
+/// recovery, never success. Pure for the pins in
+/// `tests_provision.rs`; step 3 owns the dedicated taxonomy.
+pub(crate) fn combine_restart(
+    op: crate::provision::ProvisionResult,
+    restart_detail: String,
+) -> crate::provision::ProvisionResult {
+    let summary = match &op {
+        crate::provision::ProvisionResult::Completed { .. } => "committed".to_string(),
+        crate::provision::ProvisionResult::ExpectedFailure { detail } => {
+            format!("refused ({detail})")
+        }
+        crate::provision::ProvisionResult::HeldDrive { detail } => format!("held ({detail})"),
+        crate::provision::ProvisionResult::PermissionPending { detail } => {
+            format!("pending ({detail})")
+        }
+        crate::provision::ProvisionResult::VersionMismatch { reason } => {
+            format!("version-mismatched ({reason})")
+        }
+        crate::provision::ProvisionResult::Busy { drive_dir } => format!("busy ({drive_dir})"),
+        crate::provision::ProvisionResult::Unknown { detail } => format!("unknown ({detail})"),
+    };
+    crate::provision::ProvisionResult::Unknown {
+        detail: format!(
+            "operation {summary}, but the owner could not be restarted: {restart_detail}; unlock the drive again to resume serving"
+        ),
+    }
 }
