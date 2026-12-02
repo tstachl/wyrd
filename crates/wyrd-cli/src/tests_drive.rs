@@ -1248,6 +1248,29 @@ fn registry_relays(registry: &Path, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Fail-closed pin shared by the store-bootstrap tests: a store
+/// failure must leave no registered drive, no keystore, and no
+/// configuration. The registry may be absent (provision never ran)
+/// or present without the refused name; either way the refused
+/// drive stays unregistered.
+fn assert_no_store_bootstrap_side_effects(drive: &Path, registry: &Path, name: &str) {
+    assert!(
+        !drive.join("keystore").exists(),
+        "a refused store bootstrap must not leave a keystore"
+    );
+    assert!(
+        !drive.join("default.toml").exists(),
+        "a refused store bootstrap must not record a backend"
+    );
+    if registry.exists() {
+        let text = std::fs::read_to_string(registry).unwrap_or_default();
+        assert!(
+            !text.contains(name),
+            "a refused store bootstrap must not register the drive: {text}"
+        );
+    }
+}
+
 /// Store-backed bootstrap provisions without a manager: the input
 /// files seed the store item under the loader's commit boundary,
 /// the configuration names the store backend, and the daemon
@@ -1304,7 +1327,10 @@ fn drive_bootstrap_provisions_a_store_backed_drive_without_a_manager() {
         Err(CliError::Usage(reason))
             if reason.contains("OS credential store unreachable for account") =>
         {
-            return
+            // Fail-closed pin for the repro: a store failure must
+            // leave no registered drive, no keystore, and no config.
+            assert_no_store_bootstrap_side_effects(&drive, &registry, "storedemo");
+            return;
         }
         other => panic!("an unmanageable store bootstrap registers the drive: {other:?}"),
     }
@@ -1360,6 +1386,72 @@ fn drive_bootstrap_provisions_a_store_backed_drive_without_a_manager() {
     OsStoreBackend
         .delete(&store_ref)
         .expect("the fixture item cleans up");
+}
+
+/// A store write failure refuses before anything registers: where
+/// the store item already holds different material, bootstrap
+/// reports the store conflict and leaves no keystore, no config,
+/// and no registry entry. This pins the P1 repro shape
+/// (store unreachable implies no registration) through the same
+/// early-return boundary the `Unavailable` path takes — the
+/// deterministic `Invalid` arm, since bus-less `Unavailable` cannot
+/// be forced on a host with a live store.
+#[test]
+fn drive_bootstrap_store_conflict_registers_nothing() {
+    use wyrd_sync::keys::{DeviceIdentitySecret, LoadedCredential};
+    use zeroize::Zeroizing;
+    let temp = TempDir::new();
+    let drive = temp.0.join("drive");
+    let identity_file = temp.0.join("identity");
+    let passphrase_file = temp.0.join("passphrase");
+    let registry = temp.0.join("drives.json");
+    write_secret(&identity_file, [0x77; 32]);
+    write_secret(&passphrase_file, b"bootstrap-store-pass\n");
+    let account = "wyrd-test-bootstrap-conflict";
+    let existing = LoadedCredential {
+        identity: DeviceIdentitySecret::from_bytes([0x33; 32]).expect("a valid test scalar"),
+        passphrase: Some(Zeroizing::new("existing-item-pass".to_string())),
+    };
+    let store_ref = CredentialRef::OsStore {
+        account: account.to_string(),
+    };
+    struct StoreCleanup<'a> {
+        store_ref: &'a CredentialRef,
+    }
+    impl Drop for StoreCleanup<'_> {
+        fn drop(&mut self) {
+            let _ = OsStoreBackend.delete(self.store_ref);
+        }
+    }
+    let _cleanup = StoreCleanup {
+        store_ref: &store_ref,
+    };
+    OsStoreBackend
+        .store(&store_ref, &existing)
+        .expect("the conflicting fixture item provisions");
+    match command(vec![
+        "drive".into(),
+        drive.display().to_string(),
+        "--credential-backend".into(),
+        "os-store".into(),
+        "--credential-account".into(),
+        account.into(),
+        "--identity-file".into(),
+        identity_file.display().to_string(),
+        "--passphrase-file".into(),
+        passphrase_file.display().to_string(),
+        "bootstrap".into(),
+        "--name".into(),
+        "confdemo".into(),
+        "--no-service".into(),
+        "--registry".into(),
+        registry.display().to_string(),
+    ]) {
+        Err(CliError::Usage(reason))
+            if reason.contains("already exists with different material") => {}
+        other => panic!("a conflicting store item must refuse before registering: {other:?}"),
+    }
+    assert_no_store_bootstrap_side_effects(&drive, &registry, "confdemo");
 }
 
 /// A file-backed bootstrap never records the store backend. The
@@ -1447,7 +1539,10 @@ fn drive_bootstrap_store_honors_a_config_override() {
         Err(CliError::Usage(reason))
             if reason.contains("OS credential store unreachable for account") =>
         {
-            return
+            // Fail-closed pin for the repro: a store failure must
+            // leave no registered drive, no keystore, and no config.
+            assert_no_store_bootstrap_side_effects(&drive, &registry, "stoverride");
+            return;
         }
         other => panic!("an unmanageable store bootstrap registers the drive: {other:?}"),
     }

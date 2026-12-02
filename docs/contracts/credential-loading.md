@@ -126,7 +126,11 @@ it.)
   binds the socket. A GUI-side readback never substitutes for
   that proof. A managed run that registers the drive but does not
   verify leaves the configuration untouched and names the account
-  in its refusal.
+  in its refusal. Re-run bootstrap with the same seed files to
+  converge where the store holds identical material. A drive with
+  no store item and no credential files is unopenable: restore the
+  seed files from backup and re-run, or delete the registered drive
+  and recreate.
 - **Replace and delete**: replace under the same commit boundary;
   delete removes the backend item. Revocation of what the secret
   *authorizes* is membership business (`docs/contracts/epochs.md`),

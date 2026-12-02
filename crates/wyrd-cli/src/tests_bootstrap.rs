@@ -73,6 +73,7 @@ fn an_unverified_managed_create_refuses_and_records_nothing() {
             assert!(reason.contains("wyrd-drive-alpha"), "{reason}");
             assert!(reason.contains("service context"), "{reason}");
             assert!(reason.contains("nothing was written"), "{reason}");
+            assert!(reason.contains("Re-run bootstrap"), "{reason}");
         }
         other => panic!("a store-context failure must be a usage error: {other:?}"),
     }
