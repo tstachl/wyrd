@@ -493,6 +493,58 @@ export function driveNameValid(value: string): boolean {
 }
 
 /**
+ * Why the primary action is unavailable, in the order the person
+ * fixes it. Pure over the form state so the tabs pin without a
+ * component. Null entries never survive the filter: an empty array
+ * means go. The filter is load-bearing, not cosmetic — an
+ * unfiltered list is always non-empty, which disables the action
+ * with no visible reason (the join tab shipped exactly that).
+ */
+export interface ProvisionBlockersInput {
+  name: string;
+  relaysEmpty: boolean;
+  driveDir: string;
+  credentialMode: CredentialMode;
+  seedsReady: boolean;
+  identityFile: string;
+  passphraseFile: string;
+  invitationFile: string;
+  expectationsValid: boolean;
+}
+
+/** Create-tab blockers: identity, relays, directory, credentials. */
+export function createBlockersFor(input: ProvisionBlockersInput): string[] {
+  const credentialsReady =
+    input.credentialMode === "store"
+      ? input.seedsReady
+      : input.identityFile.trim() !== "" && input.passphraseFile.trim() !== "";
+  return [
+    input.name.trim() === "" ? "Enter a drive name" : null,
+    !driveNameValid(input.name) ? "Use a name of up to 58 lowercase letters, digits or dashes" : null,
+    input.relaysEmpty ? "Add at least one relay" : null,
+    input.driveDir.trim() === "" ? "Choose a drive directory under Advanced" : null,
+    !credentialsReady
+      ? input.credentialMode === "store"
+        ? "This device's identity is unavailable — finish the identity check first"
+        : "Add the identity and passphrase file paths"
+      : null,
+  ].filter((reason): reason is string => reason !== null);
+}
+
+/**
+ * Join-tab blockers: everything create needs, plus the invitation
+ * file and the optional expected pins. Filtered like the create
+ * list — the unfiltered join list disabled the button permanently.
+ */
+export function joinBlockersFor(input: ProvisionBlockersInput): string[] {
+  return [
+    ...createBlockersFor(input),
+    input.invitationFile.trim() === "" ? "Choose an invitation file" : null,
+    !input.expectationsValid ? "Check the optional expected values — each is 64 hex characters" : null,
+  ].filter((reason): reason is string => reason !== null);
+}
+
+/**
  * OS credential-store account for one drive (`wyrd-drive-<name>`,
  * `alpha` where the name is blank so the label stays stable while
  * typing). One account per drive; the label is a reference, never a

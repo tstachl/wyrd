@@ -41,8 +41,9 @@ and entered by hand elsewhere. Secret contents never travel. -->
     type CredentialMode,
   } from "$lib/ipc/provisioning-args.js";
   import {
+    createBlockersFor,
     describeProvisionResult,
-    driveNameValid,
+    joinBlockersFor,
     membershipSummary,
     nextDriveDir,
     normalizeDriveName,
@@ -149,11 +150,6 @@ and entered by hand elsewhere. Secret contents never travel. -->
       initialPassphraseFile.trim() !== "",
   );
   const storeAccount = $derived(storeAccountFor(name));
-  const credentialsReady = $derived(
-    credentialMode === "store"
-      ? seedsReady
-      : identityFile.trim() !== "" && passphraseFile.trim() !== "",
-  );
 
   // Drives live beside the registry: the credential files sit at
   // `<base>/keys/<leaf>`, so the suggestion is `<base>/drives/<name>`
@@ -212,25 +208,33 @@ and entered by hand elsewhere. Secret contents never travel. -->
     name = normalizeDriveName((event.currentTarget as HTMLInputElement).value);
   }
 
-  /** Why the primary action is unavailable, in the order the person fixes it. */
+  /** Why the primary action is unavailable, in the order the person fixes it. Pure helpers in `./format.js`, pinned below — including the filter, which is load-bearing. */
   const createBlockers = $derived(
-    [
-      name.trim() === "" ? "Enter a drive name" : null,
-      !driveNameValid(name) ? "Use a name of up to 58 lowercase letters, digits or dashes" : null,
-      relaysEmpty ? "Add at least one relay" : null,
-      driveDir.trim() === "" ? "Choose a drive directory under Advanced" : null,
-      !credentialsReady
-        ? credentialMode === "store"
-          ? "This device's identity is unavailable — finish the identity check first"
-          : "Add the identity and passphrase file paths"
-        : null,
-    ].filter((reason): reason is string => reason !== null),
+    createBlockersFor({
+      name,
+      relaysEmpty,
+      driveDir,
+      credentialMode,
+      seedsReady,
+      identityFile,
+      passphraseFile,
+      invitationFile: "",
+      expectationsValid: true,
+    }),
   );
-  const joinBlockers = $derived([
-    ...createBlockers,
-    invitationFile.trim() === "" ? "Choose an invitation file" : null,
-    !expectationsValid ? "Check the optional expected values — each is 64 hex characters" : null,
-  ]);
+  const joinBlockers = $derived(
+    joinBlockersFor({
+      name,
+      relaysEmpty,
+      driveDir,
+      credentialMode,
+      seedsReady,
+      identityFile,
+      passphraseFile,
+      invitationFile,
+      expectationsValid,
+    }),
+  );
 
   function switchMode(next: Mode): void {
     mode = next;
