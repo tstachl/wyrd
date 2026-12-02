@@ -594,6 +594,8 @@
       case "permissionpending":
       case "unknown":
         return report.result.detail;
+      case "restartfailed":
+        return `The operation ${report.result.operation}, but the owner could not be restarted: ${report.result.detail}`;
       case "versionmismatch":
         return report.result.reason;
       case "busy":

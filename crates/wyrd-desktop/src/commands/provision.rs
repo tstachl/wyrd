@@ -844,16 +844,16 @@ fn store_admin_session<R>(
     crate::session::watch_session(app.clone(), dir.to_path_buf(), generation);
 }
 
-/// Fold a respawn failure into the report: the operation outcome is
-/// summarized, never replaced — a committed mutation with a dead
-/// owner reads `Unknown` with the restart named and the unlock
-/// recovery, never success. Pure for the pins in
-/// `tests_provision.rs`; step 3 owns the dedicated taxonomy.
+/// Fold a respawn failure into the report: the operation outcome
+/// is summarized into `operation`, never replaced — a committed
+/// mutation with a dead owner reads `RestartFailed` with the
+/// restart named and the unlock recovery, never success and never
+/// `Unknown`. Pure for the pins in `tests_provision.rs`.
 pub(crate) fn combine_restart(
     op: crate::provision::ProvisionResult,
     restart_detail: String,
 ) -> crate::provision::ProvisionResult {
-    let summary = match &op {
+    let operation = match &op {
         crate::provision::ProvisionResult::Completed { .. } => "committed".to_string(),
         crate::provision::ProvisionResult::ExpectedFailure { detail } => {
             format!("refused ({detail})")
@@ -867,10 +867,12 @@ pub(crate) fn combine_restart(
         }
         crate::provision::ProvisionResult::Busy { drive_dir } => format!("busy ({drive_dir})"),
         crate::provision::ProvisionResult::Unknown { detail } => format!("unknown ({detail})"),
+        crate::provision::ProvisionResult::RestartFailed { .. } => {
+            unreachable!("a restart never restarts: combine_restart runs once per operation")
+        }
     };
-    crate::provision::ProvisionResult::Unknown {
-        detail: format!(
-            "operation {summary}, but the owner could not be restarted: {restart_detail}; unlock the drive again to resume serving"
-        ),
+    crate::provision::ProvisionResult::RestartFailed {
+        operation,
+        detail: format!("{restart_detail}; unlock the drive again to resume serving"),
     }
 }

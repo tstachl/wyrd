@@ -577,6 +577,8 @@ export function describeProvisionResult(report: ProvisionReport): string {
       return `Another operation is already running on ${result.drive_dir}. Wait for it to finish and try again.`;
     case "unknown":
       return `Outcome unknown: ${result.detail}. The observation below decides.`;
+    case "restartfailed":
+      return `The operation ${result.operation}, but the owner could not be restarted and the drive is not serving: ${result.detail}.`;
   }
 }
 

@@ -1615,6 +1615,29 @@ mod tests {
                 "membership": null,
             })
         );
+        // The restart-failure state serializes with both halves:
+        // what the operation did and why the drive is down. Copied
+        // into `results.test.ts` verbatim.
+        let restarted = super::ProvisionReport {
+            result: ProvisionResult::RestartFailed {
+                operation: "committed".to_string(),
+                detail: "connection refused; unlock the drive again to resume serving".to_string(),
+            },
+            observed: RegistryState {
+                status: RegistryStatus::Nofile,
+                drives: Vec::new(),
+                skipped: Vec::new(),
+            },
+            membership: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&restarted).unwrap(),
+            serde_json::json!({
+                "result": {"result": "restartfailed", "operation": "committed", "detail": "connection refused; unlock the drive again to resume serving"},
+                "observed": {"status": "nofile", "drives": [], "skipped": []},
+                "membership": null,
+            })
+        );
         // Args arrive camelCase on the wire (Tauri maps them) and the
         // struct renames accordingly: a frontend-shaped payload must
         // deserialize.

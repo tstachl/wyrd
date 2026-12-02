@@ -1717,6 +1717,10 @@ fn only_the_pending_outcome_earns_the_reobserve_wait() {
         ProvisionResult::Unknown {
             detail: "lost".to_string(),
         },
+        ProvisionResult::RestartFailed {
+            operation: "committed".to_string(),
+            detail: "down".to_string(),
+        },
     ] {
         assert!(
             !should_reobserve(&settled),
@@ -1907,9 +1911,9 @@ fn pairing_export_argv_names_the_destination() {
 
 /// A respawn failure after a commit never reads success: the
 /// restart is named with the unlock recovery, and the committed
-/// fact survives inside the detail.
+/// fact survives inside `operation`.
 #[test]
-fn restart_failure_after_commit_is_unknown_not_success() {
+fn restart_failure_after_commit_is_never_success() {
     let result = combine_restart(
         ProvisionResult::Completed {
             detail: "invited".to_string(),
@@ -1917,10 +1921,11 @@ fn restart_failure_after_commit_is_unknown_not_success() {
         "connection refused".to_string(),
     );
     match result {
-        ProvisionResult::Unknown { detail } => {
+        ProvisionResult::RestartFailed { operation, detail } => {
+            assert_eq!(operation, "committed", "the commit survives: {operation}");
             assert!(
-                detail.contains("committed") && detail.contains("could not be restarted"),
-                "both facts named: {detail}"
+                detail.contains("connection refused"),
+                "the restart named: {detail}"
             );
             assert!(
                 detail.contains("unlock the drive again"),
@@ -1932,7 +1937,7 @@ fn restart_failure_after_commit_is_unknown_not_success() {
 }
 
 /// A respawn failure after a refusal keeps the refusal visible:
-/// the operation summary rides the detail, never replaced by the
+/// the operation summary rides `operation`, never replaced by the
 /// restart.
 #[test]
 fn restart_failure_after_refusal_keeps_the_refusal() {
@@ -1943,12 +1948,12 @@ fn restart_failure_after_refusal_keeps_the_refusal() {
         "spawn refused".to_string(),
     );
     match result {
-        ProvisionResult::Unknown { detail } => {
+        ProvisionResult::RestartFailed { operation, .. } => {
             assert!(
-                detail.contains("already a member"),
-                "the refusal survives: {detail}"
+                operation.contains("already a member"),
+                "the refusal survives: {operation}"
             );
         }
-        other => panic!("a dead owner resolves Unknown: {other:?}"),
+        other => panic!("a dead owner resolves RestartFailed: {other:?}"),
     }
 }

@@ -387,12 +387,15 @@ test("the advance decision needs a clean exit and a naming observation", () => {
   ).toBe(false);
   // A refused or uncertain outcome never advances, even where the
   // observation still names the drive — its reason stays on the form.
+  // A restart failure is uncertain by construction: the operation
+  // may have committed while the drive is down.
   for (const result of [
     { result: "expectedfailure", detail: "refused" },
     { result: "helddrive", detail: "held" },
     { result: "versionmismatch", detail: "mismatch" },
     { result: "busy", drive_dir: "/drives/beta" },
     { result: "unknown", detail: "torn" },
+    { result: "restartfailed", operation: "committed", detail: "down; unlock the drive again" },
   ] as ProvisionReport["result"][]) {
     expect(shouldAdvanceAfterProvision({ ...named, result }, "/drives/beta")).toBe(false);
   }
@@ -418,6 +421,7 @@ test("only a completed but unobserved create gets one re-read", () => {
     { result: "busy", drive_dir: "/drives/beta" },
     { result: "versionmismatch", detail: "mismatch" },
     { result: "unknown", detail: "torn" },
+    { result: "restartfailed", operation: "committed", detail: "down; unlock the drive again" },
   ] as ProvisionReport["result"][]) {
     expect(shouldRereadAfterProvision({ ...completed, result }, "/drives/beta")).toBe(false);
   }
@@ -464,12 +468,15 @@ test("the removal decision is the observation, never the exit code alone", () =>
   // A refusal, held drive, or uncertain outcome never advances even
   // where the observation would otherwise allow it. The report stays
   // visible with a way back; a no-op is never a finished removal.
+  // Restart failure joins the uncertain class: the membership may
+  // have changed while the drive is down.
   for (const result of [
     { result: "expectedfailure", detail: "refused" },
     { result: "helddrive", detail: "held" },
     { result: "versionmismatch", detail: "mismatch" },
     { result: "busy", drive_dir: "/drives/beta" },
     { result: "unknown", detail: "torn" },
+    { result: "restartfailed", operation: "committed", detail: "down; unlock the drive again" },
   ] as ProvisionReport["result"][]) {
     expect(
       shouldAdvanceAfterRemoval({ result, observed: emptyRegistry, membership: tip }, "/drives/beta", false),
@@ -502,6 +509,12 @@ test("provisioning outcomes name the exit code without claiming state", () => {
   expect(describeProvisionResult(report({ result: "unknown", detail: "torn" }))).toContain(
     "observation below decides",
   );
+  const restartFailed = describeProvisionResult(
+    report({ result: "restartfailed", operation: "committed", detail: "down; unlock the drive again" }),
+  );
+  expect(restartFailed).toContain("committed");
+  expect(restartFailed).toContain("not serving");
+  expect(restartFailed).toContain("unlock the drive again");
 });
 
 test("post-run observation names the registry and the membership tip", () => {
