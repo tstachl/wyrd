@@ -71,19 +71,71 @@ pub(crate) fn member(
     passphrase: &str,
     identity: DeviceIdentitySecret,
 ) -> Result<(), CliError> {
-    let mut engine = Engine::open_keystore(drive_dir.clone(), passphrase, identity)?;
+    member_with_control(
+        drive_dir,
+        action,
+        passphrase,
+        identity,
+        Some(&super::drive::ManagedServiceControl),
+        None,
+        None,
+    )
+}
+
+/// Run one `member` action, stopping the managed owner around the
+/// mutating arms so the keystore can open against a served drive.
+/// Reads (`List`, `Log`, `Status`) never stop anything: they open
+/// directly and a live owner still refuses them with the held-drive
+/// exit. `registry` is the test seam for the stop-target resolver;
+/// production passes `None` for the platform default.
+pub(crate) fn member_with_control(
+    drive_dir: PathBuf,
+    action: MemberAction,
+    passphrase: &str,
+    identity: DeviceIdentitySecret,
+    control: Option<&dyn super::drive::DeleteServiceControl>,
+    registry: Option<PathBuf>,
+    service_definition: Option<PathBuf>,
+) -> Result<(), CliError> {
     match action {
         MemberAction::List => {
+            let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
             print!("{}", member_list_report(&engine)?);
             Ok(())
         }
         MemberAction::Log => {
+            let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
             print!("{}", member_log_report(&engine)?);
             Ok(())
         }
         MemberAction::Status => {
+            let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
             print!("{}", member_status_report(&engine)?);
             Ok(())
+        }
+        action => super::drive::with_managed_owner_stopped(
+            &drive_dir,
+            registry,
+            service_definition,
+            control,
+            || run_mutating_member(drive_dir.clone(), action, passphrase, identity),
+        ),
+    }
+}
+
+/// The mutating `member` arms over an opened keystore. Runs inside
+/// [`super::drive::with_managed_owner_stopped`], so the serving
+/// owner is already stopped where one was managed.
+fn run_mutating_member(
+    drive_dir: PathBuf,
+    action: MemberAction,
+    passphrase: &str,
+    identity: DeviceIdentitySecret,
+) -> Result<(), CliError> {
+    let mut engine = Engine::open_keystore(drive_dir.clone(), passphrase, identity)?;
+    match action {
+        MemberAction::List | MemberAction::Log | MemberAction::Status => {
+            unreachable!("reads resolve before the stop wrapper")
         }
         MemberAction::Remove { device, yes } => {
             let device = parse_device_id(&device)?;

@@ -1,6 +1,11 @@
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
-use crate::commands::drive::{DeleteCleanup, DeleteServiceControl};
+use crate::args::{DeviceAction, MemberAction};
+use crate::commands::device::device_with_control;
+use crate::commands::drive::{
+    resolve_managed_stop_target, with_managed_owner_stopped, DeleteCleanup, DeleteServiceControl,
+};
+use crate::commands::member::member_with_control;
 use wyrd_core::lifecycle_surface::DELETION_LOCALITY;
 use wyrd_core::member_surface::{HISTORY_NEVER_REENCRYPTED, REMOVAL_BOUNDARY, SOLE_OWNER_TERMINAL};
 use wyrd_credential_store::OsStoreBackend;
@@ -605,6 +610,313 @@ fn drive_delete_never_stops_the_service_without_acknowledgement() {
     );
     assert_eq!(*control.stops.borrow(), 0, "no service was stopped");
     assert_eq!(*control.resumes.borrow(), 0, "nothing was resumed");
+}
+
+/// A recording stop control for the managed-owner exclusivity
+/// wrapper: counts stops and resumes, with injectable failures on
+/// each side.
+#[derive(Default)]
+struct RecordingStopControl {
+    stops: std::cell::RefCell<usize>,
+    resumes: std::cell::RefCell<usize>,
+    fail_stop: bool,
+    fail_resume: bool,
+}
+
+impl DeleteServiceControl for RecordingStopControl {
+    fn stop(&self, _entry: &RegistryEntry, _definition: &Path) -> Result<bool, String> {
+        *self.stops.borrow_mut() += 1;
+        if self.fail_stop {
+            Err("stop boom".to_string())
+        } else {
+            Ok(true)
+        }
+    }
+
+    fn resume(&self, _entry: &RegistryEntry, _definition: &Path) -> Result<(), String> {
+        *self.resumes.borrow_mut() += 1;
+        if self.fail_resume {
+            Err("resume boom".to_string())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Stage a managed stop target for the fixture drive: a scratch
+/// registry entry plus an existing definition file behind the test
+/// override, so hermetic tests never resolve or touch a real
+/// service.
+fn stage_stop_target(fixture: &Fixture, name: &str) -> (PathBuf, PathBuf) {
+    let registry = fixture._temp.0.join("drives.json");
+    write_registry_entry(&registry, name, &fixture.drive, &[]);
+    let definition = fixture._temp.0.join(format!("{name}.plist"));
+    fs::write(&definition, b"definition").unwrap();
+    (registry, definition)
+}
+
+/// The encryption-key hex a 32-byte secret names (the invite key).
+fn encryption_key_hex(secret: &[u8; 32]) -> String {
+    let keys = nostr::key::Keys::new(nostr::key::SecretKey::from_slice(secret).unwrap());
+    wyrd_format::DeviceEncryptionKey::from_bytes(*keys.public_key().as_bytes()).to_string()
+}
+
+fn invite_member_args(fixture: &Fixture, tag: u8) -> MemberAction {
+    MemberAction::Invite {
+        device: device_id_of(&[tag; 32]).to_string(),
+        encryption_key: encryption_key_hex(&[tag.wrapping_add(1); 32]),
+        out: fixture._temp.0.join(format!("invite-{tag}.wyrd")),
+        reader: false,
+    }
+}
+
+/// A managed invite stops the service, commits the admission, and
+/// resumes: the wrapper's happy path.
+#[test]
+fn managed_invite_stops_and_resumes_around_the_commit() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-ok");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl::default();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let action = invite_member_args(&fixture, 0x77);
+    let out = fixture._temp.0.join("invite-119.wyrd");
+
+    member_with_control(
+        fixture.drive.clone(),
+        action,
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .unwrap();
+
+    assert_eq!(*control.stops.borrow(), 1, "the service was stopped");
+    assert_eq!(*control.resumes.borrow(), 1, "the service was resumed");
+    assert!(out.exists(), "the invitation was written");
+}
+
+/// A refused mutation still resumes: the stop is not a commit, so a
+/// held store (exit 78) leaves the service running again.
+#[test]
+fn managed_invite_resumes_when_the_store_refuses() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-refuse");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl::default();
+
+    // A live owner the (recording) stop did not release still holds
+    // the store.
+    let held = fixture.open();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let error = member_with_control(
+        fixture.drive.clone(),
+        invite_member_args(&fixture, 0x78),
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .expect_err("a held store refuses the invite");
+    drop(held);
+
+    assert_eq!(error.exit_code(), EXIT_DRIVE_LOCKED, "{error:?}");
+    assert_eq!(*control.stops.borrow(), 1, "the service was stopped");
+    assert_eq!(*control.resumes.borrow(), 1, "the refusal resumed it");
+}
+
+/// A committed mutation with a failed resume is never success: the
+/// invitation stands (it is on disk) and the error names the
+/// restart with its recovery pointer.
+#[test]
+fn managed_resume_failure_after_commit_is_never_success() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-noresume");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl {
+        fail_resume: true,
+        ..RecordingStopControl::default()
+    };
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let out = fixture._temp.0.join("invite-119.wyrd");
+    let error = member_with_control(
+        fixture.drive.clone(),
+        invite_member_args(&fixture, 0x77),
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .expect_err("a failed resume fails the command");
+
+    assert_eq!(*control.stops.borrow(), 1, "the service was stopped");
+    assert_eq!(*control.resumes.borrow(), 1, "the resume was attempted");
+    assert!(out.exists(), "the committed invitation stands");
+    let rendered = format!("{error}");
+    assert!(
+        rendered.contains("could not be restarted") && rendered.contains("service-start"),
+        "the restart failure is explicit with its recovery: {rendered}"
+    );
+}
+
+/// A failed stop warns and runs the operation anyway: a live owner
+/// the stop did not release still refuses honestly, and nothing is
+/// resumed that was never stopped.
+#[test]
+fn managed_failed_stop_attempts_the_operation_without_resuming() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-nostop");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl {
+        fail_stop: true,
+        ..RecordingStopControl::default()
+    };
+
+    let held = fixture.open();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let error = member_with_control(
+        fixture.drive.clone(),
+        invite_member_args(&fixture, 0x78),
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .expect_err("a held store refuses the invite");
+    drop(held);
+
+    assert_eq!(error.exit_code(), EXIT_DRIVE_LOCKED, "{error:?}");
+    assert_eq!(*control.stops.borrow(), 1, "the stop was attempted");
+    assert_eq!(
+        *control.resumes.borrow(),
+        0,
+        "nothing resumes what never stopped"
+    );
+}
+
+/// An unregistered drive never touches the service: no entry means
+/// the operation runs directly against the store.
+#[test]
+fn unregistered_pairing_request_never_touches_the_service() {
+    let fixture = Fixture::new();
+    let control = RecordingStopControl::default();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let out = fixture._temp.0.join("pairing.wyrd");
+
+    device_with_control(
+        fixture.drive.clone(),
+        DeviceAction::PairingRequest { out: out.clone() },
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(fixture._temp.0.join("missing-drives.json")),
+        Some(fixture._temp.0.join("missing.plist")),
+    )
+    .unwrap();
+
+    assert_eq!(*control.stops.borrow(), 0, "no service was stopped");
+    assert_eq!(*control.resumes.borrow(), 0, "nothing was resumed");
+    assert!(out.exists(), "the pairing material was written");
+}
+
+/// A managed pairing export stops and resumes like a member
+/// mutation: the same exclusivity wrapper covers it.
+#[test]
+fn managed_pairing_request_stops_and_resumes() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("pairing-ok");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl::default();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let out = fixture._temp.0.join("pairing.wyrd");
+
+    device_with_control(
+        fixture.drive.clone(),
+        DeviceAction::PairingRequest { out: out.clone() },
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .unwrap();
+
+    assert_eq!(*control.stops.borrow(), 1, "the service was stopped");
+    assert_eq!(*control.resumes.borrow(), 1, "the service was resumed");
+    assert!(out.exists(), "the pairing material was written");
+}
+
+/// The stop-target resolver claims exactly one managed entry:
+/// duplicates and missing definitions read `None`, never a guess.
+#[test]
+fn stop_target_resolver_claims_exactly_one_managed_entry() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("resolve-once");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+
+    let (entry, found) =
+        resolve_managed_stop_target(&fixture.drive, Some(registry.clone()), Some(definition))
+            .expect("one managed entry resolves");
+    assert_eq!(entry.name, name, "the entry is the staged one");
+    assert!(found.exists(), "the definition exists");
+
+    // A missing definition file is an unmanaged drive: no target.
+    assert!(
+        resolve_managed_stop_target(
+            &fixture.drive,
+            Some(registry.clone()),
+            Some(fixture._temp.0.join("missing.plist")),
+        )
+        .is_none(),
+        "a missing definition resolves no target"
+    );
+
+    // Duplicates are a hand-resolve, never a guess.
+    write_registry_entry(&registry, &format!("{name}-twin"), &fixture.drive, &[]);
+    let raw = serde_json::json!({
+        "version": 1,
+        "drives": {
+            name.clone(): {
+                "name": name,
+                "drive_dir": fixture.drive.to_string_lossy(),
+                "relays": [],
+                "service": format!("drive-{name}"),
+                "mode": "vault",
+            },
+            format!("{name}-twin"): {
+                "name": format!("{name}-twin"),
+                "drive_dir": fixture.drive.to_string_lossy(),
+                "relays": [],
+                "service": format!("drive-{name}-twin"),
+                "mode": "vault",
+            },
+        },
+    });
+    fs::write(&registry, serde_json::to_vec(&raw).unwrap()).unwrap();
+    assert!(
+        resolve_managed_stop_target(
+            &fixture.drive,
+            Some(registry),
+            Some(fixture._temp.0.join(format!("{name}.plist"))),
+        )
+        .is_none(),
+        "duplicates resolve no target"
+    );
+}
+
+/// The wrapper without a control runs the operation directly: reads
+/// and session-posture drives never consult the service manager.
+#[test]
+fn exclusivity_without_a_control_runs_directly() {
+    let fixture = Fixture::new();
+    let outcome =
+        with_managed_owner_stopped(&fixture.drive, None, None, None, || Ok::<_, CliError>(7));
+    assert_eq!(outcome.unwrap(), 7, "the operation runs directly");
 }
 
 /// A recording loader stands in for the OS credential store: the

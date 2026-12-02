@@ -140,6 +140,100 @@ impl DeleteServiceControl for ManagedServiceControl {
     }
 }
 
+/// Resolve the managed-service stop target for an offline writer:
+/// the single registry entry naming this drive directory whose
+/// service definition still exists. Zero matches (unregistered or
+/// session-posture drive), duplicates (hand-resolve), an unreadable
+/// registry, or a missing definition all read `None` — the caller
+/// runs the operation directly and a live owner still refuses with
+/// the held-drive exit.
+pub(crate) fn resolve_managed_stop_target(
+    drive_dir: &Path,
+    registry_path: Option<PathBuf>,
+    definition_override: Option<PathBuf>,
+) -> Option<(RegistryEntry, PathBuf)> {
+    let registry = read_registry(&registry_path.unwrap_or_else(default_registry_path)).ok()?;
+    let mut matches: Vec<RegistryEntry> = registry
+        .drives
+        .values()
+        .filter(|entry| entry.drive_dir == drive_dir)
+        .cloned()
+        .collect();
+    matches.sort_by(|left, right| left.name.cmp(&right.name));
+    if matches.len() != 1 {
+        return None;
+    }
+    let entry = matches.pop().expect("one match");
+    let definition =
+        definition_override.unwrap_or_else(|| service_definition_path_for_service(&entry.service));
+    if !definition.exists() {
+        return None;
+    }
+    Some((entry, definition))
+}
+
+/// Run an offline store mutation with the managed owner stopped:
+/// stop the service the resolver names, run `op`, then resume —
+/// on every path, including a refused or failed operation. A
+/// failed stop warns and runs the operation anyway, so a live
+/// owner the stop did not release still refuses with the
+/// held-drive exit. A failed resume never reports success: an
+/// operation that committed before the resume failed returns the
+/// restart failure with the restart pointer, and a failed
+/// operation that also failed to resume reports both facts.
+pub(crate) fn with_managed_owner_stopped<T>(
+    drive_dir: &Path,
+    registry_path: Option<PathBuf>,
+    definition_override: Option<PathBuf>,
+    control: Option<&dyn DeleteServiceControl>,
+    op: impl FnOnce() -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let target = control
+        .and_then(|_| resolve_managed_stop_target(drive_dir, registry_path, definition_override));
+    let (target, control) = match (target, control) {
+        (Some(target), Some(control)) => (Some(target), Some(control)),
+        _ => (None, None),
+    };
+    let (entry, definition, stopped) = match (target, control) {
+        (Some((entry, definition)), Some(control)) => match control.stop(&entry, &definition) {
+            Ok(stopped) => (Some(entry), Some(definition), stopped),
+            Err(error) => {
+                eprintln!("warning: service stop: {error}");
+                (None, None, false)
+            }
+        },
+        _ => (None, None, false),
+    };
+    let outcome = op();
+    if !stopped {
+        return outcome;
+    }
+    let (entry, definition) = (
+        entry.expect("stopped with a target"),
+        definition.expect("stopped with a definition"),
+    );
+    let control = control.expect("stopped with a control");
+    if let Err(error) = control.resume(&entry, &definition) {
+        let pointer = format!(
+            "restart it with `wyrd drive {} service-start`",
+            drive_dir.display()
+        );
+        match outcome {
+            Ok(_) => {
+                return Err(CliError::Usage(format!(
+                    "operation committed but the managed service could not be restarted: {error}; {pointer}"
+                )));
+            }
+            Err(op_error) => {
+                return Err(CliError::Usage(format!(
+                    "{op_error}; additionally the managed service could not be restarted: {error}; {pointer}"
+                )));
+            }
+        }
+    }
+    outcome
+}
+
 /// Inputs to the post-commit local cleanup. Production fills these
 /// from the resolved registry flag and credential backend; tests
 /// pass hermetic temp paths and a recording credential loader so no
