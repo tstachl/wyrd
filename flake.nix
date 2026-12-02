@@ -341,7 +341,11 @@
     {
       packages = forAllSystems (system: {
         wyrd = wyrdFor system ./. { };
+        # Linux-only: no WebKitGTK closure on darwin, so the
+        # attribute exists only where it can build.
+      } // nixpkgs.lib.optionalAttrs (nixpkgs.lib.hasSuffix "-linux" system) {
         wyrd-desktop = wyrdDesktopFor system ./.;
+      } // {
         # Developer-run desktop host (06): the headless owner process
         # for the Linux guest-contract order-evidence leg. Never distributed (07 owns
         # the shipped artifact); the flake contract pins only that
@@ -391,7 +395,12 @@
       checks = forAllSystems (system: {
         wyrd = self.packages.${system}.wyrd;
         wyrd-dist = self.packages.${system}.wyrd-dist;
-      } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") ({
+      } // nixpkgs.lib.optionalAttrs (system == "aarch64-linux" || system == "x86_64-linux") ({
+        # Desktop GUI binary: attested on both Linux systems (the
+        # Flatpak target and the native CI host). Darwin evaluates
+        # the package but carries no check: no WebKitGTK closure.
+        wyrd-desktop = self.packages.${system}.wyrd-desktop;
+      }) // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") ({
         wyrd-image-peer-o = self.images.peer-o;
         wyrd-image-peer-n = self.images.peer-n;
         wyrd-image-relay = self.images.relay;
