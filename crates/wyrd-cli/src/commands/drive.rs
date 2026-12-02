@@ -177,10 +177,12 @@ pub(crate) fn resolve_managed_stop_target(
 /// on every path, including a refused or failed operation. A
 /// failed stop warns and runs the operation anyway, so a live
 /// owner the stop did not release still refuses with the
-/// held-drive exit. A failed resume never reports success: an
-/// operation that committed before the resume failed returns the
-/// restart failure with the restart pointer, and a failed
-/// operation that also failed to resume reports both facts.
+/// held-drive exit. A failed resume after a commit never reports
+/// success: it returns the restart failure with the restart
+/// pointer. A failed operation that also failed to resume keeps
+/// the operation's own error (and its exit code — 78 stays 78 for
+/// the supervisor mapping) with the resume failure warned on
+/// stderr, mirroring the delete path.
 pub(crate) fn with_managed_owner_stopped<T>(
     drive_dir: &Path,
     registry_path: Option<PathBuf>,
@@ -215,7 +217,7 @@ pub(crate) fn with_managed_owner_stopped<T>(
     let control = control.expect("stopped with a control");
     if let Err(error) = control.resume(&entry, &definition) {
         let pointer = format!(
-            "restart it with `wyrd drive {} service-start`",
+            "restart it with `wyrd drive \"{}\" service-start`",
             drive_dir.display()
         );
         match outcome {
@@ -225,9 +227,8 @@ pub(crate) fn with_managed_owner_stopped<T>(
                 )));
             }
             Err(op_error) => {
-                return Err(CliError::Usage(format!(
-                    "{op_error}; additionally the managed service could not be restarted: {error}; {pointer}"
-                )));
+                eprintln!("warning: service resume after a failed operation: {error}; {pointer}");
+                return Err(op_error);
             }
         }
     }

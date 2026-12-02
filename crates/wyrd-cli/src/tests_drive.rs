@@ -621,6 +621,7 @@ struct RecordingStopControl {
     resumes: std::cell::RefCell<usize>,
     fail_stop: bool,
     fail_resume: bool,
+    already_stopped: bool,
 }
 
 impl DeleteServiceControl for RecordingStopControl {
@@ -629,7 +630,7 @@ impl DeleteServiceControl for RecordingStopControl {
         if self.fail_stop {
             Err("stop boom".to_string())
         } else {
-            Ok(true)
+            Ok(!self.already_stopped)
         }
     }
 
@@ -917,6 +918,111 @@ fn exclusivity_without_a_control_runs_directly() {
     let outcome =
         with_managed_owner_stopped(&fixture.drive, None, None, None, || Ok::<_, CliError>(7));
     assert_eq!(outcome.unwrap(), 7, "the operation runs directly");
+}
+
+/// A failed operation that also failed to resume keeps the
+/// operation's own error and exit code: 78 stays 78 for the
+/// supervisor mapping, and the resume failure rides stderr.
+#[test]
+fn managed_double_failure_keeps_the_operation_error() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-doublefail");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl {
+        fail_resume: true,
+        ..RecordingStopControl::default()
+    };
+
+    let held = fixture.open();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let error = member_with_control(
+        fixture.drive.clone(),
+        invite_member_args(&fixture, 0x78),
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .expect_err("a held store refuses the invite");
+    drop(held);
+
+    assert_eq!(
+        error.exit_code(),
+        EXIT_DRIVE_LOCKED,
+        "the supervisor signal survives the resume failure: {error:?}"
+    );
+    assert_eq!(*control.stops.borrow(), 1, "the service was stopped");
+    assert_eq!(*control.resumes.borrow(), 1, "the resume was attempted");
+}
+
+/// An already-stopped service runs the operation directly with no
+/// resume: `Ok(false)` claims no ownership to restore.
+#[test]
+fn managed_already_stopped_service_never_resumes() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("invite-alreadystopped");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl {
+        already_stopped: true,
+        ..RecordingStopControl::default()
+    };
+    let identity = read_identity(&fixture.identity_file).unwrap();
+    let out = fixture._temp.0.join("invite-119.wyrd");
+
+    member_with_control(
+        fixture.drive.clone(),
+        invite_member_args(&fixture, 0x77),
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .unwrap();
+
+    assert_eq!(*control.stops.borrow(), 1, "the stop was attempted");
+    assert_eq!(
+        *control.resumes.borrow(),
+        0,
+        "nothing resumes what was already stopped"
+    );
+    assert!(out.exists(), "the invitation was written");
+}
+
+/// Reads never touch the service: `member list` and `device id`
+/// open directly with a recording control watching.
+#[test]
+fn managed_reads_never_touch_the_service() {
+    let fixture = Fixture::new();
+    let name = unique_reconf_name("reads-quiet");
+    let (registry, definition) = stage_stop_target(&fixture, &name);
+    let control = RecordingStopControl::default();
+    let identity = read_identity(&fixture.identity_file).unwrap();
+
+    member_with_control(
+        fixture.drive.clone(),
+        MemberAction::List,
+        "test-pass",
+        identity.clone(),
+        Some(&control),
+        Some(registry.clone()),
+        Some(definition.clone()),
+    )
+    .unwrap();
+    device_with_control(
+        fixture.drive.clone(),
+        DeviceAction::Id,
+        "test-pass",
+        identity,
+        Some(&control),
+        Some(registry),
+        Some(definition),
+    )
+    .unwrap();
+
+    assert_eq!(*control.stops.borrow(), 0, "reads stop nothing");
+    assert_eq!(*control.resumes.borrow(), 0, "reads resume nothing");
 }
 
 /// A recording loader stands in for the OS credential store: the
