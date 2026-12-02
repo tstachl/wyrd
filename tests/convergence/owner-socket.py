@@ -8,6 +8,12 @@
 #   pause | resume            -> prints "paused=true|false"
 #   liveness                  -> prints "paused=<bool> passes=<n>"
 #   submit-mkdir <path>       -> prints "submitted" (mkdir needs no token)
+#   submit-file <path> <hex>  -> prints "submitted" (create plus content
+#                                commit; the hex rides argv so no shell
+#                                quoting touches the bytes)
+#   lookup-file <path>        -> prints "present" (exit 0); a missing path
+#                                is a refusal (non-zero), so poll_until
+#                                loops on absence and passes on presence
 #   pending                   -> prints still-owed announcements (queued minus
 #                                delivered: the outbox sets are insert-only,
 #                                so the queued total never drains)
@@ -95,6 +101,83 @@ def main(argv):
         if "Submitted" not in ok:
             die("submit answered without a submission verdict")
         print("submitted")
+    elif op == "submit-file":
+        if len(argv) != 5:
+            die("usage: owner-socket.py submit-file <drive-dir> <path> <content-hex>")
+        path, content_hex = argv[3], argv[4]
+        try:
+            content_bytes = bytes.fromhex(content_hex)
+        except ValueError:
+            die("submit-file content is not hex")
+        # Fix-and-retry like the shell: a concurrent fetch can move
+        # the root between capture-parent and submit, voiding the
+        # token with StaleParent. Re-capture from the new root and
+        # try again; a persistent refusal is a real failure.
+        committed_outcome = None
+        for _ in range(5):
+            parent = unwrap_ok(
+                transact(sock, "capture-parent", {"path": ""}, req_id), op)
+            try:
+                token = parent["ParentToken"]["token"]
+            except (KeyError, TypeError):
+                die("capture-parent answered without a parent token")
+            created = transact(
+                sock, "submit",
+                {"kind": {"CreateFile": {"path": path, "parent": token}}},
+                req_id + 1)
+            result = created.get("result", {})
+            if isinstance(result.get("err"), dict) and result["err"].get("code") == "StaleParent":
+                req_id += 10
+                continue
+            ok = unwrap_ok(created, op)
+            try:
+                ok["Submitted"]["outcome"]["Created"]
+            except (KeyError, TypeError):
+                die("create answered without a creation verdict")
+            break
+        else:
+            die("create kept hitting a moving root (StaleParent)")
+        looked = unwrap_ok(
+            transact(sock, "lookup", {"path": path}, req_id + 2), op)
+        try:
+            node = looked["Lookup"]["node"]["File"]
+        except (KeyError, TypeError):
+            die("lookup answered without a file node")
+        committed = unwrap_ok(
+            transact(sock, "submit",
+                     {"kind": {"CommitFile": {
+                         "path": path,
+                         "base": {"size": node["size"],
+                                  "executable": node["executable"],
+                                  "chunks": node["chunks"]},
+                         "executable": False,
+                         "content_hex": content_hex,
+                         "expected_identity": node["identity"]}}},
+                     req_id + 3), op)
+        try:
+            committed["Submitted"]["outcome"]["Committed"]
+        except (KeyError, TypeError):
+            die("commit answered without a commit verdict")
+        print("submitted")
+    elif op == "lookup-file":
+        if len(argv) != 4:
+            die("usage: owner-socket.py lookup-file <drive-dir> <path>")
+        looked = unwrap_ok(
+            transact(sock, "lookup", {"path": argv[3]}, req_id), op)
+        try:
+            node = looked["Lookup"]["node"]
+        except (KeyError, TypeError):
+            die("lookup answered without a node")
+        # A diverged path resolves to a Conflict versions list, not a
+        # File node — the file is present (in one branch) either way.
+        # The cross-visibility gate only asks presence, never which
+        # branch wins; the diverged verdict names the branches.
+        if "File" in node:
+            print("present")
+        elif isinstance(node.get("Conflict", {}).get("versions"), list) and node["Conflict"]["versions"]:
+            print("present")
+        else:
+            die("lookup answered without a file node")
     elif op == "pending":
         ok = unwrap_ok(transact(sock, "observe", None, req_id), op)
         try:
@@ -110,7 +193,7 @@ def main(argv):
         except (KeyError, TypeError):
             die("observe answered without obligation totals")
     else:
-        die("unknown op {!r} (want pause|resume|liveness|submit-mkdir|pending|delivered)".format(op))
+        die("unknown op {!r} (want pause|resume|liveness|submit-mkdir|submit-file|lookup-file|pending|delivered)".format(op))
 
 
 main(sys.argv)

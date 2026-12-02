@@ -99,3 +99,113 @@ setup() {
     || { echo "re-invitation pull failed"; false; }
   [ -s "$RUN/invitation-n-rerun" ] || { echo "re-invitation file missing after rerun"; false; }
 }
+
+@test "join-then-write under partition diverges on both sides" {
+  # The Tart two-device rehearsal proved the join path live but left
+  # the divergence half open: after B joined and wrote, A peered (1
+  # other device) yet reported a single eligible head. Join commits
+  # genesis only (the guided confirmation states the history
+  # boundary), so an immediate newcomer write is concurrent with the
+  # owner's head by construction — after sync both sides must
+  # report two eligible heads. The partition (host-driven, same
+  # discipline as phase 6) removes the only race: no pass can
+  # interleave a fetch between the join and the newcomer's write.
+  # Fresh pair: the member-n pair above converges in phase 3, and a
+  # conflicted pair would prove nothing about the commit path.
+  mkdir -p "$RUN/logs"
+  JOC="$GUEST_RUN/creds/joinwrite-o"
+  JOD="$GUEST_RUN/drives/joinwrite-o"
+  JNC="$GUEST_RUN/creds/joinwrite-n"
+  JND="$GUEST_RUN/drives/joinwrite-n"
+  mint_guest_creds peer-o "$JOC" "$JOD"
+  mint_guest_creds peer-n "$JNC" "$JND"
+  run guest_wyrd peer-o drive "$JOD" --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
+    init
+  printf '%s\n' "$output" >"$RUN/logs/init-joinwrite.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run guest_wyrd peer-n device --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" pairing-request "$GUEST_RUN/pairing-jw.txt"
+  printf '%s\n' "$output" >"$RUN/logs/pairing-jw.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  guest_pull peer-n "$GUEST_RUN/pairing-jw.txt" "$RUN/pairing-jw.txt" \
+    || { echo "joinwrite pairing pull failed"; false; }
+  JDEV="$(grep '^device ' "$RUN/pairing-jw.txt" | cut -d' ' -f2)"
+  JKEY="$(grep '^encryption-key ' "$RUN/pairing-jw.txt" | cut -d' ' -f2)"
+  [[ "${#JDEV}" == 64 && "${#JKEY}" == 64 ]] || { echo "joinwrite pairing material malformed"; false; }
+  run guest_wyrd peer-o member --identity-file "$JOC/identity" \
+    --passphrase-file "$JOC/passphrase" "$JOD" \
+    invite "$JDEV" "$JKEY" "$GUEST_RUN/invitation-jw"
+  printf '%s\n' "$output" >"$RUN/logs/invite-jw.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  guest_pull peer-o "$GUEST_RUN/invitation-jw" "$RUN/invitation-jw" \
+    || { echo "joinwrite invitation pull failed"; false; }
+  guest_push_e2e peer-n "$RUN/invitation-jw" "$GUEST_RUN/invitation-jw" \
+    || { echo "joinwrite invitation push failed"; false; }
+  run guest_wyrd peer-n device --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" join "$GUEST_RUN/invitation-jw"
+  printf '%s\n' "$output" >"$RUN/logs/join-jw.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # Legs run backgrounded with output to log files (not `run`):
+  # their output is voluminous and the failure names the log, as in
+  # phase 6.
+  on_n "E2E_ENV_FILE=$GUEST_ENV bash $GUEST_TESTS/alpha-microvm-legs.sh joinwrite-member $JND $JNC $RELAY_URL" \
+    >"$RUN/logs/leg-joinwrite-member.out" 2>&1 &
+  LEG_N=$!
+  on_o "E2E_ENV_FILE=$GUEST_ENV bash $GUEST_TESTS/alpha-microvm-legs.sh joinwrite-owner $JOD $JOC $RELAY_URL" \
+    >"$RUN/logs/leg-joinwrite-owner.out" 2>&1 &
+  LEG_O=$!
+  wait_guest_file peer-o 300 "$GUEST_RUN/signals/jw-serve-o-ready" \
+    "join-write owner never served (see logs/leg-joinwrite-owner.out)" "$LEG_O" \
+    || return 1
+  wait_guest_file peer-n 300 "$GUEST_RUN/signals/jw-serve-n-ready" \
+    "join-write member never served (see logs/leg-joinwrite-member.out)" "$LEG_N" \
+    || return 1
+  # Best-effort heal, called explicitly on every failure path below:
+  # never an EXIT trap — a test-installed EXIT trap replaces bats'
+  # own result reporting and a failure inside the trap window then
+  # vanishes with no verdict (the suite keeps going and the plan
+  # undercounts). heal_relay itself never fails the test.
+  heal_jw() {
+    gate_partition relay up 2>/dev/null || true
+  }
+  host_partition relay down || { heal_jw; echo "  FAIL: host could not partition relay" >&2; return 1; }
+  guest_exec peer-o touch "$GUEST_RUN/signals/jw-partitioned"
+  guest_exec peer-n touch "$GUEST_RUN/signals/jw-partitioned"
+  wait_guest_file peer-o 180 "$GUEST_RUN/signals/jw-o-written" \
+    "owner never wrote under partition (see logs/leg-joinwrite-owner.out)" "$LEG_O" \
+    || { heal_jw; return 1; }
+  wait_guest_file peer-n 180 "$GUEST_RUN/signals/jw-n-written" \
+    "member never wrote under partition (see logs/leg-joinwrite-member.out)" "$LEG_N" \
+    || { heal_jw; return 1; }
+  host_partition relay up || { heal_jw; echo "  FAIL: host could not heal relay" >&2; return 1; }
+  guest_exec peer-o touch "$GUEST_RUN/signals/jw-healed"
+  guest_exec peer-n touch "$GUEST_RUN/signals/jw-healed"
+  wait_guest_file peer-o 300 "$GUEST_RUN/signals/jw-o-done" \
+    "owner leg never stopped after heal (see logs/leg-joinwrite-owner.out)" "$LEG_O" \
+    || return 1
+  wait_guest_file peer-n 300 "$GUEST_RUN/signals/jw-n-done" \
+    "member leg never stopped after heal (see logs/leg-joinwrite-member.out)" "$LEG_N" \
+    || return 1
+  # Forensic reads run before the leg verdicts: done fired only
+  # after each serve stopped, so the lock is free and the readers
+  # author nothing. A red leg still leaves diverged reports and
+  # head counts here instead of a bare timeout.
+  run guest_wyrd peer-o snapshot --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
+    "$JOD" diverged
+  printf '%s\n' "$output" >"$RUN/logs/diverged-jw-o.out"
+  run guest_wyrd peer-o snapshot --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
+    "$JOD" heads
+  printf '%s\n' "$output" >"$RUN/logs/heads-jw-o.out"
+  run guest_wyrd peer-n snapshot --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" diverged
+  printf '%s\n' "$output" >"$RUN/logs/diverged-jw-n.out"
+  run guest_wyrd peer-n snapshot --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" heads
+  printf '%s\n' "$output" >"$RUN/logs/heads-jw-n.out"
+  wait "$LEG_N" || { echo "join-write member leg failed (see logs/leg-joinwrite-member.out)"; return 1; }
+  wait "$LEG_O" || { echo "join-write owner leg failed (see logs/leg-joinwrite-owner.out)"; return 1; }
+  grep -q "divergence: diverged (2 eligible heads)" "$RUN/logs/diverged-jw-o.out" \
+    || { echo "owner shows no two-head divergence after join-write sync"; false; }
+  grep -q "divergence: diverged (2 eligible heads)" "$RUN/logs/diverged-jw-n.out" \
+    || { echo "member shows no two-head divergence after join-write sync"; false; }
+}

@@ -931,6 +931,164 @@ leg_conflict_member() {
   check_no_leaks "$LOGDIR/mount-xmember-c.err" "$(cat "$c/identity")" "$(cat "$c/passphrase")"
 }
 
+# leg_joinwrite_owner <drive> <creds> <relay>: serve headless, commit
+# jw-a.txt while the relay is down, rendezvous, stop. The partition
+# (host-driven, same discipline as phase 6, with the same /dev/tcp
+# proof it took) guarantees the newcomer's write cannot build on
+# this head: the join committed genesis only, and no pass can
+# interleave a fetch while the relay is unreachable. After heal
+# both sides stop whether or not the peer file arrived — the
+# host-side verdict reads the stopped keystores, so a miss still
+# leaves full head counts instead of a bare timeout.
+leg_joinwrite_owner() {
+  local d="$1" c="$2" relay="$3"
+  step 10 "join-write owner leg"
+  conflict_assert_reachable "$relay"
+  start_bg "$LOGDIR/joinwrite-serve-o.out" "$LOGDIR/joinwrite-serve-o.err" \
+    "$E2E_ROOT/jw-serve.pid" "$c" owner "$d" --relay "$relay" start
+  poll_until 120 grep -q "owner ready: serving " "$LOGDIR/joinwrite-serve-o.err" \
+    || die "join-write owner never reported ready (see joinwrite-serve-o.err)"
+  pass "join-write owner serving headless"
+  peer_signal jw-serve-o-ready
+  poll_until 180 test -f "$E2E_ROOT/signals/jw-partitioned" \
+    || die "host never partitioned the relay"
+  conflict_assert_partitioned "$relay"
+  python3 "$SCRIPT_DIR/owner-socket.py" submit-file "$d" jw-a.txt \
+    "$(printf 'owner write\n' | od -An -tx1 | tr -d ' \n')" \
+    || die "owner socket write failed under partition"
+  pass "owner wrote jw-a.txt with no fetch possible"
+  peer_signal jw-o-written
+  peer_wait 300 jw-healed \
+    || die "host never healed the relay"
+  conflict_assert_reachable "$relay"
+  # The stop is not gated on cross-visibility: the host reads both
+  # keystores after the serves are down either way, so a missed
+  # peer file still leaves full head counts for the verdict below.
+  # Distinct paths, so the merged view serves both files once the
+  # heads exchange. Wall-time bounded, not attempt bounded: a single
+  # lookup can hang up to the socket timeout on a wedged owner, so
+  # bounding attempts bounds nothing — each attempt gets its own
+  # `timeout` and the loop budget bounds the total.
+  SAW_PEER=0
+  jw_deadline=$((SECONDS + 240))
+  while (( SECONDS < jw_deadline )); do
+    if timeout 10 python3 "$SCRIPT_DIR/owner-socket.py" lookup-file "$d" jw-b.txt; then
+      SAW_PEER=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$SAW_PEER" == 1 ]]; then
+    pass "owner converged on the member's write after heal"
+  else
+    echo "WARN: owner never saw the member's file after heal"
+  fi
+  # Bounded stop with KILL escalation (stop_mount discipline):
+  # TERM gets 15s, then KILL. A serve that needs KILL is logged
+  # loudly but does not fail the leg — the keystore verdicts below
+  # decide. Only a serve that survives KILL dies here, naming the
+  # wedge instead of hanging the done signal forever.
+  local pid
+  pid="$(cat "$E2E_ROOT/jw-serve.pid")"
+  kill -TERM "$pid" 2>/dev/null || echo "WARN: join-write serve pid already gone before TERM"
+  local i
+  for ((i = 0; i < 75; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "WARN: join-write serve ignored TERM, KILLing"
+    kill -KILL "$pid" 2>/dev/null || true
+    sleep 2
+  fi
+  set +e; wait "$pid" 2>/dev/null; set -e
+  if kill -0 "$pid" 2>/dev/null; then
+    die "join-write serve survived KILL (wedged owner)"
+  fi
+  rm -f "$E2E_ROOT/jw-serve.pid"
+  peer_signal jw-o-done
+  pass "join-write owner stopped after heal"
+  check_no_leaks "$LOGDIR/joinwrite-serve-o.err" "$(cat "$c/identity")" "$(cat "$c/passphrase")"
+  [[ "$SAW_PEER" == 1 ]] || die "owner never converged on the member's write after heal"
+}
+
+# leg_joinwrite_member <drive> <creds> <relay>: the newcomer's half:
+# serve the genesis-only join headless, commit jw-b.txt under the
+# same partition, and stop after heal whether or not the owner's
+# file arrived — the host reads the keystore either way, so a miss
+# still leaves head counts for the verdict.
+# The join committed genesis plus the invitation grant (the guided
+# confirmation states the history boundary), so this write is
+# concurrent with the owner's head by construction — no interleaved
+# pass can linearize it while the relay stays down.
+leg_joinwrite_member() {
+  local d="$1" c="$2" relay="$3"
+  step 10 "join-write member leg"
+  conflict_assert_reachable "$relay"
+  start_bg "$LOGDIR/joinwrite-serve-n.out" "$LOGDIR/joinwrite-serve-n.err" \
+    "$E2E_ROOT/jw-serve.pid" "$c" owner "$d" --relay "$relay" start
+  poll_until 120 grep -q "owner ready: serving " "$LOGDIR/joinwrite-serve-n.err" \
+    || die "join-write member never reported ready (see joinwrite-serve-n.err)"
+  pass "join-write member serving headless"
+  peer_signal jw-serve-n-ready
+  poll_until 180 test -f "$E2E_ROOT/signals/jw-partitioned" \
+    || die "host never partitioned the relay"
+  conflict_assert_partitioned "$relay"
+  python3 "$SCRIPT_DIR/owner-socket.py" submit-file "$d" jw-b.txt \
+    "$(printf 'member write\n' | od -An -tx1 | tr -d ' \n')" \
+    || die "member socket write failed under partition"
+  pass "member wrote jw-b.txt with no fetch possible"
+  peer_signal jw-n-written
+  peer_wait 300 jw-healed \
+    || die "host never healed the relay"
+  conflict_assert_reachable "$relay"
+  # Same no-gate stop as the owner half: miss or hit, the serve
+  # comes down and the host reads the keystore either way. Attempts
+  # are wall-time bounded (see above): a wedged owner must fail the
+  # gate in minutes, never hang it.
+  SAW_PEER=0
+  jw_deadline=$((SECONDS + 240))
+  while (( SECONDS < jw_deadline )); do
+    if timeout 10 python3 "$SCRIPT_DIR/owner-socket.py" lookup-file "$d" jw-a.txt; then
+      SAW_PEER=1
+      break
+    fi
+    sleep 2
+  done
+  if [[ "$SAW_PEER" == 1 ]]; then
+    pass "member converged on the owner's write after heal"
+  else
+    echo "WARN: member never saw the owner's file after heal"
+  fi
+  # Bounded stop with KILL escalation (stop_mount discipline):
+  # TERM gets 15s, then KILL. A serve that needs KILL is logged
+  # loudly but does not fail the leg — the keystore verdicts below
+  # decide. Only a serve that survives KILL dies here, naming the
+  # wedge instead of hanging the done signal forever.
+  local pid
+  pid="$(cat "$E2E_ROOT/jw-serve.pid")"
+  kill -TERM "$pid" 2>/dev/null || echo "WARN: join-write serve pid already gone before TERM"
+  local i
+  for ((i = 0; i < 75; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "WARN: join-write serve ignored TERM, KILLing"
+    kill -KILL "$pid" 2>/dev/null || true
+    sleep 2
+  fi
+  set +e; wait "$pid" 2>/dev/null; set -e
+  if kill -0 "$pid" 2>/dev/null; then
+    die "join-write serve survived KILL (wedged owner)"
+  fi
+  rm -f "$E2E_ROOT/jw-serve.pid"
+  peer_signal jw-n-done
+  pass "join-write member stopped after heal"
+  check_no_leaks "$LOGDIR/joinwrite-serve-n.err" "$(cat "$c/identity")" "$(cat "$c/passphrase")"
+  [[ "$SAW_PEER" == 1 ]] || die "member never converged on the owner's write after heal"
+}
+
 # conflict_assert_partitioned <relay>: guest-side proof the partition
 # took — the relay TCP endpoint must be unreachable. Without this a
 # failed tap-down would let both writes converge onto one head and
@@ -2260,6 +2418,8 @@ case "${1:-}" in
   fetch-member) leg_fetch_member "$2" "$3" "$4" ;;
   conflict-owner) leg_conflict_owner "$2" "$3" "$4" ;;
   conflict-member) leg_conflict_member "$2" "$3" "$4" ;;
+  joinwrite-owner) leg_joinwrite_owner "$2" "$3" "$4" ;;
+  joinwrite-member) leg_joinwrite_member "$2" "$3" "$4" ;;
   crash-owner) leg_crash_owner "$2" "$3" "$4" ;;
   steady-member) leg_steady_member "$2" "$3" "$4" ;;
   crash-member) leg_crash_member "$2" "$3" "$4" ;;
@@ -2274,7 +2434,7 @@ case "${1:-}" in
   pause-member) leg_pause_member "$2" "$3" "$4" ;;
   retransmit-owner) leg_retransmit_owner "$2" "$3" "$4" ;;
   retransmit-member) leg_retransmit_member "$2" "$3" "$4" ;;
-  *) echo "usage: $0 converge-owner|converge-member|converge2-owner|converge2-member|restarted-owner|restart-member|upgrade-member|fetch-owner|fetch-member|conflict-owner|conflict-member|crash-owner|steady-member|crash-member|steady-owner|exhaustion|uparent-owner|uparent-member|headless-serve <drive> <creds> <relay> | upgrade-owner <drive> <creds> <relay> <archive> | headless-fetch <drive> <creds> <relay> <tag> <ready-file> <done-file> | headless-setup <drive> <creds> | pause-owner|pause-member|retransmit-owner|retransmit-member <drive> <creds> <relay>" >&2; exit 2 ;;
+  *) echo "usage: $0 converge-owner|converge-member|converge2-owner|converge2-member|restarted-owner|restart-member|upgrade-member|fetch-owner|fetch-member|conflict-owner|conflict-member|joinwrite-owner|joinwrite-member|crash-owner|steady-member|crash-member|steady-owner|exhaustion|uparent-owner|uparent-member|headless-serve <drive> <creds> <relay> | upgrade-owner <drive> <creds> <relay> <archive> | headless-fetch <drive> <creds> <relay> <tag> <ready-file> <done-file> | headless-setup <drive> <creds> | pause-owner|pause-member|retransmit-owner|retransmit-member <drive> <creds> <relay>" >&2; exit 2 ;;
 esac
 e2e_timing_report
 echo "legs: $PASS_COUNT checks passed"
