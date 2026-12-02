@@ -185,7 +185,17 @@
             '';
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-SDFvzfq9AhP9AsoyynmpXOU+IyRiBkizDJhjrdP/naE=";
+            # Fixed-output, but arch-dependent: bun resolves optional
+            # native bindings (rollup, esbuild, …) for the BUILDING
+            # arch, so aarch64 and x86_64 outputs differ. One hash
+            # per arch keeps the two derivations distinct — a single
+            # hash would let one arch substitute the other's
+            # node_modules and fail at vite with a missing binding.
+            outputHash =
+              if stdenv.hostPlatform.isAarch64 then
+                "sha256-SDFvzfq9AhP9AsoyynmpXOU+IyRiBkizDJhjrdP/naE="
+              else
+                "sha256-7Edu+ilklMAqlRwEoPav6/ee82kvWRZ26DMGBtlPBGM=";
           };
           frontendDist = stdenv.mkDerivation {
             name = "wyrd-desktop-frontend-${version}";
