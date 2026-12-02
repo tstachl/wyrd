@@ -229,6 +229,12 @@ grep -F >/dev/null -- '--socket=wayland' \
 grep -F >/dev/null -- '--socket=fallback-x11' \
   "$FLATPAK" \
   || die "linux manifest: no X11 fallback socket for the desktop window"
+# OS-store credentials need the session Secret Service; without it
+# in-sandbox keyring access fails with ServiceUnknown and OS-store
+# drives register with no retrievable credential.
+grep -F >/dev/null -- '--talk-name=org.freedesktop.secrets' \
+  "$FLATPAK" \
+  || die "linux manifest: no Secret Service talk-name for OS credential store"
 pass "bundle identifiers nest, build script agrees"
 
 # 4. The ad-hoc load refusal is recorded, not assumed: the README
