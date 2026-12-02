@@ -234,6 +234,11 @@
             pkgs.openssl
           ];
           postFixup = lib.optionalString stdenv.isLinux ''
+            # Staging-only binary: the Flatpak runtime provides
+            # WebKitGTK/GTK at /usr and the nix store is not mounted
+            # in the sandbox, so a nix RUNPATH would break launch
+            # (staging sets the system loader at bundle time).
+            # Do not `nix run` this output outside the sandbox.
             patchelf --remove-rpath $out/bin/wyrd-desktop || true
           '';
           meta = with lib; {
