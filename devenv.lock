@@ -39,11 +39,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796157927,
-        "narHash": "sha256-nIrEO65CWWdVrUJhuUyNhLO8C/FBu/l9K/CGTosvakQ=",
+        "lastModified": 1796208436,
+        "narHash": "sha256-nQL1RM8VhxBXrhCIx6H5MbM1PfaGkIBoPqSLln/ZJkM=",
         "ref": "refs/heads/master",
-        "rev": "449017e93f96ae89d310a8155ee582b70f8ba46d",
-        "revCount": 553,
+        "rev": "fe86dffd93638820f149a8ca3818bd2642a2a3f8",
+        "revCount": 555,
         "type": "git",
         "url": "https://grasp.t5.st/npub1k0y4eceal2zryes3azm6nsgt0r0jsa2v8zcsdf9uqxttn0jlfe9q04c9h8/gate.git"
       },
