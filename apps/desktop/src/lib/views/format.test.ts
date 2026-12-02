@@ -9,6 +9,7 @@ import {
   availabilityLabel,
   baseDirFromIdentity,
   boundLabel,
+  createBlockersFor,
   credentialModeFor,
   describePolicyCounts,
   describeProvisionResult,
@@ -27,6 +28,7 @@ import {
   formatRetentionLine,
   freshnessLabel,
   isFirstRun,
+  joinBlockersFor,
   membershipSummary,
   nextDriveDir,
   normalizeDriveName,
@@ -681,4 +683,46 @@ test("only PinnedPresent carries a storage meaning; other codes ride their own m
   expect(policyRefusalNote("PinnedPresent")).toContain("nothing changed");
   expect(policyRefusalNote("NotFound")).toBeNull();
   expect(policyRefusalNote("anything-else")).toBeNull();
+});
+
+test("join blockers filter to empty when the form is complete", () => {
+  // Regression: the join list once missed its filter, so null
+  // entries kept the button disabled with separators and no
+  // visible reason. An empty array means go on both tabs.
+  const ready = {
+    name: "twodev-261202-102948-20610",
+    relaysEmpty: false,
+    driveDir: "/Users/admin/Library/Application Support/Wyrd/drives/twodev-261202-102948-20610",
+    credentialMode: "store" as const,
+    seedsReady: true,
+    identityFile: "",
+    passphraseFile: "",
+    invitationFile: "/tmp/twodev-invite.sealed",
+    expectationsValid: true,
+  };
+  expect(createBlockersFor(ready)).toEqual([]);
+  expect(joinBlockersFor(ready)).toEqual([]);
+  // Each gate names exactly its own reason, in fix order.
+  expect(joinBlockersFor({ ...ready, invitationFile: " " })).toEqual(["Choose an invitation file"]);
+  expect(joinBlockersFor({ ...ready, expectationsValid: false })).toEqual([
+    "Check the optional expected values — each is 64 hex characters",
+  ]);
+  expect(joinBlockersFor({ ...ready, driveDir: " " })).toEqual([
+    "Choose a drive directory under Advanced",
+  ]);
+  expect(joinBlockersFor({ ...ready, seedsReady: false })).toEqual([
+    "This device's identity is unavailable — finish the identity check first",
+  ]);
+  expect(
+    joinBlockersFor({ ...ready, credentialMode: "file", seedsReady: false }),
+  ).toEqual(["Add the identity and passphrase file paths"]);
+  expect(
+    joinBlockersFor({
+      ...ready,
+      credentialMode: "file",
+      seedsReady: false,
+      identityFile: "/k/id",
+      passphraseFile: "/k/pass",
+    }),
+  ).toEqual([]);
 });
