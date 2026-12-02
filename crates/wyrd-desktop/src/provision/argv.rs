@@ -423,11 +423,13 @@ fn claim_out_path(out: &std::path::Path) -> Result<(), String> {
 
 /// Pure argv builder for `wyrd member <dir> invite …`: every
 /// argument is a separate argv element, never shell-constructed.
-/// Mirrors `crates/wyrd-cli/src/args.rs` (`MemberAction::Invite`).
-/// Credentials ride the `member` parent (flattened, not global),
-/// so the flags precede the `invite` verb — clap rejects them
-/// after it, like the `leave` argv above. Seeds refuse: invite
-/// reads the provisioned credential, never bootstrap input.
+/// Mirrors `crates/wyrd-cli/src/args.rs` (`MemberAction::Invite`):
+/// device, key and destination are positionals, in that order —
+/// only `--reader` is a flag. Credentials ride the `member` parent
+/// (flattened, not global), so the flags precede the `invite` verb —
+/// clap rejects them after it, like the `leave` argv above. Seeds
+/// refuse: invite reads the provisioned credential, never bootstrap
+/// input.
 pub fn invite_argv(request: &InviteRequest) -> Result<Vec<OsString>, String> {
     validate_public_hex("device", &request.device)?;
     validate_public_hex("encryption-key", &request.encryption_key)?;
@@ -435,11 +437,8 @@ pub fn invite_argv(request: &InviteRequest) -> Result<Vec<OsString>, String> {
     let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
     push_credential_flags(&mut argv, &request.credentials, false)?;
     argv.push("invite".into());
-    argv.push("--device".into());
     argv.push(request.device.clone().into());
-    argv.push("--encryption-key".into());
     argv.push(request.encryption_key.clone().into());
-    argv.push("--out".into());
     argv.push(request.out.as_os_str().to_owned());
     if request.reader {
         argv.push("--reader".into());
@@ -450,7 +449,8 @@ pub fn invite_argv(request: &InviteRequest) -> Result<Vec<OsString>, String> {
 /// Pure argv builder for `wyrd member <dir> reissue …`: every
 /// argument is a separate argv element, never shell-constructed.
 /// Mirrors `crates/wyrd-cli/src/args.rs`
-/// (`MemberAction::Reissue`). Same credential placement and
+/// (`MemberAction::Reissue`): device and destination are
+/// positionals, in that order. Same credential placement and
 /// destination claim as [`invite_argv`].
 pub fn reissue_argv(request: &ReissueRequest) -> Result<Vec<OsString>, String> {
     validate_public_hex("device", &request.device)?;
@@ -458,9 +458,7 @@ pub fn reissue_argv(request: &ReissueRequest) -> Result<Vec<OsString>, String> {
     let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
     push_credential_flags(&mut argv, &request.credentials, false)?;
     argv.push("reissue".into());
-    argv.push("--device".into());
     argv.push(request.device.clone().into());
-    argv.push("--out".into());
     argv.push(request.out.as_os_str().to_owned());
     Ok(argv)
 }
@@ -468,7 +466,8 @@ pub fn reissue_argv(request: &ReissueRequest) -> Result<Vec<OsString>, String> {
 /// Pure argv builder for `wyrd device <dir> pairing-request …`:
 /// every argument is a separate argv element, never
 /// shell-constructed. Mirrors `crates/wyrd-cli/src/args.rs`
-/// (`DeviceAction::PairingRequest`). Credentials ride the `device`
+/// (`DeviceAction::PairingRequest`): the destination is a
+/// positional, not a flag. Credentials ride the `device`
 /// parent (flattened, not global), so the flags precede the verb.
 /// The material written is public (device plus encryption key, no
 /// secrets — `args.rs` states it); re-running returns the same key.
@@ -477,7 +476,6 @@ pub fn pairing_export_argv(request: &PairingExportRequest) -> Result<Vec<OsStrin
     let mut argv: Vec<OsString> = vec!["device".into(), request.drive_dir.as_os_str().to_owned()];
     push_credential_flags(&mut argv, &request.credentials, false)?;
     argv.push("pairing-request".into());
-    argv.push("--out".into());
     argv.push(request.out.as_os_str().to_owned());
     Ok(argv)
 }

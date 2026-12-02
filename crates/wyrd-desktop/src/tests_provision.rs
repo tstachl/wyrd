@@ -1746,7 +1746,7 @@ fn invite_request() -> InviteRequest {
 /// and the device, key, and destination after it — one structured
 /// element per argument, never shell-constructed.
 #[test]
-fn invite_argv_orders_flags_device_key_and_destination() {
+fn invite_argv_orders_positional_device_key_and_destination() {
     let argv = invite_argv(&invite_request()).unwrap();
     let rendered: Vec<String> = argv
         .iter()
@@ -1762,11 +1762,8 @@ fn invite_argv_orders_flags_device_key_and_destination() {
             "--passphrase-file",
             "/keys/passphrase",
             "invite",
-            "--device",
             &"a".repeat(64),
-            "--encryption-key",
             &"b".repeat(64),
-            "--out",
             "/tmp/invite.sealed",
         ]
     );
@@ -1848,9 +1845,7 @@ fn reissue_argv_names_device_and_destination() {
             "--passphrase-file",
             "/keys/passphrase",
             "reissue",
-            "--device",
             &"a".repeat(64),
-            "--out",
             "/tmp/reissue.sealed",
         ]
     );
@@ -1904,7 +1899,6 @@ fn pairing_export_argv_names_the_destination() {
             "--passphrase-file",
             "/keys/passphrase",
             "pairing-request",
-            "--out",
             "/tmp/pairing.txt",
         ]
     );
