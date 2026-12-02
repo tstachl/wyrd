@@ -343,6 +343,13 @@ pub(crate) fn may_record_os_store(manage_service: bool, report: &ProvisionState)
 /// context. An incomplete run writes nothing — the input files and
 /// the converged store item are the re-run path, never a
 /// half-adopted configuration.
+///
+/// Recovery: a refused managed run leaves the registered entry
+/// (keystore plus registry entry) with no `os-store` configuration.
+/// Re-run bootstrap with the same seed files to converge where the
+/// store holds identical material. A drive with no store item and
+/// no credential files is unopenable: restore the seed files from
+/// backup and re-run, or delete the registered drive and recreate.
 pub(crate) fn commit_os_store_backend(
     report: ProvisionState,
     config_path: &Path,
@@ -354,7 +361,7 @@ pub(crate) fn commit_os_store_backend(
     if !record && manage_service {
         if let ProvisionState::RegisteredButUnavailable { entry, reason, .. } = &report {
             return Err(CliError::Usage(format!(
-                "drive {} was not recorded as os-store: the owner did not verify in its service context, so the OS credential-store item for account {account} is not proven retrievable by the owner ({reason}). The item must load with no desktop process alive; nothing was written to the drive configuration.",
+                "drive {} was not recorded as os-store: the owner did not verify in its service context, so the OS credential-store item for account {account} is not proven retrievable by the owner ({reason}). The item must load with no desktop process alive; nothing was written to the drive configuration. Re-run bootstrap with the same seed files to converge, or delete the registered drive and recreate.",
                 entry.name
             )));
         }
