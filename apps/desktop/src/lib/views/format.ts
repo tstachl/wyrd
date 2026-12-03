@@ -822,3 +822,82 @@ export function policyRefusalNote(code: string): string | null {
   }
   return null;
 }
+
+/** The toast channel for one provisioning verdict. */
+export type ProvisionToast = "success" | "error" | "warning" | "info";
+
+/**
+ * One provisioning verdict as a notification: the toast channel,
+ * the short title, and the full verbatim detail. The title names
+ * the operation the caller labels (e.g. "Removal"); the detail is
+ * the `describeProvisionResult` text the inline card renders, so
+ * the toast, the center entry, and the card never disagree. Toasts
+ * render `shortDetail` (truncated display, never reworded); the
+ * center entry and the card carry the full text.
+ */
+export function provisionNotice(
+  report: ProvisionReport,
+  label: string,
+): { toast: ProvisionToast; title: string; detail: string; shortDetail: string; ok: boolean } {
+  const detail = describeProvisionResult(report);
+  const shortDetail = detail.length > 180 ? `${detail.slice(0, 180)}…` : detail;
+  const result = report.result;
+  switch (result.result) {
+    case "completed":
+      return { toast: "success", title: `${label} completed`, detail, shortDetail, ok: true };
+    case "expectedfailure":
+      return { toast: "error", title: `${label} refused`, detail, shortDetail, ok: false };
+    case "helddrive":
+      return { toast: "warning", title: `${label} held`, detail, shortDetail, ok: false };
+    case "permissionpending":
+      return { toast: "info", title: `${label} waiting`, detail, shortDetail, ok: false };
+    case "versionmismatch":
+      return { toast: "error", title: `${label} mismatched`, detail, shortDetail, ok: false };
+    case "busy":
+      return { toast: "warning", title: `${label} busy`, detail, shortDetail, ok: false };
+    case "unknown":
+      return { toast: "warning", title: `${label} unconfirmed`, detail, shortDetail, ok: false };
+    case "restartfailed":
+      return { toast: "error", title: `${label} needs attention`, detail, shortDetail, ok: false };
+  }
+}
+
+/** One live state worth a person's attention, derived at render
+ * from the last status answer — never stored, never toasted. */
+export interface StandingNotice {
+    /** Stable key for list rendering (e.g. "diverged"). */
+    key: string;
+    /** Short state name, e.g. "Drive diverged". */
+    title: string;
+    /** Verbatim state line in the core's words. */
+    detail: string;
+}
+
+/**
+ * Standing attention states from the last status answer. Empty
+ * where nothing needs attention (zero or one eligible head with a
+ * complete picture). Branch labels name facts, never numbers.
+ */
+export function standingNotices(input: DivergenceInput): StandingNotice[] {
+    const verdict = divergenceVerdict(input);
+    if (verdict.kind === "diverged") {
+        const branches = verdict.branches.map((branch) => branch.label).join("; ");
+        return [
+            {
+                key: "diverged",
+                title: "Drive diverged",
+                detail: `This drive has diverged (${input.eligible} eligible heads). ${branches}`,
+            },
+        ];
+    }
+    if (verdict.kind === "incomplete") {
+        return [
+            {
+                key: "incomplete",
+                title: "Head picture incomplete",
+                detail: `Head status is incomplete: ${input.pendingHeads} pending, ${input.unfetchableHeads} unfetchable. No divergence claim is made until every head is fetched.`,
+            },
+        ];
+    }
+    return [];
+}
