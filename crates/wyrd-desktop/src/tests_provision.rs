@@ -2379,6 +2379,11 @@ fn run_drive_export_completes_through_a_fake_cli() {
         other => panic!("fake exit 0 completes: {other:?}"),
     }
     assert_eq!(outcome.code, Some(0));
+    std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-export-ready",
+        std::process::id()
+    )))
+    .unwrap_or(());
 }
 
 /// A version-skewed CLI is a hard failure before the export argv
@@ -2418,4 +2423,44 @@ fn run_drive_export_refuses_a_version_skewed_cli() {
         outcome.result
     );
     std::fs::remove_dir_all(&dir).unwrap_or(());
+}
+
+/// A populated destination maps to `ExpectedFailure` through
+/// `run_drive_export`, with no exit code: the argv claim refuses
+/// before the export spawns, and the outcome carries the refusal
+/// as opaque detail for the inline report.
+#[test]
+fn run_drive_export_maps_a_populated_destination_to_expected_failure() {
+    let dir = std::env::temp_dir().join(format!("wyrd-export-run-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("full-tree");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("mine.txt"), b"not yours").unwrap();
+    let cli = fake_cli("export-refusal", "exported 2 files", 0);
+    let outcome = run_drive_export(
+        &cli,
+        &DriveExportRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            out,
+        },
+        Duration::from_secs(30),
+    );
+    match &outcome.result {
+        ProvisionResult::ExpectedFailure { detail } => {
+            assert!(
+                detail.contains("exists and is not empty"),
+                "refusal names the populated destination: {detail}"
+            )
+        }
+        other => panic!("a populated destination refuses: {other:?}"),
+    }
+    assert_eq!(outcome.code, None);
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+    std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-export-refusal",
+        std::process::id()
+    )))
+    .unwrap_or(());
 }
