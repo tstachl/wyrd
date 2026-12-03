@@ -198,10 +198,7 @@
     return `Incompatible owner: ${error.detail ?? "no detail"}.`;
   }
 
-  async function runSwitchOp(
-    op: "pause" | "resume",
-    call: () => Promise<IpcResult<boolean>>,
-  ): Promise<void> {
+  async function runSwitchOp(call: () => Promise<IpcResult<boolean>>): Promise<void> {
     if (switchWorking) return;
     switchWorking = true;
     switchError = null;
@@ -458,7 +455,7 @@
                   size="sm"
                   variant="outline"
                   disabled={pending || switchWorking}
-                  onclick={() => void runSwitchOp("resume", onResume)}
+                  onclick={() => void runSwitchOp(onResume)}
                 >
                   {#if switchWorking}
                     <Spinner data-icon="inline-start" />
@@ -472,7 +469,7 @@
                   size="sm"
                   variant="outline"
                   disabled={pending || switchWorking}
-                  onclick={() => void runSwitchOp("pause", onPause)}
+                  onclick={() => void runSwitchOp(onPause)}
                 >
                   {#if switchWorking}
                     <Spinner data-icon="inline-start" />
