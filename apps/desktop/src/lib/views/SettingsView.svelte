@@ -25,6 +25,7 @@ after the choice and resumes it on a refusal. -->
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
+  import * as ToggleGroup from "$lib/components/ui/toggle-group/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
@@ -40,8 +41,8 @@ after the choice and resumes it on a refusal. -->
   import type { Stamped } from "$lib/state/presentation.svelte.js";
   import type { IpcResult } from "$lib/ipc/types.js";
   import type { CredentialReference, Diagnostics, DiagnosticsExport, DriveSettingsState, EnablementState, FinderIntegration, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SocketResolution, SparseUpdateArgs, WireDiagnosticLevel, WireSoleOwnerState } from "$lib/ipc/results.js";
-  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionReissueArgs, PairingExportArgs } from "$lib/ipc/operations.js";
-  import { buildDeleteArgs, buildInviteArgs, buildLeaveArgs, buildPairingExportArgs, buildReissueArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
+  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionMemberReadArgs, ProvisionReissueArgs, ProvisionRemoveArgs, ProvisionRotateArgs, ProvisionSetOwnerArgs, MemberReadView, PairingExportArgs } from "$lib/ipc/operations.js";
+  import { buildDeleteArgs, buildInviteArgs, buildLeaveArgs, buildMemberReadArgs, buildPairingExportArgs, buildReissueArgs, buildRemoveArgs, buildRotateArgs, buildSetOwnerArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
   import {
     credentialModeFor,
     describeProvisionResult,
@@ -106,6 +107,23 @@ after the choice and resumes it on a refusal. -->
     onReissue: (args: ProvisionReissueArgs) => Promise<ProvisionReport | null>;
     /** Write this device's public pairing material — the Share card's export form. Same report contract. */
     onPairingExport: (args: PairingExportArgs) => Promise<ProvisionReport | null>;
+    /**
+     * Remove one device from the membership — the Members card's
+     * remove form. `acknowledged` is true only where the person
+     * checked the terminal consequence in the dialog. Same report
+     * contract; reports render inline.
+     */
+    onRemove: (args: ProvisionRemoveArgs) => Promise<ProvisionReport | null>;
+    /** Turn over the epoch secret — the Members card's rotate form. Same report contract. */
+    onRotate: (args: ProvisionRotateArgs) => Promise<ProvisionReport | null>;
+    /** Hand ownership to a member — the Members card's handover form. Same report contract. */
+    onSetOwner: (args: ProvisionSetOwnerArgs) => Promise<ProvisionReport | null>;
+    /**
+     * Read one offline membership projection — the Members card's
+     * roster readout. Authors nothing; the report renders verbatim
+     * and is never parsed.
+     */
+    onMemberRead: (args: ProvisionMemberReadArgs) => Promise<ProvisionReport | null>;
     /** Apply one sparse update; the report carries the outcome plus the post-run observation. */
     onApply: (update: SparseUpdateArgs) => Promise<SettingsWriteReport>;
     /**
@@ -157,7 +175,7 @@ after the choice and resumes it on a refusal. -->
     onExport: () => Promise<DiagnosticsExport>;
   }
 
-  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
+  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onRemove, onRotate, onSetOwner, onMemberRead, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
 
   const restartKind = $derived(restartKindFor(session));
 
@@ -390,7 +408,23 @@ after the choice and resumes it on a refusal. -->
   let shareError = $state<string | null>(null);
   let shareReport = $state<ProvisionReport | null>(null);
 
-  const busy = $derived(pending || removalWorking || shareWorking || saving || restarting || toggling);
+  // Members-card state joins the same per-drive busy discipline.
+  // The roster readout renders the report verbatim (never parsed);
+  // the authoring forms confirm through dialogs before anything
+  // runs, and the last-owner acknowledgement gates the remove.
+  let memberView = $state<MemberReadView>("list");
+  let memberReport = $state<ProvisionReport | null>(null);
+  let memberWorking = $state(false);
+  let memberError = $state<string | null>(null);
+  let removeDevice = $state("");
+  let removeAck = $state(false);
+  let confirmRemoveMember = $state(false);
+  let confirmRotate = $state(false);
+  let setOwnerDevice = $state("");
+  let setOwnerAck = $state(false);
+  let confirmSetOwner = $state(false);
+
+  const busy = $derived(pending || removalWorking || shareWorking || memberWorking || saving || restarting || toggling);
 
   async function toggleEnablement(enable: boolean): Promise<void> {
     if (onToggleEnablement === undefined) return;
@@ -531,6 +565,108 @@ after the choice and resumes it on a refusal. -->
     isPairingHex(reissueDevice.trim()) && reissueOut.trim() !== "",
   );
   const pairingValid = $derived(pairingOut.trim() !== "");
+
+  // One members surface: a read-only roster readout plus the three
+  // owner-gated mutations the desktop forwards (remove, rotate,
+  // set-owner). Reads author nothing and render verbatim; every
+  // mutation runs through its confirmation dialog, and the remove
+  // and handover carry the acknowledgement the CLI's `--yes`
+  // boundary (remove) and the handover consequence (set-owner)
+  // require. Reports render inline with the post-run membership
+  // observation — only that decides what changed.
+  async function readMembers(): Promise<void> {
+    if (!credentialsReady || memberWorking) return;
+    memberWorking = true;
+    memberError = null;
+    memberReport = null;
+    try {
+      memberReport = await onMemberRead(
+        buildMemberReadArgs({ ...shareCredentialInput(), view: memberView }),
+      );
+    } catch (failure: unknown) {
+      memberError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      memberWorking = false;
+    }
+  }
+
+  async function removeMember(): Promise<void> {
+    if (!credentialsReady || memberWorking) return;
+    if (!isPairingHex(removeDevice.trim()) || !removeAck) return;
+    confirmRemoveMember = false;
+    memberWorking = true;
+    memberError = null;
+    memberReport = null;
+    try {
+      memberReport = await onRemove(
+        buildRemoveArgs({
+          ...shareCredentialInput(),
+          device: removeDevice,
+          acknowledged: true,
+        }),
+      );
+    } catch (failure: unknown) {
+      memberError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      memberWorking = false;
+    }
+  }
+
+  async function rotateEpoch(): Promise<void> {
+    if (!credentialsReady || memberWorking) return;
+    confirmRotate = false;
+    memberWorking = true;
+    memberError = null;
+    memberReport = null;
+    try {
+      memberReport = await onRotate(buildRotateArgs(shareCredentialInput()));
+    } catch (failure: unknown) {
+      memberError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      memberWorking = false;
+    }
+  }
+
+  async function handOver(): Promise<void> {
+    if (!credentialsReady || memberWorking) return;
+    if (!isPairingHex(setOwnerDevice.trim()) || !setOwnerAck) return;
+    confirmSetOwner = false;
+    memberWorking = true;
+    memberError = null;
+    memberReport = null;
+    try {
+      memberReport = await onSetOwner(
+        buildSetOwnerArgs({ ...shareCredentialInput(), device: setOwnerDevice }),
+      );
+    } catch (failure: unknown) {
+      memberError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      memberWorking = false;
+    }
+  }
+
+  const removeValid = $derived(isPairingHex(removeDevice.trim()));
+  const setOwnerValid = $derived(isPairingHex(setOwnerDevice.trim()));
+
+  // The toggle group clears a single selection when the active item
+  // is clicked again. Pin its value to the readout view so a second
+  // click re-affirms the choice instead of leaving nothing picked.
+  // svelte-ignore state_referenced_locally
+  let selectedMemberView = $state<MemberReadView | "">(memberView);
+  $effect(() => {
+    selectedMemberView = memberView;
+  });
+
+  function onMemberViewChange(next: string): void {
+    if (next === "list" || next === "log" || next === "status") {
+      memberView = next;
+      selectedMemberView = next;
+    } else {
+      // Second click on the active item: the group cleared itself.
+      // Re-affirm the choice.
+      selectedMemberView = memberView;
+    }
+  }
 </script>
 
 {#snippet credentialsHint()}
@@ -1005,6 +1141,159 @@ after the choice and resumes it on a refusal. -->
   </Card.Content>
 </Card.Root>
 
+<Card.Root class="mt-6">
+  <Card.Header>
+    <Card.Title class="flex items-center gap-1.5">
+      Members
+      <InfoHint label="About membership">
+        <p>
+          Reads are offline projections of the drive's store, not live
+          answers. Mutations author one transition each; the post-run
+          membership observation decides what the display says.
+        </p>
+      </InfoHint>
+    </Card.Title>
+    <Card.Description>
+      See who shares this drive, remove a device, turn over the epoch secret, or hand ownership
+      to a member.
+    </Card.Description>
+  </Card.Header>
+  <Card.Content class="flex flex-col gap-6">
+    <section aria-label="Membership roster">
+      <h3 class="text-sm font-medium">Roster</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Read the roster, the transition log, or the tip and freeze status. Reading opens the
+        drive's store directly and briefly restarts the session; it changes nothing.
+      </p>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <ToggleGroup.Root
+          type="single"
+          bind:value={selectedMemberView}
+          variant="outline"
+          aria-label="Which projection to read"
+          onValueChange={onMemberViewChange}
+        >
+          <ToggleGroup.Item value="list" aria-label="Read the roster">List</ToggleGroup.Item>
+          <ToggleGroup.Item value="log" aria-label="Read the transition log">Log</ToggleGroup.Item>
+          <ToggleGroup.Item value="status" aria-label="Read the tip and freeze status">Status</ToggleGroup.Item>
+        </ToggleGroup.Root>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !credentialsReady}
+          onclick={() => void readMembers()}
+        >
+          {#if memberWorking}
+            <Spinner data-icon="inline-start" />
+            Reading…
+          {:else}
+            Read roster
+          {/if}
+        </Button>
+      </div>
+      {#if memberReport !== null}
+        <pre
+          class="mt-3 overflow-x-auto rounded-xl border border-border bg-card px-4 py-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap"
+        >{describeProvisionResult(memberReport)}
+{membershipSummary(memberReport)}</pre>
+      {/if}
+    </section>
+
+    <section aria-label="Remove a device">
+      <h3 class="text-sm font-medium">Remove a device</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        End one device's membership. A removed device keeps the copies it already obtained;
+        another device must admit it again for it to return.
+      </p>
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="members-remove-device">Device</Field.Label>
+          <Input
+            id="members-remove-device"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="64 hex characters"
+            bind:value={removeDevice}
+          />
+          <Field.Description>The device to remove — a public identity, never a secret.</Field.Description>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button
+        size="sm"
+        class="mt-3"
+        variant="outline"
+        disabled={busy || !credentialsReady || !removeValid}
+        onclick={() => {
+          removeAck = false;
+          confirmRemoveMember = true;
+        }}
+      >
+        Remove device…
+      </Button>
+    </section>
+
+    <section aria-label="Turn over the epoch secret">
+      <h3 class="text-sm font-medium">Turn over the epoch secret</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Force a fresh epoch secret. Membership is unchanged; devices fetch the new secret
+        through sync.
+      </p>
+      <Button
+        size="sm"
+        class="mt-3"
+        variant="outline"
+        disabled={busy || !credentialsReady}
+        onclick={() => (confirmRotate = true)}
+      >
+        Rotate epoch secret…
+      </Button>
+    </section>
+
+    <section aria-label="Hand ownership to a member">
+      <h3 class="text-sm font-medium">Hand ownership to a member</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Make another member the owner. This device signs the handover and keeps its membership
+        but no longer authorizes transitions.
+      </p>
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="members-set-owner-device">New owner</Field.Label>
+          <Input
+            id="members-set-owner-device"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="64 hex characters"
+            bind:value={setOwnerDevice}
+          />
+          <Field.Description>The member receiving ownership — a public identity.</Field.Description>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button
+        size="sm"
+        class="mt-3"
+        variant="outline"
+        disabled={busy || !credentialsReady || !setOwnerValid}
+        onclick={() => {
+          setOwnerAck = false;
+          confirmSetOwner = true;
+        }}
+      >
+        Hand over…
+      </Button>
+    </section>
+
+    {#if memberError !== null}
+      <Alert.Root variant="destructive">
+        <p>{memberError}</p>
+      </Alert.Root>
+    {/if}
+  </Card.Content>
+</Card.Root>
+
 <Card.Root class="mt-6 ring-destructive/25">
   <Card.Header>
     <Card.Title class="flex items-center gap-2">
@@ -1283,6 +1572,122 @@ after the choice and resumes it on a refusal. -->
         }}
       >
         Restart service
+      </AlertDialog.Action>
+    </AlertDialog.Footer>
+  </AlertDialog.Content>
+</AlertDialog.Root>
+
+<AlertDialog.Root bind:open={confirmRemoveMember}>
+  <AlertDialog.Content>
+    <AlertDialog.Header>
+      <AlertDialog.Title>Remove this device from the drive?</AlertDialog.Title>
+      <AlertDialog.Description>
+        This ends the device's membership going forward. It does not erase copies the device
+        already obtained; another device must admit it again for it to return.
+      </AlertDialog.Description>
+    </AlertDialog.Header>
+    <p class="font-mono text-xs break-all">{removeDevice.trim()}</p>
+    <Alert.Root variant="destructive" class="mt-3">
+      <Alert.Title>Terminal where it applies</Alert.Title>
+      <Alert.Description>
+        If the removed device is the drive's only owner, the owner set becomes empty and no
+        future membership or ownership change can be authorized — hand over ownership first if
+        the drive should remain manageable.
+      </Alert.Description>
+    </Alert.Root>
+    <Field.Field orientation="horizontal" class="mt-3">
+      <Checkbox
+        id="members-remove-ack"
+        checked={removeAck}
+        disabled={busy}
+        onCheckedChange={(next) => {
+          if (typeof next === "boolean") removeAck = next;
+        }}
+      />
+      <Field.Label for="members-remove-ack" class="font-normal">
+        I understand this ends the device's membership and cannot be undone here
+      </Field.Label>
+    </Field.Field>
+    <AlertDialog.Footer>
+      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+      <AlertDialog.Action
+        variant="destructive"
+        disabled={busy || !removeValid || !removeAck}
+        onclick={() => {
+          // bits-ui's Action does not close the root; close it so
+          // the report lands in the card, not behind a modal.
+          confirmRemoveMember = false;
+          void removeMember();
+        }}
+      >
+        Remove device
+      </AlertDialog.Action>
+    </AlertDialog.Footer>
+  </AlertDialog.Content>
+</AlertDialog.Root>
+
+<AlertDialog.Root bind:open={confirmRotate}>
+  <AlertDialog.Content>
+    <AlertDialog.Header>
+      <AlertDialog.Title>Turn over the epoch secret?</AlertDialog.Title>
+      <AlertDialog.Description>
+        Members keep their membership; only the epoch secret turns over. Devices fetch the new
+        secret through sync.
+      </AlertDialog.Description>
+    </AlertDialog.Header>
+    <AlertDialog.Footer>
+      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+      <AlertDialog.Action
+        disabled={busy}
+        onclick={() => {
+          // bits-ui's Action does not close the root; close it so
+          // the report lands in the card, not behind a modal.
+          confirmRotate = false;
+          void rotateEpoch();
+        }}
+      >
+        Rotate epoch secret
+      </AlertDialog.Action>
+    </AlertDialog.Footer>
+  </AlertDialog.Content>
+</AlertDialog.Root>
+
+<AlertDialog.Root bind:open={confirmSetOwner}>
+  <AlertDialog.Content>
+    <AlertDialog.Header>
+      <AlertDialog.Title>Hand ownership to this device?</AlertDialog.Title>
+      <AlertDialog.Description>
+        Authority comes from the current owner set: this device signs the handover, and the
+        named device authorizes future transitions. This device keeps its membership but no
+        longer authorizes.
+      </AlertDialog.Description>
+    </AlertDialog.Header>
+    <p class="font-mono text-xs break-all">{setOwnerDevice.trim()}</p>
+    <Field.Field orientation="horizontal" class="mt-3">
+      <Checkbox
+        id="members-set-owner-ack"
+        checked={setOwnerAck}
+        disabled={busy}
+        onCheckedChange={(next) => {
+          if (typeof next === "boolean") setOwnerAck = next;
+        }}
+      />
+      <Field.Label for="members-set-owner-ack" class="font-normal">
+        I understand ownership moves to the named device
+      </Field.Label>
+    </Field.Field>
+    <AlertDialog.Footer>
+      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
+      <AlertDialog.Action
+        disabled={busy || !setOwnerValid || !setOwnerAck}
+        onclick={() => {
+          // bits-ui's Action does not close the root; close it so
+          // the report lands in the card, not behind a modal.
+          confirmSetOwner = false;
+          void handOver();
+        }}
+      >
+        Hand over
       </AlertDialog.Action>
     </AlertDialog.Footer>
   </AlertDialog.Content>

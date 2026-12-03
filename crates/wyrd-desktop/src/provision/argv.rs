@@ -7,9 +7,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::{
-    DeleteRequest, InviteRequest, LeaveRequest, PairingExportRequest, ProvisionRequest,
-    ReconfigureRequest, ReissueRequest, ServiceDisableRequest, ServiceEnableRequest,
-    ServiceStartRequest, UnlockRequest,
+    DeleteRequest, InviteRequest, LeaveRequest, MemberReadRequest, MemberReadView,
+    PairingExportRequest, ProvisionRequest, ReconfigureRequest, ReissueRequest, RemoveRequest,
+    RotateRequest, ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest,
+    SetOwnerRequest, UnlockRequest,
 };
 
 /// Where one lifecycle operation reads the drive credential:
@@ -477,5 +478,68 @@ pub fn pairing_export_argv(request: &PairingExportRequest) -> Result<Vec<OsStrin
     push_credential_flags(&mut argv, &request.credentials, false)?;
     argv.push("pairing-request".into());
     argv.push(request.out.as_os_str().to_owned());
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd member <dir> remove …`: every
+/// argument is a separate argv element, never shell-constructed.
+/// Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`MemberAction::Remove`): the device is a positional, `--yes`
+/// carries the last-owner terminal acknowledgement. Same
+/// credential placement as [`invite_argv`]. Seeds refuse.
+pub fn remove_argv(request: &RemoveRequest) -> Result<Vec<OsString>, String> {
+    validate_public_hex("device", &request.device)?;
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("remove".into());
+    argv.push(request.device.clone().into());
+    if request.acknowledged {
+        argv.push("--yes".into());
+    }
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd member <dir> rotate`: every argument
+/// is a separate argv element, never shell-constructed. Mirrors
+/// `crates/wyrd-cli/src/args.rs` (`MemberAction::Rotate`): no
+/// device, no flag. Same credential placement as [`invite_argv`].
+/// Seeds refuse.
+pub fn rotate_argv(request: &RotateRequest) -> Result<Vec<OsString>, String> {
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("rotate".into());
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd member <dir> set-owner …`: every
+/// argument is a separate argv element, never shell-constructed.
+/// Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`MemberAction::SetOwner`): the new owner is a positional.
+/// Same credential placement as [`invite_argv`]. Seeds refuse.
+pub fn set_owner_argv(request: &SetOwnerRequest) -> Result<Vec<OsString>, String> {
+    validate_public_hex("device", &request.device)?;
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("set-owner".into());
+    argv.push(request.device.clone().into());
+    Ok(argv)
+}
+
+/// Pure argv builder for `wyrd member <dir> list|log|status`:
+/// every argument is a separate argv element, never
+/// shell-constructed. Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`MemberAction::List|Log|Status`): the view is the verb. Same
+/// credential placement as [`invite_argv`]. Seeds refuse.
+pub fn member_read_argv(request: &MemberReadRequest) -> Result<Vec<OsString>, String> {
+    let mut argv: Vec<OsString> = vec!["member".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push(
+        match request.view {
+            MemberReadView::List => "list",
+            MemberReadView::Log => "log",
+            MemberReadView::Status => "status",
+        }
+        .into(),
+    );
     Ok(argv)
 }

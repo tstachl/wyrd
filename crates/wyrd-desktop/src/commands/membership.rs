@@ -1,11 +1,17 @@
 //! Membership commands and the terminal membership re-observation.
 //! Exit 0 alone never proves a leave: `provision_leave` pairs its
 //! outcome with a fresh owner `observe`, like every lifecycle command.
+//! Remove, rotate, set-owner and the list/log/status reads ride the
+//! same constrained adapter: secret contents never cross IPC or
+//! argv (paths only), CLI text travels as opaque display detail and
+//! is never parsed, and the paired membership re-observation
+//! decides the display.
 
 use tauri::{AppHandle, Runtime};
 use wyrd_owner_client::OwnerClient;
 
 use super::provision::{credential_source, run_provision};
+use super::sharing::SharingCredentials;
 use super::ProvisionReport;
 
 /// The operated drive's membership tip as re-observed after the
@@ -121,4 +127,283 @@ pub(crate) fn observe_membership(drive_dir: &std::path::Path) -> Option<Membersh
         epoch: status.tip.as_ref().map(|tip| tip.epoch),
         known_members: status.known_members,
     })
+}
+
+/// Remove one device from the membership through the installed CLI
+/// (`member remove`), then re-observe membership and lifecycle.
+/// `acknowledged` carries the last-owner terminal confirmation to
+/// the `--yes` boundary — a frontend omitting the dialog cannot
+/// bypass it.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionRemoveArgs {
+    /// Shared credential reference: paths, never contents.
+    #[serde(flatten)]
+    pub credentials: SharingCredentials,
+    /// Device to remove, 64 hex characters. Public, never a secret.
+    pub device: String,
+    /// Last-owner terminal confirmation.
+    pub acknowledged: bool,
+}
+
+/// Remove one device through the installed CLI (`member remove`),
+/// then re-observe membership and lifecycle.
+#[tauri::command]
+pub async fn provision_remove<R: Runtime>(
+    app: AppHandle<R>,
+    args: ProvisionRemoveArgs,
+) -> ProvisionReport {
+    run_provision(
+        app,
+        "provision_remove",
+        args.credentials.drive_dir.clone(),
+        true,
+        true,
+        false,
+        move |state, dir| {
+            let credentials = match credential_source(
+                args.credentials.credential_backend,
+                args.credentials.credential_account,
+                args.credentials.identity_file,
+                args.credentials.passphrase_file,
+                false,
+            ) {
+                Ok(source) => source,
+                Err(reason) => {
+                    return crate::provision::ProvisionOutcome {
+                        result: crate::provision::ProvisionResult::ExpectedFailure {
+                            detail: reason,
+                        },
+                        stderr: String::new(),
+                        code: None,
+                    };
+                }
+            };
+            let request = crate::provision::RemoveRequest {
+                drive_dir: dir,
+                credentials,
+                device: args.device,
+                acknowledged: args.acknowledged,
+            };
+            let cli = state.cli_bin();
+            match cli {
+                Ok(bin) => crate::provision::run_remove(
+                    &bin,
+                    &request,
+                    crate::provision::PROVISION_TIMEOUT,
+                ),
+                Err(reason) => crate::provision::ProvisionOutcome {
+                    result: crate::provision::ProvisionResult::VersionMismatch { reason },
+                    stderr: String::new(),
+                    code: None,
+                },
+            }
+        },
+    )
+    .await
+}
+
+/// Force a fresh epoch secret through the installed CLI (`member
+/// rotate`), then re-observe membership and lifecycle. Membership
+/// unchanged by design.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionRotateArgs {
+    /// Shared credential reference: paths, never contents.
+    #[serde(flatten)]
+    pub credentials: SharingCredentials,
+}
+
+/// Rotate the epoch secret through the installed CLI (`member
+/// rotate`), then re-observe membership and lifecycle.
+#[tauri::command]
+pub async fn provision_rotate<R: Runtime>(
+    app: AppHandle<R>,
+    args: ProvisionRotateArgs,
+) -> ProvisionReport {
+    run_provision(
+        app,
+        "provision_rotate",
+        args.credentials.drive_dir.clone(),
+        true,
+        true,
+        false,
+        move |state, dir| {
+            let credentials = match credential_source(
+                args.credentials.credential_backend,
+                args.credentials.credential_account,
+                args.credentials.identity_file,
+                args.credentials.passphrase_file,
+                false,
+            ) {
+                Ok(source) => source,
+                Err(reason) => {
+                    return crate::provision::ProvisionOutcome {
+                        result: crate::provision::ProvisionResult::ExpectedFailure {
+                            detail: reason,
+                        },
+                        stderr: String::new(),
+                        code: None,
+                    };
+                }
+            };
+            let request = crate::provision::RotateRequest {
+                drive_dir: dir,
+                credentials,
+            };
+            let cli = state.cli_bin();
+            match cli {
+                Ok(bin) => crate::provision::run_rotate(
+                    &bin,
+                    &request,
+                    crate::provision::PROVISION_TIMEOUT,
+                ),
+                Err(reason) => crate::provision::ProvisionOutcome {
+                    result: crate::provision::ProvisionResult::VersionMismatch { reason },
+                    stderr: String::new(),
+                    code: None,
+                },
+            }
+        },
+    )
+    .await
+}
+
+/// Hand ownership to a member through the installed CLI (`member
+/// set-owner`), then re-observe membership and lifecycle.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionSetOwnerArgs {
+    /// Shared credential reference: paths, never contents.
+    #[serde(flatten)]
+    pub credentials: SharingCredentials,
+    /// The new owner, 64 hex characters. Public, never a secret.
+    pub device: String,
+}
+
+/// Hand ownership to a member through the installed CLI (`member
+/// set-owner`), then re-observe membership and lifecycle.
+#[tauri::command]
+pub async fn provision_set_owner<R: Runtime>(
+    app: AppHandle<R>,
+    args: ProvisionSetOwnerArgs,
+) -> ProvisionReport {
+    run_provision(
+        app,
+        "provision_set_owner",
+        args.credentials.drive_dir.clone(),
+        true,
+        true,
+        false,
+        move |state, dir| {
+            let credentials = match credential_source(
+                args.credentials.credential_backend,
+                args.credentials.credential_account,
+                args.credentials.identity_file,
+                args.credentials.passphrase_file,
+                false,
+            ) {
+                Ok(source) => source,
+                Err(reason) => {
+                    return crate::provision::ProvisionOutcome {
+                        result: crate::provision::ProvisionResult::ExpectedFailure {
+                            detail: reason,
+                        },
+                        stderr: String::new(),
+                        code: None,
+                    };
+                }
+            };
+            let request = crate::provision::SetOwnerRequest {
+                drive_dir: dir,
+                credentials,
+                device: args.device,
+            };
+            let cli = state.cli_bin();
+            match cli {
+                Ok(bin) => crate::provision::run_set_owner(
+                    &bin,
+                    &request,
+                    crate::provision::PROVISION_TIMEOUT,
+                ),
+                Err(reason) => crate::provision::ProvisionOutcome {
+                    result: crate::provision::ProvisionResult::VersionMismatch { reason },
+                    stderr: String::new(),
+                    code: None,
+                },
+            }
+        },
+    )
+    .await
+}
+
+/// Read one offline membership projection through the installed CLI
+/// (`member list|log|status` — the single vocabulary lives in
+/// [`crate::provision::MemberReadView`]), then re-observe membership and
+/// lifecycle. Authors nothing; the report travels as opaque display
+/// detail, never parsed.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvisionMemberReadArgs {
+    /// Shared credential reference: paths, never contents.
+    #[serde(flatten)]
+    pub credentials: SharingCredentials,
+    /// Which projection to read.
+    pub view: crate::provision::MemberReadView,
+}
+
+/// Read one offline membership projection through the installed CLI,
+/// then re-observe membership and lifecycle.
+#[tauri::command]
+pub async fn provision_member_read<R: Runtime>(
+    app: AppHandle<R>,
+    args: ProvisionMemberReadArgs,
+) -> ProvisionReport {
+    run_provision(
+        app,
+        "provision_member_read",
+        args.credentials.drive_dir.clone(),
+        true,
+        true,
+        false,
+        move |state, dir| {
+            let credentials = match credential_source(
+                args.credentials.credential_backend,
+                args.credentials.credential_account,
+                args.credentials.identity_file,
+                args.credentials.passphrase_file,
+                false,
+            ) {
+                Ok(source) => source,
+                Err(reason) => {
+                    return crate::provision::ProvisionOutcome {
+                        result: crate::provision::ProvisionResult::ExpectedFailure {
+                            detail: reason,
+                        },
+                        stderr: String::new(),
+                        code: None,
+                    };
+                }
+            };
+            let request = crate::provision::MemberReadRequest {
+                drive_dir: dir,
+                credentials,
+                view: args.view,
+            };
+            let cli = state.cli_bin();
+            match cli {
+                Ok(bin) => crate::provision::run_member_read(
+                    &bin,
+                    &request,
+                    crate::provision::PROVISION_TIMEOUT,
+                ),
+                Err(reason) => crate::provision::ProvisionOutcome {
+                    result: crate::provision::ProvisionResult::VersionMismatch { reason },
+                    stderr: String::new(),
+                    code: None,
+                },
+            }
+        },
+    )
+    .await
 }

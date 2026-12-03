@@ -345,6 +345,32 @@ export interface PairingExportArgs extends SharingCredentials {
   out: string;
 }
 
+/** Remove a device from the membership through the installed CLI (`member remove`). */
+export interface ProvisionRemoveArgs extends SharingCredentials {
+  /** Device to remove, 64 hex characters. Public, never a secret. */
+  device: string;
+  /** Last-owner terminal confirmation carried to the CLI's `--yes`. */
+  acknowledged: boolean;
+}
+
+/** Force a fresh epoch secret through the installed CLI (`member rotate`). Membership unchanged. */
+export interface ProvisionRotateArgs extends SharingCredentials {}
+
+/** Hand ownership to a member through the installed CLI (`member set-owner`). */
+export interface ProvisionSetOwnerArgs extends SharingCredentials {
+  /** The new owner, 64 hex characters. Public, never a secret. */
+  device: string;
+}
+
+/** Which offline membership projection to read. */
+export type MemberReadView = "list" | "log" | "status";
+
+/** Read one offline membership projection through the installed CLI (`member list|log|status`). Authors nothing. */
+export interface ProvisionMemberReadArgs extends SharingCredentials {
+  /** Which projection to read. */
+  view: MemberReadView;
+}
+
 /** Remove one drive's local data through the installed CLI. */
 export interface ProvisionDeleteArgs {
   driveDir: string;
@@ -436,6 +462,40 @@ export function provisionReissue(args: ProvisionReissueArgs): Promise<ProvisionR
  */
 export function pairingExport(args: PairingExportArgs): Promise<ProvisionReport> {
   return invokeValue<ProvisionReport>("pairing_export", { args });
+}
+
+/**
+ * Remove a device from the membership through the installed CLI
+ * (`member remove`), then re-observe. `acknowledged` carries the
+ * last-owner terminal confirmation to `--yes`.
+ */
+export function provisionRemove(args: ProvisionRemoveArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_remove", { args });
+}
+
+/**
+ * Force a fresh epoch secret through the installed CLI (`member
+ * rotate`), then re-observe. Membership unchanged.
+ */
+export function provisionRotate(args: ProvisionRotateArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_rotate", { args });
+}
+
+/**
+ * Hand ownership to a member through the installed CLI (`member
+ * set-owner`), then re-observe.
+ */
+export function provisionSetOwner(args: ProvisionSetOwnerArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_set_owner", { args });
+}
+
+/**
+ * Read one offline membership projection through the installed CLI
+ * (`member list|log|status`), then re-observe. Authors nothing; the
+ * report travels as opaque display detail, never parsed.
+ */
+export function provisionMemberRead(args: ProvisionMemberReadArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("provision_member_read", { args });
 }
 
 /**

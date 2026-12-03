@@ -7,14 +7,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::argv::{
-    bootstrap_argv, delete_argv, invite_argv, leave_argv, pairing_export_argv, reconfigure_argv,
-    reissue_argv, service_disable_argv, service_enable_argv, service_start_argv,
+    bootstrap_argv, delete_argv, invite_argv, leave_argv, member_read_argv, pairing_export_argv,
+    reconfigure_argv, reissue_argv, remove_argv, rotate_argv, service_disable_argv,
+    service_enable_argv, service_start_argv, set_owner_argv,
 };
 use super::process::{check_cli_version, map_exit_output, run_cli};
 use super::{
-    DeleteRequest, InviteRequest, LeaveRequest, PairingExportRequest, ProvisionOutcome,
-    ProvisionRequest, ProvisionResult, ReconfigureRequest, ReissueRequest, ServiceDisableRequest,
-    ServiceEnableRequest, ServiceStartRequest,
+    DeleteRequest, InviteRequest, LeaveRequest, MemberReadRequest, PairingExportRequest,
+    ProvisionOutcome, ProvisionRequest, ProvisionResult, ReconfigureRequest, ReissueRequest,
+    RemoveRequest, RotateRequest, ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest,
+    SetOwnerRequest,
 };
 
 /// Run one `bootstrap` provisioning through the version-matched CLI:
@@ -245,6 +247,120 @@ pub fn run_reissue(
         };
     }
     let argv = match reissue_argv(request) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return ProvisionOutcome {
+                result: ProvisionResult::ExpectedFailure { detail: reason },
+                stderr: String::new(),
+                code: None,
+            };
+        }
+    };
+    let output = run_cli(cli_bin, &argv, None, timeout);
+    map_exit_output(&output)
+}
+
+/// Run one `member remove` through the version-matched CLI, with
+/// the same version-first, observation-after contract as
+/// [`run_bootstrap`]. The caller pairs every path with a registry
+/// re-read, socket probes, and a membership re-observation — the
+/// removal (or its refusal) shows in the re-observed member count.
+pub fn run_remove(cli_bin: &Path, request: &RemoveRequest, timeout: Duration) -> ProvisionOutcome {
+    if let Err(mismatch) = check_cli_version(cli_bin, timeout) {
+        return ProvisionOutcome {
+            result: mismatch,
+            stderr: String::new(),
+            code: None,
+        };
+    }
+    let argv = match remove_argv(request) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return ProvisionOutcome {
+                result: ProvisionResult::ExpectedFailure { detail: reason },
+                stderr: String::new(),
+                code: None,
+            };
+        }
+    };
+    let output = run_cli(cli_bin, &argv, None, timeout);
+    map_exit_output(&output)
+}
+
+/// Run one `member rotate` through the version-matched CLI, with
+/// the same version-first, observation-after contract as
+/// [`run_bootstrap`]. Membership unchanged; the paired membership
+/// re-observation proves the roster is untouched.
+pub fn run_rotate(cli_bin: &Path, request: &RotateRequest, timeout: Duration) -> ProvisionOutcome {
+    if let Err(mismatch) = check_cli_version(cli_bin, timeout) {
+        return ProvisionOutcome {
+            result: mismatch,
+            stderr: String::new(),
+            code: None,
+        };
+    }
+    let argv = match rotate_argv(request) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return ProvisionOutcome {
+                result: ProvisionResult::ExpectedFailure { detail: reason },
+                stderr: String::new(),
+                code: None,
+            };
+        }
+    };
+    let output = run_cli(cli_bin, &argv, None, timeout);
+    map_exit_output(&output)
+}
+
+/// Run one `member set-owner` through the version-matched CLI, with
+/// the same version-first, observation-after contract as
+/// [`run_bootstrap`]. The caller pairs every path with a membership
+/// re-observation — the handover shows in the re-observed tip.
+pub fn run_set_owner(
+    cli_bin: &Path,
+    request: &SetOwnerRequest,
+    timeout: Duration,
+) -> ProvisionOutcome {
+    if let Err(mismatch) = check_cli_version(cli_bin, timeout) {
+        return ProvisionOutcome {
+            result: mismatch,
+            stderr: String::new(),
+            code: None,
+        };
+    }
+    let argv = match set_owner_argv(request) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return ProvisionOutcome {
+                result: ProvisionResult::ExpectedFailure { detail: reason },
+                stderr: String::new(),
+                code: None,
+            };
+        }
+    };
+    let output = run_cli(cli_bin, &argv, None, timeout);
+    map_exit_output(&output)
+}
+
+/// Run one `member list|log|status` read through the version-matched
+/// CLI, with the same version-first, observation-after contract as
+/// [`run_bootstrap`]. Authors nothing; the report travels as opaque
+/// display detail, never parsed — the paired membership
+/// re-observation decides what the display says about membership.
+pub fn run_member_read(
+    cli_bin: &Path,
+    request: &MemberReadRequest,
+    timeout: Duration,
+) -> ProvisionOutcome {
+    if let Err(mismatch) = check_cli_version(cli_bin, timeout) {
+        return ProvisionOutcome {
+            result: mismatch,
+            stderr: String::new(),
+            code: None,
+        };
+    }
+    let argv = match member_read_argv(request) {
         Ok(argv) => argv,
         Err(reason) => {
             return ProvisionOutcome {

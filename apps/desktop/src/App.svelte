@@ -41,8 +41,12 @@
     provisionInvite,
     provisionJoin,
     provisionLeave,
+    provisionMemberRead,
     provisionReissue,
     provisionReconfigure,
+    provisionRemove,
+    provisionRotate,
+    provisionSetOwner,
     provisionServiceDisable,
     provisionServiceEnable,
     provisionServiceStart,
@@ -62,10 +66,14 @@
     ProvisionInviteArgs,
     ProvisionJoinArgs,
     ProvisionLeaveArgs,
+    ProvisionMemberReadArgs,
     ProvisionReissueArgs,
+    ProvisionRemoveArgs,
+    ProvisionRotateArgs,
     ProvisionServiceDisableArgs,
     ProvisionServiceEnableArgs,
     ProvisionServiceStartArgs,
+    ProvisionSetOwnerArgs,
   } from "$lib/ipc/operations.js";
   import type { IpcResult } from "$lib/ipc/types.js";
   import type {
@@ -1508,6 +1516,10 @@
               onInvite={(args: ProvisionInviteArgs) => runProvision(() => provisionInvite(args))}
               onReissue={(args: ProvisionReissueArgs) => runProvision(() => provisionReissue(args))}
               onPairingExport={(args: PairingExportArgs) => runProvision(() => pairingExport(args))}
+              onRemove={(args: ProvisionRemoveArgs) => runProvision(() => provisionRemove(args))}
+              onRotate={(args: ProvisionRotateArgs) => runProvision(() => provisionRotate(args))}
+              onSetOwner={(args: ProvisionSetOwnerArgs) => runProvision(() => provisionSetOwner(args))}
+              onMemberRead={(args: ProvisionMemberReadArgs) => runProvision(() => provisionMemberRead(args))}
               onApply={(update: SparseUpdateArgs) =>
                 runSettingsWrite(selectedDriveDir, update)
               }

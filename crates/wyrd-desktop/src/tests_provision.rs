@@ -1957,3 +1957,146 @@ fn restart_failure_after_refusal_keeps_the_refusal() {
         other => panic!("a dead owner resolves RestartFailed: {other:?}"),
     }
 }
+
+fn remove_request() -> RemoveRequest {
+    RemoveRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        acknowledged: false,
+    }
+}
+
+/// Remove renders the member verb with the device positional; the
+/// acknowledgement rides `--yes`, absent otherwise — a frontend
+/// omitting the dialog cannot confirm a last-owner removal.
+#[test]
+fn remove_argv_orders_device_positional_and_optional_yes() {
+    let rendered: Vec<String> = remove_argv(&remove_request())
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "remove",
+            &"a".repeat(64),
+        ]
+    );
+    let mut acked = remove_request();
+    acked.acknowledged = true;
+    let rendered: Vec<String> = remove_argv(&acked)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(rendered.contains(&"--yes".to_string()));
+}
+
+/// A non-hex device refuses before any process spawns.
+#[test]
+fn remove_argv_refuses_non_hex_device() {
+    let mut short = remove_request();
+    short.device = "abc".to_string();
+    assert!(remove_argv(&short).unwrap_err().contains("64 hex"));
+}
+
+/// Rotate renders the member verb with no device and no flag:
+/// membership unchanged, only the epoch secret turns over.
+#[test]
+fn rotate_argv_carries_no_device_and_no_flag() {
+    let request = RotateRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+    };
+    let rendered: Vec<String> = rotate_argv(&request)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "rotate",
+        ]
+    );
+}
+
+/// Set-owner renders the member verb with the incoming owner as
+/// the positional.
+#[test]
+fn set_owner_argv_orders_incoming_owner_positional() {
+    let request = SetOwnerRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "c".repeat(64),
+    };
+    let rendered: Vec<String> = set_owner_argv(&request)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "set-owner",
+            &"c".repeat(64),
+        ]
+    );
+    let mut short = request;
+    short.device = "zz".to_string();
+    assert!(set_owner_argv(&short).unwrap_err().contains("64 hex"));
+}
+
+/// Each read view renders the member verb with the view as the
+/// verb: list, log, or status — nothing else differs.
+#[test]
+fn member_read_argv_renders_the_view_as_the_verb() {
+    for (view, verb) in [
+        (MemberReadView::List, "list"),
+        (MemberReadView::Log, "log"),
+        (MemberReadView::Status, "status"),
+    ] {
+        let request = MemberReadRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            view,
+        };
+        let rendered: Vec<String> = member_read_argv(&request)
+            .unwrap()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![
+                "member",
+                "/drives/alpha",
+                "--identity-file",
+                "/keys/identity",
+                "--passphrase-file",
+                "/keys/passphrase",
+                verb,
+            ]
+        );
+    }
+}

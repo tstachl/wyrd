@@ -9,14 +9,19 @@
 // Run: `bun run test` from `apps/desktop/`.
 
 import type {
+  MemberReadView,
   PairingExportArgs,
   ProvisionCreateArgs,
   ProvisionDeleteArgs,
   ProvisionInviteArgs,
   ProvisionJoinArgs,
   ProvisionLeaveArgs,
+  ProvisionMemberReadArgs,
   ProvisionReconfigureArgs,
   ProvisionReissueArgs,
+  ProvisionRemoveArgs,
+  ProvisionRotateArgs,
+  ProvisionSetOwnerArgs,
   SharingCredentials,
 } from "./operations.js";
 
@@ -280,5 +285,80 @@ export function buildPairingExportArgs(input: {
   return {
     ...sharingCredentials(input),
     out: input.out,
+  };
+}
+
+/**
+ * One removal payload: the device plus the last-owner
+ * acknowledgement. `acknowledged` is true only where the person
+ * checked the terminal consequence in the dialog — the CLI refuses
+ * a last-owner removal without `--yes`, and the dialog cannot be
+ * bypassed from here.
+ */
+export function buildRemoveArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  device: string;
+  acknowledged: boolean;
+}): ProvisionRemoveArgs {
+  return {
+    ...sharingCredentials(input),
+    device: input.device.trim(),
+    acknowledged: input.acknowledged,
+  };
+}
+
+/**
+ * One rotation payload: only the credential reference. Membership
+ * unchanged — only the epoch secret turns over.
+ */
+export function buildRotateArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+}): ProvisionRotateArgs {
+  return sharingCredentials(input);
+}
+
+/**
+ * One handover payload: the incoming owner plus the credential
+ * reference. Authority comes from the pre-transition owner set, so
+ * the dialog states the outgoing-owner consequence before asking.
+ */
+export function buildSetOwnerArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  device: string;
+}): ProvisionSetOwnerArgs {
+  return {
+    ...sharingCredentials(input),
+    device: input.device.trim(),
+  };
+}
+
+/**
+ * One membership-read payload: the credential reference plus which
+ * offline projection to read. Authors nothing; the report renders
+ * verbatim and is never parsed.
+ */
+export function buildMemberReadArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  view: MemberReadView;
+}): ProvisionMemberReadArgs {
+  return {
+    ...sharingCredentials(input),
+    view: input.view,
   };
 }
