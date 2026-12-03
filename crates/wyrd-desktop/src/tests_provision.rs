@@ -2152,3 +2152,51 @@ fn run_remove_distinguishes_terminal_from_empty_refusals() {
     std::fs::remove_dir_all(&dir).unwrap_or(());
     std::fs::remove_dir_all(&dir_empty).unwrap_or(());
 }
+
+/// A wedged `member remove` resolves unconfirmed like every other
+/// lifecycle path: the wait is bounded by the timeout, the outcome
+/// is unknown by definition, and only a re-read could decide what
+/// the CLI committed before the kill.
+#[test]
+fn run_remove_resolves_unknown_past_the_timeout() {
+    let dir = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-wedge",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cli = dir.join("wyrd");
+    let version = env!("CARGO_PKG_VERSION");
+    std::fs::write(
+        &cli,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"__build_info\" ]; then\necho \"update build: {version}\"\nexit 0\nfi\nsleep 30\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let start = std::time::Instant::now();
+    let outcome = run_remove(
+        &cli,
+        &RemoveRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            device: "a".repeat(64),
+            acknowledged: true,
+        },
+        Duration::from_secs(2),
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "the wait is bounded by the timeout"
+    );
+    assert!(
+        matches!(outcome.result, ProvisionResult::Unknown { .. }),
+        "a wedged remove resolves unknown: {:?}",
+        outcome.result
+    );
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+}
