@@ -345,6 +345,12 @@ export interface PairingExportArgs extends SharingCredentials {
   out: string;
 }
 
+/** Export one drive's namespace through the installed CLI (`export`). */
+export interface DriveExportArgs extends SharingCredentials {
+  /** Where to write the plain tree. Must not exist or must be empty — a populated destination refuses. */
+  out: string;
+}
+
 /** Remove a device from the membership through the installed CLI (`member remove`). */
 export interface ProvisionRemoveArgs extends SharingCredentials {
   /** Device to remove, 64 hex characters. Public, never a secret. */
@@ -462,6 +468,17 @@ export function provisionReissue(args: ProvisionReissueArgs): Promise<ProvisionR
  */
 export function pairingExport(args: PairingExportArgs): Promise<ProvisionReport> {
   return invokeValue<ProvisionReport>("pairing_export", { args });
+}
+
+/**
+ * Export one drive's namespace through the installed CLI
+ * (`export`), then re-observe. `out` must not exist or must be
+ * empty — a populated destination refuses before any process
+ * spawns. Authors nothing; the output needs no wyrd software to
+ * read afterward.
+ */
+export function driveExport(args: DriveExportArgs): Promise<ProvisionReport> {
+  return invokeValue<ProvisionReport>("drive_export", { args });
 }
 
 /**

@@ -50,6 +50,7 @@ use crate::settings_view::{self, DriveSettings};
 use crate::{AppState, BackendError, DesktopBackend, FlightTracker};
 
 mod delete;
+mod export;
 mod membership;
 mod onboarding;
 mod provision;
@@ -57,6 +58,7 @@ mod sharing;
 mod unlock;
 
 pub use delete::{provision_delete, ProvisionDeleteArgs};
+pub use export::{drive_export, DriveExportArgs};
 pub use membership::{
     provision_leave, provision_member_read, provision_remove, provision_rotate,
     provision_set_owner, MembershipObservation, ProvisionLeaveArgs, ProvisionMemberReadArgs,
@@ -747,6 +749,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         sharing::provision_invite,
         sharing::provision_reissue,
         sharing::pairing_export,
+        export::drive_export,
         provision::provision_reconfigure,
         provision::provision_service_start,
         provision::provision_service_enable,

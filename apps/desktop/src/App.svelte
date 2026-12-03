@@ -20,6 +20,7 @@
     diagnosticsLevel,
     diagnosticsSet,
     diagnosticsSocketResolution,
+    driveExport,
     finderIntegration,
     driveSettings,
     driveUnlock,
@@ -60,6 +61,7 @@
   import { observeAfterCreate } from "$lib/ipc/provision-advance.js";
   import { buildReconfigureArgs } from "$lib/ipc/provisioning-args.js";
   import type {
+    DriveExportArgs,
     OnboardingAdoptArgs,
     OnboardingCommitArgs,
     OnboardingVerifyArgs,
@@ -1644,6 +1646,13 @@
               onPairingExport={(args: PairingExportArgs) =>
                 runProvision(() => pairingExport(args), {
                   title: "Write pairing material",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onDriveExport={(args: DriveExportArgs) =>
+                runProvision(() => driveExport(args), {
+                  title: "Export drive",
                   driveDir: args.driveDir,
                   view: "settings",
                 })

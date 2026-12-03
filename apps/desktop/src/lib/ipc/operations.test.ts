@@ -16,6 +16,7 @@ import {
   diagnosticsLevel,
   diagnosticsSet,
   diagnosticsSocketResolution,
+  driveExport,
   finderIntegration,
   provisionDelete,
   driveCredentialReference,
@@ -331,6 +332,37 @@ test("provisioning wrappers send one args object per command", async () => {
           credentialBackend: "os-store",
           credentialAccount: "wyrd-drive-alpha",
           acknowledged: true,
+        },
+      },
+    },
+  ]);
+});
+
+test("drive export sends the drive, destination, and credential reference", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    return {
+      result: { result: "completed", detail: "ready" },
+      observed: { status: "nofile", drives: [], skipped: [] },
+    };
+  });
+  const exported = await driveExport({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+    out: "/tmp/plain-tree",
+  });
+  expect(exported.result.result).toBe("completed");
+  expect(seen).toEqual([
+    {
+      cmd: "drive_export",
+      args: {
+        args: {
+          driveDir: "/drives/alpha",
+          credentialBackend: "os-store",
+          credentialAccount: "wyrd-drive-alpha",
+          out: "/tmp/plain-tree",
         },
       },
     },

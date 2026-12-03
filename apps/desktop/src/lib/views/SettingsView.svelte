@@ -41,8 +41,8 @@ after the choice and resumes it on a refusal. -->
   import type { Stamped } from "$lib/state/presentation.svelte.js";
   import type { IpcResult } from "$lib/ipc/types.js";
   import type { CredentialReference, Diagnostics, DiagnosticsExport, DriveSettingsState, EnablementState, FinderIntegration, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SocketResolution, SparseUpdateArgs, WireDiagnosticLevel, WireSoleOwnerState } from "$lib/ipc/results.js";
-  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionMemberReadArgs, ProvisionReissueArgs, ProvisionRemoveArgs, ProvisionRotateArgs, ProvisionSetOwnerArgs, MemberReadView, PairingExportArgs } from "$lib/ipc/operations.js";
-  import { buildDeleteArgs, buildInviteArgs, buildLeaveArgs, buildMemberReadArgs, buildPairingExportArgs, buildReissueArgs, buildRemoveArgs, buildRotateArgs, buildSetOwnerArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
+  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionMemberReadArgs, ProvisionReissueArgs, ProvisionRemoveArgs, ProvisionRotateArgs, ProvisionSetOwnerArgs, DriveExportArgs, MemberReadView, PairingExportArgs } from "$lib/ipc/operations.js";
+  import { buildDeleteArgs, buildDriveExportArgs, buildInviteArgs, buildLeaveArgs, buildMemberReadArgs, buildPairingExportArgs, buildReissueArgs, buildRemoveArgs, buildRotateArgs, buildSetOwnerArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
   import {
     credentialModeFor,
     describeProvisionResult,
@@ -60,6 +60,7 @@ after the choice and resumes it on a refusal. -->
     keepsDraftAfterVerdict,
     toggleCleared,
   } from "./settings-draft.js";
+  import { pickExistingDirectory } from "$lib/ipc/files.js";
   import ObservedNote from "./ObservedNote.svelte";
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -107,6 +108,12 @@ after the choice and resumes it on a refusal. -->
     onReissue: (args: ProvisionReissueArgs) => Promise<ProvisionReport | null>;
     /** Write this device's public pairing material — the Share card's export form. Same report contract. */
     onPairingExport: (args: PairingExportArgs) => Promise<ProvisionReport | null>;
+    /**
+     * Materialize this drive's namespace to a plain tree — the
+     * Export card's form. The output needs no wyrd software to
+     * read afterward. Same report contract; reports render inline.
+     */
+    onDriveExport: (args: DriveExportArgs) => Promise<ProvisionReport | null>;
     /**
      * Remove one device from the membership — the Members card's
      * remove form. `acknowledged` is true only where the person
@@ -175,7 +182,7 @@ after the choice and resumes it on a refusal. -->
     onExport: () => Promise<DiagnosticsExport>;
   }
 
-  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onRemove, onRotate, onSetOwner, onMemberRead, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
+  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onDriveExport, onRemove, onRotate, onSetOwner, onMemberRead, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
 
   const restartKind = $derived(restartKindFor(session));
 
@@ -424,7 +431,13 @@ after the choice and resumes it on a refusal. -->
   let setOwnerAck = $state(false);
   let confirmSetOwner = $state(false);
 
-  const busy = $derived(pending || removalWorking || shareWorking || memberWorking || saving || restarting || toggling);
+  // Export-card state joins the same per-drive busy discipline.
+  let exportOut = $state("");
+  let exportWorking = $state(false);
+  let exportError = $state<string | null>(null);
+  let exportReport = $state<ProvisionReport | null>(null);
+
+  const busy = $derived(pending || removalWorking || shareWorking || memberWorking || exportWorking || saving || restarting || toggling);
 
   async function toggleEnablement(enable: boolean): Promise<void> {
     if (onToggleEnablement === undefined) return;
@@ -565,6 +578,38 @@ after the choice and resumes it on a refusal. -->
     isPairingHex(reissueDevice.trim()) && reissueOut.trim() !== "",
   );
   const pairingValid = $derived(pairingOut.trim() !== "");
+
+  // One export surface: a destination plus the same credential
+  // reference the sharing forms use. The destination must not
+  // exist or must be empty — a populated tree refuses before any
+  // process spawns, so no run ever merges into another tree. The
+  // native directory picker claims an existing empty folder where
+  // the dialog capability answers; manual entry stays the
+  // fallback for a fresh path. Reports render inline with their
+  // exit line; only the post-run observation decides what changed.
+  const exportValid = $derived(exportOut.trim() !== "");
+
+  async function browseExportDestination(): Promise<void> {
+    const picked = await pickExistingDirectory("Export destination");
+    if (picked !== null) exportOut = picked;
+  }
+
+  async function exportDrive(): Promise<void> {
+    if (!credentialsReady || exportWorking) return;
+    if (exportOut.trim() === "") return;
+    exportWorking = true;
+    exportError = null;
+    exportReport = null;
+    try {
+      exportReport = await onDriveExport(
+        buildDriveExportArgs({ ...shareCredentialInput(), out: exportOut.trim() }),
+      );
+    } catch (failure: unknown) {
+      exportError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      exportWorking = false;
+    }
+  }
 
   // One members surface: a read-only roster readout plus the three
   // owner-gated mutations the desktop forwards (remove, rotate,
@@ -1290,6 +1335,82 @@ after the choice and resumes it on a refusal. -->
       <Alert.Root variant="destructive">
         <p>{memberError}</p>
       </Alert.Root>
+    {/if}
+  </Card.Content>
+</Card.Root>
+
+<Card.Root class="mt-6">
+  <Card.Header>
+    <Card.Title class="flex items-center gap-1.5">
+      Export this drive
+      <InfoHint label="About drive export">
+        <p>
+          Materialize the drive's namespace to a plain directory tree — files, directories,
+          symlinks, and the executable bit — that needs no wyrd software to read afterward.
+          Remote-only content fails the export closed instead of fetching.
+        </p>
+      </InfoHint>
+    </Card.Title>
+    <Card.Description>
+      Write a plain copy of this drive's files outside the app. Long-running: quitting waits
+      for it like every other drive operation.
+    </Card.Description>
+  </Card.Header>
+  <Card.Content class="flex flex-col gap-4">
+    <section aria-label="Drive export destination">
+      <Field.FieldGroup class="mt-3">
+        <Field.Field>
+          <Field.Label for="export-out">Destination</Field.Label>
+          <div class="flex items-center gap-2">
+            <Input
+              id="export-out"
+              class="font-mono"
+              autocomplete="off"
+              spellcheck={false}
+              disabled={busy}
+              placeholder="/path/to/plain-tree"
+              bind:value={exportOut}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onclick={() => void browseExportDestination()}
+            >
+              Browse…
+            </Button>
+          </div>
+          <Field.Description>
+            A new folder, or an existing empty one — a populated destination refuses rather
+            than merging. Opening the drive's store briefly restarts the session.
+          </Field.Description>
+        </Field.Field>
+      </Field.FieldGroup>
+      <Button
+        size="sm"
+        class="mt-3"
+        disabled={busy || !credentialsReady || !exportValid}
+        onclick={() => void exportDrive()}
+      >
+        {#if exportWorking}
+          <Spinner data-icon="inline-start" />
+          Exporting…
+        {:else}
+          Export drive
+        {/if}
+      </Button>
+    </section>
+    {#if exportError !== null}
+      <Alert.Root variant="destructive">
+        <p>{exportError}</p>
+      </Alert.Root>
+    {/if}
+    {#if exportReport !== null}
+      <div class="rounded-xl border border-border bg-card px-4 py-3 text-sm leading-relaxed">
+        <p>{describeProvisionResult(exportReport)}</p>
+        <p class="mt-1 text-muted-foreground">{observedRegistrySummary(exportReport)}</p>
+        <p class="mt-1 text-muted-foreground">{membershipSummary(exportReport)}</p>
+      </div>
     {/if}
   </Card.Content>
 </Card.Root>

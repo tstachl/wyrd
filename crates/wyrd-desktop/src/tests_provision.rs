@@ -2206,3 +2206,116 @@ fn run_remove_resolves_unknown_past_the_timeout() {
     );
     std::fs::remove_dir_all(&dir).unwrap_or(());
 }
+
+/// Export renders `export <drive> <out>` with the credential flags
+/// after the positionals — one structured element per argument,
+/// never shell-constructed. Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`Command::Export`).
+#[test]
+fn drive_export_argv_orders_drive_out_and_credentials() {
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: PathBuf::from("/tmp/plain-tree"),
+    };
+    let argv = drive_export_argv(&request).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "export",
+            "/drives/alpha",
+            "/tmp/plain-tree",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+        ]
+    );
+}
+
+/// An absent destination is claimed; an existing empty directory is
+/// claimed (the native directory picker's shape); anything else
+/// refuses before any process spawns with the CLI's own wording.
+#[test]
+fn drive_export_argv_claims_absent_or_empty_and_refuses_populated() {
+    let dir = std::env::temp_dir().join("wyrd-export-claim-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Absent: claimed.
+    let absent = dir.join("fresh-tree");
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: absent.clone(),
+    };
+    assert!(drive_export_argv(&request).is_ok());
+
+    // Existing empty directory: claimed.
+    let empty = dir.join("empty-tree");
+    std::fs::create_dir_all(&empty).unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: empty.clone(),
+    };
+    assert!(drive_export_argv(&request).is_ok());
+
+    // Populated directory: refused with the CLI's wording.
+    let full = dir.join("full-tree");
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("mine.txt"), b"not yours").unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: full,
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("exists and is not empty"),
+        "refusal names the populated destination: {reason}"
+    );
+
+    // An existing file: refused, never merged into.
+    let file = dir.join("file-tree");
+    std::fs::write(&file, b"existing").unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: file,
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("exists and is not empty"),
+        "refusal names the existing file: {reason}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Seeds refuse beside export: export reads the provisioned
+/// credential, never bootstrap input — mirroring the CLI's
+/// one-backend-per-drive rule before any process spawns.
+#[test]
+fn drive_export_argv_refuses_seed_files() {
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: CredentialSource::OsStore {
+            account: "wyrd-drive-alpha".to_string(),
+            seed: Some(SeedFiles {
+                identity_file: PathBuf::from("/keys/identity"),
+                passphrase_file: PathBuf::from("/keys/passphrase"),
+            }),
+        },
+        out: PathBuf::from("/tmp/plain-tree-seed-refusal"),
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("bootstrap input only"),
+        "seeds refuse beside export: {reason}"
+    );
+}
