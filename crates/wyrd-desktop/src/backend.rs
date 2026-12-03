@@ -19,11 +19,12 @@
 //!   links the durable side, never serves presentation. If a future
 //!   contributor reaches for `wyrd-core`, `wyrd-sync`, `wyrd-view`, or
 //!   `wyrd-format` from this crate, the gate refuses.
-//! - `pause` and `resume` stay out of this surface until a UI
-//!   requirement names them. The three first views contain no
-//!   synchronization controls.
 //! - `submit` is the only mutation path: the single mutation queue,
-//!   never a second route.
+//!   never a second route. `pause` and `resume` are configuration,
+//!   not mutations: they flip the pass-loop switch and answer with
+//!   the switch as it reads back, like [`DesktopBackend::diagnostics_set`].
+//!   The S5 desktop surface names the UI requirement, so the switch
+//!   is forwarded; no other synchronization control exists here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -237,6 +238,21 @@ impl DesktopBackend {
     /// committed write — only the terminal answer says what happened.
     pub fn submit(&self, kind: WireMutationKind) -> Result<WireMutationOutcome, BackendError> {
         self.with_client(|client| client.submit(kind))
+    }
+
+    /// Defer network work and obligation discharge from the next pass.
+    /// Idempotent; answers with the switch as it reads back.
+    /// Configuration, never a mutation: it enters neither the
+    /// mutation queue nor the policy executor.
+    pub fn pause(&self) -> Result<bool, BackendError> {
+        self.with_client(|client| client.pause())
+    }
+
+    /// Return to an ordinary pass. Idempotent; answers with the
+    /// switch as it reads back. Configuration, like
+    /// [`DesktopBackend::pause`].
+    pub fn resume(&self) -> Result<bool, BackendError> {
+        self.with_client(|client| client.resume())
     }
 
     /// Set the application-wide diagnostics level on this owner and

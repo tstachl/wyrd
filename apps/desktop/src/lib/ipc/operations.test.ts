@@ -31,6 +31,7 @@ import {
   onboardingDefaults,
   onboardingNewPassphrase,
   onboardingVerify,
+  pauseDrive,
   policyEvict,
   policyPin,
   policyStatus,
@@ -40,6 +41,7 @@ import {
   provisionLeave,
   provisionReconfigure,
   reconnect,
+  resumeDrive,
   revealInFolder,
   submit,
 } from "./operations.js";
@@ -152,8 +154,21 @@ test("policy wrappers send the command name and path verbatim", async () => {
   ]);
 });
 
-test("listDrives sends no arguments and returns the state struct", async () => {
+test("pause and resume send the switch commands and return its reading", async () => {
   const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    return true;
+  });
+  expect(await pauseDrive("/drives/alpha")).toEqual({ ok: true, value: true });
+  expect(await resumeDrive("/drives/alpha")).toEqual({ ok: true, value: true });
+  expect(seen).toEqual([
+    { cmd: "pause", args: { driveDir: "/drives/alpha" } },
+    { cmd: "resume", args: { driveDir: "/drives/alpha" } },
+  ]);
+});
+
+test("listDrives sends no arguments and returns the state struct", async () => {  const seen: Array<{ cmd: string; args: unknown }> = [];
   mockIPC((cmd, args) => {
     seen.push({ cmd, args });
     return { status: "nofile", drives: [], skipped: [] };
