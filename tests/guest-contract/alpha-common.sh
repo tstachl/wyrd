@@ -261,8 +261,14 @@ start_bg() {
   local pid=$!
   echo "$pid" > "$pidfile"
   if command -v ps >/dev/null 2>&1; then
-    local comm
-    comm="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+    # Poll: exec is not instantaneous, so a single immediate `ps`
+    # can still see the forked `bash` on a loaded host.
+    local comm="" i
+    for ((i = 0; i < 25; i++)); do
+      comm="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
+      [[ "$comm" == "wyrd" ]] && break
+      sleep 0.2
+    done
     [[ "$comm" == "wyrd" ]] \
       || die "background $sub pid $pid is '$comm', want wyrd (must exec the binary)"
   fi
