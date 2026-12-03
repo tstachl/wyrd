@@ -37,3 +37,12 @@ test("a driveDir change discards every per-drive report and error", () => {
     expect(body).toContain(line);
   }
 });
+
+test("header Refresh never clears a report", () => {
+  const start = source.indexOf("{#snippet actions()}");
+  expect(start).toBeGreaterThan(-1);
+  const actions = source.slice(start, source.indexOf("{/snippet}", start));
+  expect(actions).toContain("onRefresh");
+  expect(actions).not.toContain("Report = null");
+  expect(actions).not.toContain("Error = null");
+});
