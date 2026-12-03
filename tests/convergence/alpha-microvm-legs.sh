@@ -971,6 +971,10 @@ leg_joinwrite_owner() {
   # `timeout` and the loop budget bounds the total.
   SAW_PEER=0
   jw_deadline=$((SECONDS + 240))
+  # One post-heal budget shared with the rendezvous below: the host
+  # waits 300s for the done signal, so lookup plus rendezvous must
+  # fit inside it with room left to stop.
+  jw_stop_deadline=$((SECONDS + 280))
   while (( SECONDS < jw_deadline )); do
     if timeout 10 python3 "$SCRIPT_DIR/owner-socket.py" lookup-file "$d" jw-b.txt; then
       SAW_PEER=1
@@ -983,7 +987,21 @@ leg_joinwrite_owner() {
   else
     echo "WARN: owner never saw the member's file after heal"
   fi
-  # Bounded stop with KILL escalation (stop_mount discipline):
+  # Rendezvous before stopping: the verdict demands bytes, and the
+  # lookup above proves structure only — stopping here strands the
+  # member's fetch (its source dies mid-window) and freezes the
+  # owner's own in-flight chunks, failing both offline exports. The
+  # owner stays up until the member signals it saw the owner's
+  # file, so both serves overlap while bodies land. Bounded by the
+  # shared post-heal deadline: a member that never saw the file
+  # still fails this leg (below) instead of hanging it, and the
+  # WARN names which side went missing.
+  if (( SECONDS < jw_stop_deadline )) && peer_wait $((jw_stop_deadline - SECONDS)) jw-n-saw-a; then
+    pass "member sighted the owner's file before the owner stopped"
+  else
+    echo "WARN: member never signalled it saw the owner's file"
+  fi
+  # Bounded stop with TERM/KILL escalation (stop_mount discipline):
   # TERM gets 15s, then KILL. A serve that needs KILL is logged
   # loudly but does not fail the leg — the keystore verdicts below
   # decide. Only a serve that survives KILL dies here, naming the
@@ -1042,12 +1060,18 @@ leg_joinwrite_member() {
   peer_wait 300 jw-healed \
     || die "host never healed the relay"
   conflict_assert_reachable "$relay"
-  # Same no-gate stop as the owner half: miss or hit, the serve
-  # comes down and the host reads the keystore either way. Attempts
-  # are wall-time bounded (see above): a wedged owner must fail the
-  # gate in minutes, never hang it.
+  # Stop after the overlap below: miss or hit, the serve comes
+  # down and the host reads the keystore either way — but on a hit
+  # the stop waits out the rendezvous first, so bodies land while
+  # both peers are still up. Attempts are wall-time bounded (see
+  # above): a wedged owner must fail the gate in minutes, never
+  # hang it.
   SAW_PEER=0
   jw_deadline=$((SECONDS + 240))
+  # One post-heal budget shared with the done-wait below: the host
+  # waits 300s for the done signal, so lookup plus overlap must fit
+  # inside it with room left to stop.
+  jw_stop_deadline=$((SECONDS + 280))
   while (( SECONDS < jw_deadline )); do
     if timeout 10 python3 "$SCRIPT_DIR/owner-socket.py" lookup-file "$d" jw-a.txt; then
       SAW_PEER=1
@@ -1057,6 +1081,19 @@ leg_joinwrite_member() {
   done
   if [[ "$SAW_PEER" == 1 ]]; then
     pass "member converged on the owner's write after heal"
+    # Sighted: hold the serve up until the owner stops (it signals
+    # done only after its own stop), so the owner's in-flight chunk
+    # fetch and this mount's last chunk fetches share a live peer
+    # instead of racing the owner's shutdown. The sighting signal
+    # below is what releases the owner to stop; this wait only
+    # extends this side's overlap. Bounded by the shared post-heal
+    # deadline either way.
+    peer_signal jw-n-saw-a
+    if (( SECONDS < jw_stop_deadline )) && peer_wait $((jw_stop_deadline - SECONDS)) jw-o-done; then
+      pass "owner confirmed its stop after the member sighted it"
+    else
+      echo "WARN: owner never confirmed its stop"
+    fi
   else
     echo "WARN: member never saw the owner's file after heal"
   fi
