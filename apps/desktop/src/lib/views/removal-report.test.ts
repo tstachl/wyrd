@@ -1,8 +1,9 @@
-// The per-drive reports never outlive their drive
+// The four provisioning reports never outlive their drive
 // (`SettingsView.svelte`). A refusal stays visible until the next
 // attempt, navigation, or drive switch — but a new attempt starts
-// clean and a drive switch discards every report the previous drive
-// left behind.
+// clean and a drive switch discards the four pairs the previous drive
+// left behind. Save/restart/toggle reports and form drafts are
+// intentionally out of scope.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
@@ -20,7 +21,7 @@ test("remove() starts clean, matching the share/member pattern", () => {
   expect(body).toContain("removalReport = null;");
 });
 
-test("a driveDir change discards every per-drive report and error", () => {
+test("a driveDir change discards the four provisioning report/error pairs", () => {
   const anchor = source.indexOf("let lastDriveDir: string | null = $state(null);");
   expect(anchor).toBeGreaterThan(-1);
   const body = source.slice(anchor, source.indexOf("const busy = $derived"));
