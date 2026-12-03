@@ -188,8 +188,8 @@ setup() {
     || return 1
   # Forensic reads run before the leg verdicts: done fired only
   # after each serve stopped, so the lock is free and the readers
-  # author nothing. A red leg still leaves diverged reports and
-  # head counts here instead of a bare timeout.
+  # author nothing. A red leg still leaves diverged reports, head
+  # counts, and store exports here instead of a bare timeout.
   run guest_wyrd peer-o snapshot --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
     "$JOD" diverged
   printf '%s\n' "$output" >"$RUN/logs/diverged-jw-o.out"
@@ -202,6 +202,21 @@ setup() {
   run guest_wyrd peer-n snapshot --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
     "$JND" heads
   printf '%s\n' "$output" >"$RUN/logs/heads-jw-n.out"
+  # Store truth beside the head truth: `snapshot` reports heads,
+  # only the offline export proves the bodies arrived — remote-only
+  # content reads healthy everywhere else and fails here. Recorded,
+  # not asserted: the export exit is left in its .out file, and
+  # promotion to a gate waits for green history on this surface.
+  run guest_wyrd peer-o export --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
+    "$JOD" "$GUEST_RUN/export-jw-o"
+  printf '%s\n' "$output" >"$RUN/logs/export-jw-o.out"
+  run on_o "find $GUEST_RUN/export-jw-o -type f | sort"
+  printf '%s\n' "$output" >"$RUN/logs/export-jw-o-files.out"
+  run guest_wyrd peer-n export --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" "$GUEST_RUN/export-jw-n"
+  printf '%s\n' "$output" >"$RUN/logs/export-jw-n.out"
+  run on_n "find $GUEST_RUN/export-jw-n -type f | sort"
+  printf '%s\n' "$output" >"$RUN/logs/export-jw-n-files.out"
   wait "$LEG_N" || { echo "join-write member leg failed (see logs/leg-joinwrite-member.out)"; return 1; }
   wait "$LEG_O" || { echo "join-write owner leg failed (see logs/leg-joinwrite-owner.out)"; return 1; }
   grep -q "divergence: diverged (2 eligible heads)" "$RUN/logs/diverged-jw-o.out" \
