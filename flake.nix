@@ -193,9 +193,9 @@
             # node_modules and fail at vite with a missing binding.
             outputHash =
               if stdenv.hostPlatform.isAarch64 then
-                "sha256-SDFvzfq9AhP9AsoyynmpXOU+IyRiBkizDJhjrdP/naE="
+                "sha256-KVGCEM/dL7kn81a9sD4zBYGplub1fTtmwlPER53Hx2w="
               else
-                "sha256-7Edu+ilklMAqlRwEoPav6/ee82kvWRZ26DMGBtlPBGM=";
+                "sha256-1fOW1mL5vlqmSgb2odlo7SlMzownh8aQYO0G0WVAz6s=";
           };
           frontendDist = stdenv.mkDerivation {
             name = "wyrd-desktop-frontend-${version}";
