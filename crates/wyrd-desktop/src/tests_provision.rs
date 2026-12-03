@@ -2100,3 +2100,55 @@ fn member_read_argv_renders_the_view_as_the_verb() {
         );
     }
 }
+
+/// Per-path refusal pins for `member remove` through a fake CLI:
+/// a last-owner refusal (exit 2) is an expected failure with the
+/// terminal text carried opaquely; a non-member refusal (exit 0,
+/// authors nothing) completes the same way a non-owner leave
+/// does — the re-observed membership decides, never the text.
+#[test]
+fn run_remove_distinguishes_terminal_from_empty_refusals() {
+    let dir = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-terminal",
+        std::process::id()
+    ));
+    let request = RemoveRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        acknowledged: false,
+    };
+    // Last-owner refusal: exit 2, terminal text opaque in detail.
+    let cli = fake_cli(
+        "remove-terminal",
+        "Removing the sole owner is valid but terminal",
+        2,
+    );
+    match run_remove(&cli, &request, Duration::from_secs(30)).result {
+        ProvisionResult::ExpectedFailure { detail } => {
+            assert!(
+                detail.contains("sole owner is valid but terminal"),
+                "terminal text rides opaquely: {detail}"
+            );
+        }
+        other => panic!("exit 2 refuses expectedly: {other:?}"),
+    }
+    // Non-member refusal: exit 0, authors nothing — completed, and
+    // the membership re-observation proves the roster unchanged.
+    let dir_empty = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-empty",
+        std::process::id()
+    ));
+    let cli = fake_cli("remove-empty", "only an owner can remove a device", 0);
+    match run_remove(&cli, &request, Duration::from_secs(30)).result {
+        ProvisionResult::Completed { detail } => {
+            assert!(
+                detail.contains("only an owner can remove"),
+                "empty refusal reads completed: {detail}"
+            );
+        }
+        other => panic!("exit 0 completes even refusing: {other:?}"),
+    }
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+    std::fs::remove_dir_all(&dir_empty).unwrap_or(());
+}
