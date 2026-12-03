@@ -394,10 +394,14 @@ quenches repeats; a newer statement re-arms one more resend),
 bounded by the
 publish budget, and only on statements (a converged recipient's
 statement evidences the heads, so nothing re-opens, and a silent
-recipient triggers no resend); and the synthesized queue is not
+recipient triggers no resend through this path); and the synthesized queue is not
 re-gated against current membership — the seal is under the
 epoch's control key the recipient already holds, so it learns
 nothing it could not decrypt, exactly like the outbox it joins.
+Provisional acceptance extends the announcement half further:
+delivered-but-unevidenced pairs additionally retain backoff-bounded
+retry eligibility without any statement (see "Provisional relay
+acceptance and bounded retry" below).
 
 Surfaced as 21d: `sync status` carries a `reconciliation` row —
 statements received plus transitions, capabilities, and
@@ -511,6 +515,75 @@ unbounded refusal-retry position (`sync-and-peers.md:87-91`)
 consequently narrows to its backoff half — "retries until evidence
 arrives" — and the peer-repair loop consumes this contract's
 vocabulary to distinguish "unavailable" from "never received".
+
+### Serving endpoint identity (normative)
+
+The serving endpoint's transport identity is stable per drive across
+owner restarts. It names a dialable endpoint, not a participant: it is
+distinct from device identity (the Nostr key, `trust.md`), and rotation
+of one never touches the other.
+
+- `wyrd-sync` owns the endpoint secret: generation at first serving
+  bind, persistence per drive, recovery on loss. No other layer mints
+  transport identity.
+- A missing or corrupt secret is an identity discontinuity, not
+  transparent recovery: the engine generates one new secret, logs the
+  rotation without key material, and accepts the resulting route churn.
+  It never mints silently per start.
+- Stability extends linkability: relays and peers can correlate
+  endpoint presence across restarts. Peers already learn the identity
+  from announcements; relay-visible correlation stays within the
+  accepted best-effort routing-metadata exposure (`trust.md`, T16).
+  This is stated so the trade-off is explicit, not hidden.
+
+### Route-change detection (normative)
+
+Redelivery eligibility compares the recorded route against the live
+route with relay-set semantics:
+
+| Change | Re-announce | Reason |
+|---|---|---|
+| Node id differs | Yes | Endpoint identity changed |
+| Relay set differs (member added or removed) | Yes | Reachability may depend on the new set; peers may hold a dead relay |
+| Relay order differs | No | No routing change |
+| Direct addresses differ (IP or port) | No | Discovery owns direct-address reachability |
+
+Relay identity is parsed-value equality over the relay URL set: two
+spellings of the same URL (letter case, trailing slash, default port)
+are one relay, because comparison runs on the parsed `RelayUrl` value,
+not the byte string. Comparison is order-insensitive over the set.
+
+The boundary is explicit: relay reachability is
+announcement-dependent; direct-address reachability is
+discovery-dependent. Discovery is not assumed to recover a changed
+relay set.
+
+### Provisional relay acceptance and bounded retry (normative)
+
+Relay acceptance is provisional. The send loop distinguishes three
+states per (snapshot, recipient) pair:
+
+| State | Meaning |
+|---|---|
+| Pending | Never relay-accepted; always send-eligible |
+| Relay-accepted | A relay took the envelope; retry-eligible under backoff, never terminated by acceptance alone |
+| Peer-evidenced | Recipient state subsumes the announcement under the DG-3 retire predicates; retry ends, retirement commits |
+
+Delivered-but-unevidenced pairs stay retry-eligible under
+process-scoped exponential backoff with a cap. The backoff constants
+are implementation detail, not normative; the bounded-exponential
+shape is normative. Backoff state is volatile: a restart resets it and
+permits an immediate retry — a redundant resend is harmless under seal
+idempotence, a missed one can strand a peer.
+
+Retry ends only on evidence that subsumes the tracked announcement:
+delivery evidence (the announcement reached the recipient) or
+reconciliation evidence (the recipient progressed beyond the gap).
+Either resolves the retry obligation, and retirement still commits
+only under the DG-3 retire predicates — this section adds no second,
+weaker retirement path. Reconciliation re-arming keeps its existing
+quenching (per-pair per-latest-digest marker), so repeated statements
+cannot bypass backoff into a resend storm.
 
 ## Peer-state reports (advisory)
 
