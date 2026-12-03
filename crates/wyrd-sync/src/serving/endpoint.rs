@@ -88,8 +88,9 @@ impl ServingEndpoint {
             .worker_threads(2)
             .enable_all()
             .build()?;
+        let secret = super::identity::load_or_generate(drive_dir)?;
         let endpoint = runtime
-            .block_on(builder.bind())
+            .block_on(builder.secret_key(secret).bind())
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         let store = runtime
             .block_on(FsStore::load(&serve_dir))
@@ -165,6 +166,11 @@ impl ServingEndpoint {
     /// The endpoint's current connectable address: node id, direct ip
     /// addresses, and relay url. This is what an announcement's
     /// `node_addr` encodes; call [`flush`](Self::flush) first.
+    ///
+    /// The node id is stable per drive across restarts: the secret
+    /// persists in the drive directory (see `super::identity`), so a
+    /// restart re-binds the same transport identity and previously
+    /// announced routes stay dialable.
     pub fn addr(&self) -> EndpointAddr {
         self.endpoint.addr()
     }
@@ -172,6 +178,17 @@ impl ServingEndpoint {
     /// The endpoint's route as canonical announcement bytes.
     pub fn node_addr_bytes(&self) -> Vec<u8> {
         encode_node_addr(&self.addr())
+    }
+
+    /// A live-route reader for the publish pass: the endpoint's
+    /// current address re-encoded per call, so a relay flap mid-run
+    /// surfaces as a route change instead of silently aging the
+    /// bytes the composer installed at startup. The reader holds a
+    /// cheap endpoint clone; dropping it never disturbs the serving
+    /// endpoint's lifecycle.
+    pub fn route_provider(&self) -> std::sync::Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync> {
+        let endpoint = self.endpoint.clone();
+        std::sync::Arc::new(move || Some(encode_node_addr(&endpoint.addr())))
     }
 
     /// A cloneable readiness handle for the live loop's serving
