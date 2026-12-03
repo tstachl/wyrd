@@ -2206,3 +2206,261 @@ fn run_remove_resolves_unknown_past_the_timeout() {
     );
     std::fs::remove_dir_all(&dir).unwrap_or(());
 }
+
+/// Export renders `export <drive> <out>` with the credential flags
+/// after the positionals — one structured element per argument,
+/// never shell-constructed. Mirrors `crates/wyrd-cli/src/args.rs`
+/// (`Command::Export`). The destination rides a pid-suffixed
+/// scratch path that is never created, so no unrelated run can
+/// make the claim under test pass or fail.
+#[test]
+fn drive_export_argv_orders_drive_out_and_credentials() {
+    let out = std::env::temp_dir().join(format!(
+        "wyrd-export-order-{}-plain-tree",
+        std::process::id()
+    ));
+    assert!(
+        !out.exists(),
+        "the probe path must not exist: {}",
+        out.display()
+    );
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: out.clone(),
+    };
+    let argv = drive_export_argv(&request).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "export",
+            "/drives/alpha",
+            &out.display().to_string(),
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+        ]
+    );
+}
+
+/// An absent destination is claimed; an existing empty directory is
+/// claimed (the native directory picker's shape); anything else
+/// refuses before any process spawns with the CLI's own wording.
+/// The scratch container is pid-suffixed, so parallel runs never
+/// share state.
+#[test]
+fn drive_export_argv_claims_absent_or_empty_and_refuses_populated() {
+    let dir = std::env::temp_dir().join(format!("wyrd-export-claim-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Absent: claimed.
+    let absent = dir.join("fresh-tree");
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: absent.clone(),
+    };
+    assert!(drive_export_argv(&request).is_ok());
+
+    // Existing empty directory: claimed.
+    let empty = dir.join("empty-tree");
+    std::fs::create_dir_all(&empty).unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: empty.clone(),
+    };
+    assert!(drive_export_argv(&request).is_ok());
+
+    // Populated directory: refused with the CLI's wording.
+    let full = dir.join("full-tree");
+    std::fs::create_dir_all(&full).unwrap();
+    std::fs::write(full.join("mine.txt"), b"not yours").unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: full,
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("exists and is not empty"),
+        "refusal names the populated destination: {reason}"
+    );
+
+    // An existing file: refused, never merged into.
+    let file = dir.join("file-tree");
+    std::fs::write(&file, b"existing").unwrap();
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        out: file,
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("exists and is not empty"),
+        "refusal names the existing file: {reason}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Seeds refuse beside export: export reads the provisioned
+/// credential, never bootstrap input — mirroring the CLI's
+/// one-backend-per-drive rule before any process spawns.
+#[test]
+fn drive_export_argv_refuses_seed_files() {
+    let out = std::env::temp_dir().join(format!(
+        "wyrd-export-seed-refusal-{}-plain-tree",
+        std::process::id()
+    ));
+    assert!(
+        !out.exists(),
+        "the probe path must not exist: {}",
+        out.display()
+    );
+    let request = DriveExportRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: CredentialSource::OsStore {
+            account: "wyrd-drive-alpha".to_string(),
+            seed: Some(SeedFiles {
+                identity_file: PathBuf::from("/keys/identity"),
+                passphrase_file: PathBuf::from("/keys/passphrase"),
+            }),
+        },
+        out,
+    };
+    let reason = drive_export_argv(&request).unwrap_err();
+    assert!(
+        reason.contains("bootstrap input only"),
+        "seeds refuse beside export: {reason}"
+    );
+}
+
+/// End to end through a fake CLI binary: version check passes,
+/// the structured argv run exits 0, and the outcome completes with
+/// the opaque CLI text — the full `run_drive_export` path the IPC
+/// command drives, with no mock. What the text says is display
+/// detail; the code decides. The destination rides a pid-suffixed
+/// scratch path that is never created, so the claim under test
+/// cannot pass or fail on unrelated state.
+#[test]
+fn run_drive_export_completes_through_a_fake_cli() {
+    let cli = fake_cli(
+        "export-ready",
+        "exported 2 files, 1 dirs, 0 symlinks (0 conflicts, 11 bytes) to /tmp/plain-tree",
+        0,
+    );
+    let out =
+        std::env::temp_dir().join(format!("wyrd-export-run-{}-plain-tree", std::process::id()));
+    assert!(
+        !out.exists(),
+        "the probe path must not exist: {}",
+        out.display()
+    );
+    let outcome = run_drive_export(
+        &cli,
+        &DriveExportRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            out,
+        },
+        Duration::from_secs(30),
+    );
+    match &outcome.result {
+        ProvisionResult::Completed { detail } => {
+            assert!(detail.contains("exported 2 files"), "detail: {detail}")
+        }
+        other => panic!("fake exit 0 completes: {other:?}"),
+    }
+    assert_eq!(outcome.code, Some(0));
+    std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-export-ready",
+        std::process::id()
+    )))
+    .unwrap_or(());
+}
+
+/// A version-skewed CLI is a hard failure before the export argv
+/// runs: the body would report a tree, but the version gate
+/// refuses first — never a silent fallback.
+#[test]
+fn run_drive_export_refuses_a_version_skewed_cli() {
+    let dir = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-export-skew",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cli = dir.join("wyrd");
+    std::fs::write(
+        &cli,
+        "#!/bin/sh\nif [ \"$1\" = \"__build_info\" ]; then\necho \"update build: 9.9.9-mismatch\"\nexit 0\nfi\necho \"exported 2 files, 1 dirs, 0 symlinks (0 conflicts, 11 bytes) to /tmp/plain-tree\"\nexit 0\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let out = dir.join("plain-tree");
+    let outcome = run_drive_export(
+        &cli,
+        &DriveExportRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            out,
+        },
+        Duration::from_secs(30),
+    );
+    assert!(
+        matches!(outcome.result, ProvisionResult::VersionMismatch { .. }),
+        "skew refuses before the export argv runs: {:?}",
+        outcome.result
+    );
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+}
+
+/// A populated destination maps to `ExpectedFailure` through
+/// `run_drive_export`, with no exit code: the argv claim refuses
+/// before the export spawns, and the outcome carries the refusal
+/// as opaque detail for the inline report.
+#[test]
+fn run_drive_export_maps_a_populated_destination_to_expected_failure() {
+    let dir = std::env::temp_dir().join(format!("wyrd-export-run-refusal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("full-tree");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("mine.txt"), b"not yours").unwrap();
+    let cli = fake_cli("export-refusal", "exported 2 files", 0);
+    let outcome = run_drive_export(
+        &cli,
+        &DriveExportRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            out,
+        },
+        Duration::from_secs(30),
+    );
+    match &outcome.result {
+        ProvisionResult::ExpectedFailure { detail } => {
+            assert!(
+                detail.contains("exists and is not empty"),
+                "refusal names the populated destination: {detail}"
+            )
+        }
+        other => panic!("a populated destination refuses: {other:?}"),
+    }
+    assert_eq!(outcome.code, None);
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+    std::fs::remove_dir_all(std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-export-refusal",
+        std::process::id()
+    )))
+    .unwrap_or(());
+}

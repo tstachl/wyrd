@@ -9,6 +9,7 @@
 // Run: `bun run test` from `apps/desktop/`.
 
 import type {
+  DriveExportArgs,
   MemberReadView,
   PairingExportArgs,
   ProvisionCreateArgs,
@@ -282,6 +283,28 @@ export function buildPairingExportArgs(input: {
   passphraseFile: string | null;
   out: string;
 }): PairingExportArgs {
+  return {
+    ...sharingCredentials(input),
+    out: input.out,
+  };
+}
+
+/**
+ * One drive-export payload: only the credential reference and the
+ * destination directory. The destination must not exist or must be
+ * empty — a populated tree refuses before any process spawns, so
+ * no run ever merges into another tree. Store mode names only the
+ * derived account (the provisioned item, never seeds); file mode
+ * carries the verified pair.
+ */
+export function buildDriveExportArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+  out: string;
+}): DriveExportArgs {
   return {
     ...sharingCredentials(input),
     out: input.out,

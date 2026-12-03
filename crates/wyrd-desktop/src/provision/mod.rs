@@ -40,15 +40,15 @@ mod reobserve;
 mod unlock;
 
 pub use argv::{
-    bootstrap_argv, delete_argv, invite_argv, leave_argv, member_read_argv, pairing_export_argv,
-    reconfigure_argv, reissue_argv, remove_argv, rotate_argv, service_disable_argv,
-    service_enable_argv, service_start_argv, set_owner_argv, unlock_argv, CredentialSource,
-    SeedFiles,
+    bootstrap_argv, delete_argv, drive_export_argv, invite_argv, leave_argv, member_read_argv,
+    pairing_export_argv, reconfigure_argv, reissue_argv, remove_argv, rotate_argv,
+    service_disable_argv, service_enable_argv, service_start_argv, set_owner_argv, unlock_argv,
+    CredentialSource, SeedFiles,
 };
 pub use lifecycle::{
-    run_bootstrap, run_delete, run_invite, run_leave, run_member_read, run_pairing_export,
-    run_reconfigure, run_reissue, run_remove, run_rotate, run_service_disable, run_service_enable,
-    run_service_start, run_set_owner,
+    run_bootstrap, run_delete, run_drive_export, run_invite, run_leave, run_member_read,
+    run_pairing_export, run_reconfigure, run_reissue, run_remove, run_rotate, run_service_disable,
+    run_service_enable, run_service_start, run_set_owner,
 };
 pub use process::{
     bundled_cli_path, check_cli_version, desktop_build_version, parse_build_info, resolve_cli_bin,
@@ -285,6 +285,30 @@ pub struct PairingExportRequest {
     /// Where to write the pairing material. An existing file is
     /// refused before any process spawns: the CLI itself would
     /// overwrite it silently, so the adapter refuses first.
+    pub out: PathBuf,
+}
+
+/// Materialize the drive's namespace to a plain directory tree
+/// through the installed CLI (`export`). Offline by construction:
+/// no relays, no serving, no FUSE — the walk reads the local store
+/// only, so remote-only content fails the export closed instead of
+/// fetching. The output needs no wyrd software to read afterward.
+/// Like the member reads, export opens the keystore directly, so
+/// it rides the same session-stop discipline — a live owner
+/// otherwise refuses with the held-drive exit. Destination may not
+/// exist or must be empty: a populated tree refuses before any
+/// process spawns, mirroring the CLI's own populated-destination
+/// refusal, so no run ever merges into another tree.
+#[derive(Debug, Clone)]
+pub struct DriveExportRequest {
+    /// Directory holding the drive's keystore and object store.
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// Where to write the plain tree. Must not exist or must be
+    /// empty — a populated destination refuses before any process
+    /// spawns.
     pub out: PathBuf,
 }
 

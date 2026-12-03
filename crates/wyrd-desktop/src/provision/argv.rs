@@ -7,9 +7,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use super::{
-    DeleteRequest, InviteRequest, LeaveRequest, MemberReadRequest, MemberReadView,
-    PairingExportRequest, ProvisionRequest, ReconfigureRequest, ReissueRequest, RemoveRequest,
-    RotateRequest, ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest,
+    DeleteRequest, DriveExportRequest, InviteRequest, LeaveRequest, MemberReadRequest,
+    MemberReadView, PairingExportRequest, ProvisionRequest, ReconfigureRequest, ReissueRequest,
+    RemoveRequest, RotateRequest, ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest,
     SetOwnerRequest, UnlockRequest,
 };
 
@@ -541,5 +541,49 @@ pub fn member_read_argv(request: &MemberReadRequest) -> Result<Vec<OsString>, St
         }
         .into(),
     );
+    Ok(argv)
+}
+
+/// Claim an export destination before any process spawns. Mirrors
+/// the CLI's populated-destination refusal (`export_tree`): a path
+/// that does not exist is claimed; an existing empty directory is
+/// claimed (the native directory picker's shape); anything else — a
+/// file, or a directory holding entries — refuses with the CLI's
+/// own wording, so the frontend names the obstacle before the
+/// adapter ever spawns.
+fn claim_export_dest(out: &std::path::Path) -> Result<(), String> {
+    if !out.exists() {
+        return Ok(());
+    }
+    if out.is_dir() {
+        if let Ok(entries) = out.read_dir() {
+            let mut entries = entries;
+            if entries.next().is_none() {
+                return Ok(());
+            }
+        }
+    }
+    Err(format!(
+        "destination {} exists and is not empty",
+        out.display()
+    ))
+}
+
+/// Pure argv builder for `wyrd export <drive> <out> …`: every
+/// argument is a separate argv element, never shell-constructed.
+/// Mirrors `crates/wyrd-cli/src/args.rs` (`Command::Export`): the
+/// drive directory and the destination are positionals, in that
+/// order, with the credential flags after them (the flattened
+/// `Credentials` beside the positionals). Credentials ride as file
+/// paths or one store reference, never contents. Seeds refuse:
+/// export reads the provisioned credential, never bootstrap input.
+pub fn drive_export_argv(request: &DriveExportRequest) -> Result<Vec<OsString>, String> {
+    claim_export_dest(&request.out)?;
+    let mut argv: Vec<OsString> = vec![
+        "export".into(),
+        request.drive_dir.as_os_str().to_owned(),
+        request.out.as_os_str().to_owned(),
+    ];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
     Ok(argv)
 }
