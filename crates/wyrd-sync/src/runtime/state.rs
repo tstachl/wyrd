@@ -77,6 +77,14 @@ pub struct RuntimeState {
     /// unknown routes always count as changed. Transitions and
     /// capabilities carry no route and have no entry here.
     pub(super) announcement_delivered_route: BTreeMap<(SnapshotId, DeviceId), [u8; 32]>,
+    /// Relay sets discharged announcements were sent against, by
+    /// obligation pair: the relay half of the route record above. A
+    /// pair re-opens when the live relay set differs from this
+    /// record, even with the endpoint unchanged. Last write wins on
+    /// replay; absent for route-less sends (empty-set semantics)
+    /// and pre-record chains — unknown relay sets always count as
+    /// changed, like unknown routes.
+    pub(super) announcement_delivered_relays: BTreeMap<(SnapshotId, DeviceId), Vec<u8>>,
     /// Announcement obligations retired by reconciliation: the triple
     /// names what the runtime needs (the pair) plus the audit trail
     /// (which statement proved it). Pending derives as queued minus
@@ -195,6 +203,7 @@ impl RuntimeState {
             announcement_route_sealed: BTreeMap::new(),
             announcement_delivered: BTreeSet::new(),
             announcement_delivered_route: BTreeMap::new(),
+            announcement_delivered_relays: BTreeMap::new(),
             announcement_reconciled: BTreeSet::new(),
             announcement_reconciled_pairs: BTreeSet::new(),
             announcement_retransmitted: BTreeSet::new(),

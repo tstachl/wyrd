@@ -442,6 +442,17 @@ pub enum Fact {
     /// peer on a dead route. Transitions and capabilities carry no
     /// route and keep plain delivered markers.
     AnnouncementDeliveredRoute(SnapshotId, DeviceId, [u8; 32]),
+    /// The relay set one discharged announcement was sent against:
+    /// canonical relay-set bytes (sorted normalized relay URLs, see
+    /// `transport::relay_set_bytes`) decoded from the same `node_addr`
+    /// route as the endpoint record above, committed in the same
+    /// batch so the three markers can never diverge across a crash.
+    /// A discharged pair re-opens when the live relay set differs
+    /// from this record — direct-address changes never qualify. Absent
+    /// for route-less sends (empty set semantics) and for chains
+    /// written before this record existed — unknown relay sets always
+    /// count as changed, like unknown routes.
+    AnnouncementDeliveredRelays(SnapshotId, DeviceId, Vec<u8>),
     /// A transition-delivery obligation: this transition must still be
     /// sent to this recipient. Committed atomically with the admitting
     /// (or any authored) transition, so a crash before the first send

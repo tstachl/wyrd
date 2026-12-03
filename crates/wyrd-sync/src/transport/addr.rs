@@ -156,6 +156,29 @@ pub fn endpoint_id(route: &[u8]) -> Option<[u8; 32]> {
     })
 }
 
+/// The relay set carried by route bytes, in canonical comparison
+/// form: sorted normalized relay strings, length-prefixed. Relay
+/// reachability is announcement-dependent (direct addresses are
+/// discovery's job), so a relay-set change re-opens redelivery even
+/// when the endpoint id is unchanged. `None` for missing or
+/// undecodable routes; unknown relay sets always count as changed.
+/// Relay identity is parsed-value equality: the strings below are
+/// the `RelayUrl` canonical rendering, so letter case, trailing
+/// slashes, and default ports can never churn a comparison.
+pub fn relay_set_bytes(route: &[u8]) -> Option<Vec<u8>> {
+    let address = decode_node_addr(route).ok()?;
+    let mut relays: Vec<String> = address.relay_urls().map(|url| url.to_string()).collect();
+    relays.sort();
+    relays.dedup();
+    let mut out = Vec::new();
+    out.extend_from_slice(&(relays.len() as u32).to_le_bytes());
+    for relay in &relays {
+        out.extend_from_slice(&(relay.len() as u32).to_le_bytes());
+        out.extend_from_slice(relay.as_bytes());
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +212,67 @@ mod tests {
         assert_eq!(
             decode_node_addr(&encode_node_addr(&address)).unwrap(),
             address
+        );
+    }
+
+    fn relayed(id_byte: u8, relay: &str, ip: &str) -> Vec<u8> {
+        encode_node_addr(
+            &EndpointAddr::new(key(id_byte))
+                .with_relay_url(RelayUrl::from_str(relay).unwrap())
+                .with_ip_addr(ip.parse().unwrap()),
+        )
+    }
+
+    #[test]
+    fn relay_set_comparison_ignores_order_and_direct_addresses() {
+        let a = relayed(0x5A, "https://relay.example", "127.0.0.1:4242");
+        let reordered = {
+            let addr = EndpointAddr::new(key(0x5A))
+                .with_ip_addr("[::1]:9999".parse().unwrap())
+                .with_relay_url(RelayUrl::from_str("https://relay.example").unwrap());
+            encode_node_addr(&addr)
+        };
+        assert_eq!(
+            relay_set_bytes(&a),
+            relay_set_bytes(&reordered),
+            "order and direct addresses never churn the relay set"
+        );
+    }
+
+    #[test]
+    fn relay_set_comparison_collapses_url_spellings() {
+        let canonical = relayed(0x5A, "https://relay.example", "127.0.0.1:4242");
+        let spelled = relayed(0x5A, "https://RELAY.example/", "127.0.0.1:4242");
+        assert_eq!(
+            relay_set_bytes(&canonical),
+            relay_set_bytes(&spelled),
+            "one relay spelled twice is one relay"
+        );
+    }
+
+    #[test]
+    fn relay_set_comparison_fires_on_membership_change() {
+        let one = relayed(0x5A, "https://relay-a.example", "127.0.0.1:4242");
+        let two = {
+            let addr = EndpointAddr::new(key(0x5A))
+                .with_relay_url(RelayUrl::from_str("https://relay-a.example").unwrap())
+                .with_relay_url(RelayUrl::from_str("https://relay-b.example").unwrap());
+            encode_node_addr(&addr)
+        };
+        let other = relayed(0x5A, "https://relay-b.example", "127.0.0.1:4242");
+        assert_ne!(
+            relay_set_bytes(&one),
+            relay_set_bytes(&two),
+            "an added relay re-opens redelivery"
+        );
+        assert_ne!(
+            relay_set_bytes(&one),
+            relay_set_bytes(&other),
+            "a swapped relay re-opens redelivery"
+        );
+        assert!(
+            relay_set_bytes(&[0xFF; 8]).is_none(),
+            "an undecodable route counts as changed, never as equal"
         );
     }
 

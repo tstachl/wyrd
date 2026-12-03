@@ -39,6 +39,7 @@ pub enum RuntimeFact {
     AnnouncementRouteSealed(SnapshotId, Vec<u8>, Vec<u8>),
     AnnouncementDelivered(SnapshotId, DeviceId),
     AnnouncementDeliveredRoute(SnapshotId, DeviceId, [u8; 32]),
+    AnnouncementDeliveredRelays(SnapshotId, DeviceId, Vec<u8>),
     TransitionQueued(TransitionId, DeviceId),
     TransitionSealed(TransitionId, Vec<u8>),
     TransitionDelivered(TransitionId, DeviceId),
@@ -91,6 +92,8 @@ pub struct LoadedFacts {
     pub announcement_delivered: Vec<(SnapshotId, DeviceId)>,
     /// Serving endpoints of discharged announcements, in commit order.
     pub announcement_delivered_route: Vec<(SnapshotId, DeviceId, [u8; 32])>,
+    /// Relay sets of discharged announcements, in commit order.
+    pub announcement_delivered_relays: Vec<(SnapshotId, DeviceId, Vec<u8>)>,
     /// Pending transition-delivery obligations, in commit order.
     pub transition_queued: Vec<(TransitionId, DeviceId)>,
     /// Sealed transition bytes per recipient set, in commit order.
@@ -234,6 +237,14 @@ impl LoadedFacts {
                 self.runtime_facts
                     .push(RuntimeFact::AnnouncementDeliveredRoute(
                         snapshot, recipient, endpoint,
+                    ));
+            }
+            DecodedFact::AnnouncementDeliveredRelays(snapshot, recipient, relays) => {
+                self.announcement_delivered_relays
+                    .push((snapshot, recipient, relays.clone()));
+                self.runtime_facts
+                    .push(RuntimeFact::AnnouncementDeliveredRelays(
+                        snapshot, recipient, relays,
                     ));
             }
             DecodedFact::TransitionQueued(id, recipient) => {
@@ -462,6 +473,9 @@ pub(super) fn rebuild_facts(
             }
             RuntimeFact::AnnouncementDeliveredRoute(snapshot, recipient, endpoint) => {
                 runtime.record_announcement_delivered_route(snapshot, recipient, endpoint);
+            }
+            RuntimeFact::AnnouncementDeliveredRelays(snapshot, recipient, relays) => {
+                runtime.record_announcement_delivered_relays(snapshot, recipient, relays);
             }
             RuntimeFact::TransitionQueued(id, recipient) => {
                 runtime.record_transition_queued(id, recipient);

@@ -956,6 +956,17 @@ pub struct Engine {
     /// name identities the warn line must not carry (trust.md
     /// OD-17-6).
     pub(super) refusal_warned: HashSet<(&'static str, String, DeviceId)>,
+    /// Publish-drain counter and delivered-announcement retry pacing:
+    /// `announce_run` advances once per `announce_pending` drain; the
+    /// backoff map paces resends of relay-accepted-but-unevidenced
+    /// pairs in drain counts, not wall-clock — retries ride drain
+    /// opportunities, pause with the loop, and reset on restart
+    /// (volatile, never durable). The value per pair is (resends so
+    /// far, first-eligible drain). A restart clears the map,
+    /// permitting an immediate retry: a redundant resend is harmless
+    /// under seal idempotence, a missed one can strand a peer.
+    pub(super) announce_run: u64,
+    pub(super) announce_backoff: BTreeMap<(SnapshotId, DeviceId), (u32, u64)>,
     /// Test-only crash injection: the next durable commit stops after
     /// the named stage, simulating power loss (see
     /// `DurableStore::commit_until`). Production always runs to

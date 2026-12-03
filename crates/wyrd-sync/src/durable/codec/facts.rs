@@ -4,14 +4,15 @@
 
 use super::tags::{
     CAPABILITY_STORE_AAD, MAX_RECORDS_PER_COMMIT, TAG_ANNOUNCEMENT, TAG_ANNOUNCEMENT_DELIVERED,
-    TAG_ANNOUNCEMENT_DELIVERED_ROUTE, TAG_ANNOUNCEMENT_QUEUED, TAG_ANNOUNCEMENT_RECONCILED,
-    TAG_ANNOUNCEMENT_RETRANSMITTED, TAG_ANNOUNCEMENT_ROUTE_SEALED, TAG_ANNOUNCEMENT_SEALED,
-    TAG_BOOTSTRAP_PENDING, TAG_CAPABILITY, TAG_CAPABILITY_DELIVERED, TAG_CAPABILITY_QUEUED,
-    TAG_CAPABILITY_RECONCILED, TAG_CAPABILITY_SEALED, TAG_CAPABILITY_SEALED_REPLACED,
-    TAG_CARRY_DONE, TAG_CARRY_QUEUED, TAG_CONTROL_MESSAGE, TAG_LOCAL_OBJECT, TAG_MANIFEST,
-    TAG_MATERIALIZATION, TAG_OBJECT_REMOVED, TAG_RECONCILIATION_REQUEST, TAG_RECONCILIATION_VIEW,
-    TAG_SNAPSHOT_BODY, TAG_TRANSITION, TAG_TRANSITION_DELIVERED, TAG_TRANSITION_QUEUED,
-    TAG_TRANSITION_RECONCILED, TAG_TRANSITION_SEALED,
+    TAG_ANNOUNCEMENT_DELIVERED_RELAYS, TAG_ANNOUNCEMENT_DELIVERED_ROUTE, TAG_ANNOUNCEMENT_QUEUED,
+    TAG_ANNOUNCEMENT_RECONCILED, TAG_ANNOUNCEMENT_RETRANSMITTED, TAG_ANNOUNCEMENT_ROUTE_SEALED,
+    TAG_ANNOUNCEMENT_SEALED, TAG_BOOTSTRAP_PENDING, TAG_CAPABILITY, TAG_CAPABILITY_DELIVERED,
+    TAG_CAPABILITY_QUEUED, TAG_CAPABILITY_RECONCILED, TAG_CAPABILITY_SEALED,
+    TAG_CAPABILITY_SEALED_REPLACED, TAG_CARRY_DONE, TAG_CARRY_QUEUED, TAG_CONTROL_MESSAGE,
+    TAG_LOCAL_OBJECT, TAG_MANIFEST, TAG_MATERIALIZATION, TAG_OBJECT_REMOVED,
+    TAG_RECONCILIATION_REQUEST, TAG_RECONCILIATION_VIEW, TAG_SNAPSHOT_BODY, TAG_TRANSITION,
+    TAG_TRANSITION_DELIVERED, TAG_TRANSITION_QUEUED, TAG_TRANSITION_RECONCILED,
+    TAG_TRANSITION_SEALED,
 };
 use crate::control::message::{ControlKind, Message, SnapshotAnnouncement};
 use crate::control::{ControlMessageId, SealedControl, SealedRotation};
@@ -147,6 +148,13 @@ pub(crate) fn encode_fact(
             bytes.extend_from_slice(recipient.as_bytes());
             bytes.extend_from_slice(endpoint);
             Ok((TAG_ANNOUNCEMENT_DELIVERED_ROUTE, bytes))
+        }
+        Fact::AnnouncementDeliveredRelays(snapshot, recipient, relays) => {
+            let mut bytes = Vec::with_capacity(64 + relays.len());
+            bytes.extend_from_slice(snapshot.as_bytes());
+            bytes.extend_from_slice(recipient.as_bytes());
+            bytes.extend_from_slice(relays);
+            Ok((TAG_ANNOUNCEMENT_DELIVERED_RELAYS, bytes))
         }
         Fact::AnnouncementRouteSealed(snapshot, route, sealed) => {
             // Same structural gate as the canonical seal, at commit
@@ -569,6 +577,18 @@ pub(crate) fn decode_record(
                 snapshot, recipient, endpoint,
             ))
         }
+        TAG_ANNOUNCEMENT_DELIVERED_RELAYS => {
+            if record.len() < 64 {
+                return None;
+            }
+            let snapshot = SnapshotId::from_bytes(record[..32].try_into().ok()?);
+            let recipient = DeviceId::from_bytes(record[32..64].try_into().ok()?);
+            Some(DecodedFact::AnnouncementDeliveredRelays(
+                snapshot,
+                recipient,
+                record[64..].to_vec(),
+            ))
+        }
         TAG_ANNOUNCEMENT_ROUTE_SEALED => {
             if record.len() <= 36 {
                 return None;
@@ -926,6 +946,7 @@ pub(crate) enum DecodedFact {
     AnnouncementRouteSealed(SnapshotId, Vec<u8>, Vec<u8>),
     AnnouncementDelivered(SnapshotId, DeviceId),
     AnnouncementDeliveredRoute(SnapshotId, DeviceId, [u8; 32]),
+    AnnouncementDeliveredRelays(SnapshotId, DeviceId, Vec<u8>),
     TransitionQueued(TransitionId, DeviceId),
     TransitionSealed(TransitionId, Vec<u8>),
     TransitionDelivered(TransitionId, DeviceId),

@@ -53,6 +53,11 @@ pub trait ServeSurface: Send + Sync {
     fn flush_surface(&self) -> io::Result<()>;
     /// The retrieval route announcements discharge with.
     fn node_addr_bytes(&self) -> Vec<u8>;
+    /// A live reader for that route, re-read per publish pass so a
+    /// relay flap mid-run surfaces as a route change instead of
+    /// aging the installed bytes. The loop holds a read-only view;
+    /// endpoint ownership stays with the composer.
+    fn route_provider(&self) -> Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync>;
     /// The discharge barrier for every publish pass.
     fn serving_barrier(&self) -> Arc<dyn ServingBarrier>;
 }
@@ -64,6 +69,10 @@ impl ServeSurface for ServingEndpoint {
 
     fn node_addr_bytes(&self) -> Vec<u8> {
         self.node_addr_bytes()
+    }
+
+    fn route_provider(&self) -> Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync> {
+        self.route_provider()
     }
 
     fn serving_barrier(&self) -> Arc<dyn ServingBarrier> {
@@ -87,6 +96,7 @@ where
     surface.flush_surface()?;
     let addr = surface.node_addr_bytes();
     live.set_node_addr(Some(addr.clone()));
+    live.set_route_provider(surface.route_provider());
     live.set_serving_barrier(surface.serving_barrier());
     Ok(addr)
 }

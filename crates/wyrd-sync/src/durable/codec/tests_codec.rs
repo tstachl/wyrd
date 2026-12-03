@@ -189,6 +189,7 @@ fn all_facts(drive: &DriveId) -> Vec<Fact> {
         Fact::AnnouncementRouteSealed(snapshot, vec![0x99; 8], sealed_announcement),
         Fact::AnnouncementDelivered(snapshot, recipient),
         Fact::AnnouncementDeliveredRoute(snapshot, recipient, [0x77; 32]),
+        Fact::AnnouncementDeliveredRelays(snapshot, recipient, vec![0x78; 12]),
         Fact::TransitionQueued(tid, recipient),
         Fact::TransitionSealed(tid, sealed_transition),
         Fact::TransitionDelivered(tid, recipient),
@@ -225,7 +226,7 @@ fn every_fact_variant_encodes_and_decodes() {
     let drive = drive();
     let key = [0x11u8; 32];
     let facts = all_facts(&drive);
-    assert_eq!(facts.len(), 30, "all_facts covers every Fact variant");
+    assert_eq!(facts.len(), 31, "all_facts covers every Fact variant");
     let mut tags = BTreeSet::new();
     for fact in &facts {
         let (tag, bytes) =
@@ -274,6 +275,10 @@ fn every_fact_variant_encodes_and_decodes() {
                     | (
                         Fact::AnnouncementDeliveredRoute(_, _, _),
                         DecodedFact::AnnouncementDeliveredRoute(_, _, _)
+                    )
+                    | (
+                        Fact::AnnouncementDeliveredRelays(_, _, _),
+                        DecodedFact::AnnouncementDeliveredRelays(_, _, _)
                     )
                     | (
                         Fact::TransitionQueued(_, _),
@@ -334,7 +339,7 @@ fn every_fact_variant_encodes_and_decodes() {
             "decode returns the encoded variant: {fact:?}"
         );
     }
-    assert_eq!(tags.len(), 30, "no two variants share a tag");
+    assert_eq!(tags.len(), 31, "no two variants share a tag");
 }
 
 /// The pairing test above covers what `all_facts` lists; this
@@ -361,6 +366,7 @@ fn all_facts_is_exhaustive() {
             | Fact::AnnouncementRouteSealed(_, _, _)
             | Fact::AnnouncementDelivered(_, _)
             | Fact::AnnouncementDeliveredRoute(_, _, _)
+            | Fact::AnnouncementDeliveredRelays(_, _, _)
             | Fact::TransitionQueued(_, _)
             | Fact::TransitionSealed(_, _)
             | Fact::TransitionDelivered(_, _)

@@ -268,6 +268,17 @@ Releases are not required to write every format they read:
     is idempotent at the receiver (a route update over the same
     immutable statement, deduped — never a second obligation).
 
+    The announcement relay-set record (`0x1F`) names, per discharged
+    announcement, the relay set it was sent against: snapshot (32) ‖
+    recipient DeviceId (32) ‖ canonical relay-set bytes (variable).
+    An old node skips the unknown tag and keeps whatever it had —
+    the same safe direction as `0x1C`: the resend it misses is
+    idempotent at the receiver, and a new node reading an old chain
+    (no relay sets recorded) counts every set as changed once, then
+    records and quenches. `0x1F` follows `0x1E`, checked against the
+    full tag set (pinned by
+    `delivered_relays_tag_is_a_clean_upgrade_boundary`).
+
     The wire kind is not a format break: the reconciliation request
     rides a new control kind byte (`0x04`) under the unchanged
     envelope version. An old node fails the kind byte closed
