@@ -35,9 +35,11 @@ import {
   observedRegistrySummary,
   parseBoundInput,
   policyRefusalNote,
+  provisionNotice,
   shouldAdvanceAfterProvision,
   shouldRereadAfterProvision,
   shouldAdvanceAfterRemoval,
+  standingNotices,
   restartKindFor,
   sessionLabel,
   settingsSurviveLock,
@@ -724,5 +726,78 @@ test("join blockers filter to empty when the form is complete", () => {
       identityFile: "/k/id",
       passphraseFile: "/k/pass",
     }),
+  ).toEqual([]);
+});
+
+test("provisioning verdicts map to one toast channel and title each", () => {
+  const completed = provisionNotice(report({ result: "completed", detail: "wrote" }), "Removal");
+  expect(completed.toast).toBe("success");
+  expect(completed.title).toBe("Removal completed");
+  expect(completed.ok).toBe(true);
+  expect(completed.detail).toContain("Only the observation below says what happened");
+  const refused = provisionNotice(report({ result: "expectedfailure", detail: "refused" }), "Removal");
+  expect(refused.toast).toBe("error");
+  expect(refused.title).toBe("Removal refused");
+  expect(refused.ok).toBe(false);
+  const held = provisionNotice(report({ result: "helddrive", detail: "held" }), "Invite");
+  expect(held.toast).toBe("warning");
+  expect(held.title).toBe("Invite held");
+  const waiting = provisionNotice(
+    report({ result: "permissionpending", detail: "socket never appeared" }),
+    "Create",
+  );
+  expect(waiting.toast).toBe("info");
+  expect(waiting.title).toBe("Create waiting");
+  const mismatch = provisionNotice(report({ result: "versionmismatch", reason: "old" }), "Rotate");
+  expect(mismatch.toast).toBe("error");
+  const busy = provisionNotice(report({ result: "busy", drive_dir: "/drives/alpha" }), "Rotate");
+  expect(busy.toast).toBe("warning");
+  expect(busy.title).toBe("Rotate busy");
+  const unknown = provisionNotice(report({ result: "unknown", detail: "torn" }), "Handover");
+  expect(unknown.toast).toBe("warning");
+  expect(unknown.title).toBe("Handover unconfirmed");
+  const restartFailed = provisionNotice(
+    report({ result: "restartfailed", operation: "committed", detail: "down" }),
+    "Removal",
+  );
+  expect(restartFailed.toast).toBe("error");
+  expect(restartFailed.title).toBe("Removal needs attention");
+});
+
+test("toast text truncates display without rewording", () => {
+  const long = provisionNotice(report({ result: "completed", detail: "x".repeat(300) }), "Removal");
+  expect(long.detail).toContain("x".repeat(300));
+  expect(long.shortDetail.length).toBeLessThan(long.detail.length);
+  expect(long.shortDetail.endsWith("…")).toBe(true);
+  expect(long.shortDetail).toContain("x".repeat(90));
+  const short = provisionNotice(report({ result: "completed", detail: "wrote" }), "Removal");
+  expect(short.shortDetail).toBe(short.detail);
+});
+
+test("standing notices name divergence and incompleteness, or nothing", () => {
+  const diverged = standingNotices({
+    eligible: 2,
+    liveHeads: [
+      { id: "a".repeat(64), epoch: 3, author: "d".repeat(64) },
+      { id: "b".repeat(64), epoch: 4, author: "e".repeat(64) },
+    ],
+    pendingHeads: 0,
+    unfetchableHeads: 0,
+  });
+  expect(diverged).toHaveLength(1);
+  expect(diverged[0]).toMatchObject({ key: "diverged", title: "Drive diverged" });
+  expect(diverged[0]?.detail).toContain("epoch 3 author");
+  expect(diverged[0]?.detail).not.toContain("@");
+  const incomplete = standingNotices({
+    eligible: 1,
+    liveHeads: [],
+    pendingHeads: 2,
+    unfetchableHeads: 1,
+  });
+  expect(incomplete).toHaveLength(1);
+  expect(incomplete[0]).toMatchObject({ key: "incomplete" });
+  expect(incomplete[0]?.detail).toContain("No divergence claim is made");
+  expect(
+    standingNotices({ eligible: 1, liveHeads: [], pendingHeads: 0, unfetchableHeads: 0 }),
   ).toEqual([]);
 });

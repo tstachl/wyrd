@@ -1,6 +1,9 @@
 <script lang="ts">
   import Brand from "$lib/components/brand.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
+  import { Badge } from "$lib/components/ui/badge/index.js";
+  import { Toaster } from "$lib/components/ui/sonner/index.js";
+  import { toast } from "svelte-sonner";
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Tabs from "$lib/components/ui/tabs/index.js";
@@ -94,8 +97,10 @@
     describeProvisionResult,
     membershipSummary,
     observedRegistrySummary,
+    provisionNotice,
     settingsSurviveLock,
     shouldAdvanceAfterRemoval,
+    standingNotices,
     storeAccountFor,
     withDevCliHint,
   } from "$lib/views/format.js";
@@ -110,6 +115,9 @@
   import { driveAdvanceVerified } from "$lib/views/onboarding-states.js";
   import { presentation } from "$lib/state/presentation.svelte.js";
   import type { ShellView } from "$lib/state/presentation.svelte.js";
+  import { notifications } from "$lib/state/notifications.svelte.js";
+  import type { NotificationView } from "$lib/state/notifications.svelte.js";
+  import NotificationsSheet from "$lib/views/NotificationsSheet.svelte";
   import LifecycleView from "$lib/views/LifecycleView.svelte";
   import OnboardingView from "$lib/views/OnboardingView.svelte";
   import ProvisioningView from "$lib/views/ProvisioningView.svelte";
@@ -119,6 +127,7 @@
   import UnavailableView from "$lib/views/UnavailableView.svelte";
   import UnlockView from "$lib/views/UnlockView.svelte";
   import LayoutGridIcon from "@lucide/svelte/icons/layout-grid";
+  import BellIcon from "@lucide/svelte/icons/bell";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import LockIcon from "@lucide/svelte/icons/lock";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
@@ -461,12 +470,22 @@
    * plus the post-run observation, and a transport throw (the
    * backend itself unreachable) surfaces as a notice, never as an
    * outcome. The registry re-read follows every operation.
+   *
+   * Where `notice` names the operation (e.g. "Removal"), the
+   * terminal verdict also lands in the notification center and as
+   * a toast — the inline card stays the record, the center carries
+   * the verdict. Reads and session/service operations pass no
+   * notice and stay inline-only.
    */
-  async function runProvision(call: () => Promise<ProvisionReport>): Promise<ProvisionReport> {
+  async function runProvision(
+    call: () => Promise<ProvisionReport>,
+    notice?: { title: string; driveDir: string; view: NotificationView },
+  ): Promise<ProvisionReport> {
     presentation.trackRequest();
     try {
       const report = await call();
       presentation.clearTransportNotice();
+      if (notice !== undefined) announceProvision(report, notice);
       return report;
     } catch (error: unknown) {
       const detail =
@@ -478,6 +497,30 @@
     } finally {
       presentation.finishRequest();
     }
+  }
+
+  /**
+   * Announce one terminal verdict: a center entry with the full
+   * verbatim report text (exit line, registry line, membership
+   * line) plus a toast with the truncated display text. The title
+   * names the operation the caller labels; nothing here is
+   * invented — title aside, every string below already renders
+   * inline.
+   */
+  function announceProvision(
+    report: ProvisionReport,
+    notice: { title: string; driveDir: string; view: NotificationView },
+  ): void {
+    const { toast: channel, title, detail, shortDetail, ok } = provisionNotice(report, notice.title);
+    const full = `${detail}\n${observedRegistrySummary(report)}\n${membershipSummary(report)}`;
+    notifications.notify({
+      kind: ok ? "result-ok" : "result-failed",
+      title,
+      detail: full,
+      driveDir: notice.driveDir,
+      view: notice.view,
+    });
+    toast[channel](title, { description: shortDetail });
   }
 
   /**
@@ -576,6 +619,47 @@
   // with the settings view. Cleared at the start of each removal and
   // dismissible on the overview.
   let removalNotice = $state<ProvisionReport | null>(null);
+
+  // Notification center state: the sheet opens from the header
+  // bell; entries live in the notifications store for this
+  // session. Closing the sheet by navigation skips the
+  // focus-back-to-bell (the new view owns focus instead).
+  let notificationsOpen = $state(false);
+  let bellButton: HTMLElement | null = $state(null);
+  let navigatingFromSheet = false;
+
+  /** Live attention states from the selected drive's last status answer. */
+  const standing = $derived.by(() => {
+    if (selectedDriveDir === null) return [];
+    const snapshot = presentation.statusSnapshotFor(selectedDriveDir);
+    if (snapshot === null) return [];
+    const observe = snapshot.data.observe;
+    return standingNotices({
+      eligible: observe.head_classes.eligible,
+      liveHeads: observe.live_heads,
+      pendingHeads: observe.convergence.pending_heads,
+      unfetchableHeads: observe.convergence.unfetchable_heads,
+    });
+  });
+
+  function navigateNotification(view: NotificationView, driveDir: string | null): void {
+    navigatingFromSheet = true;
+    notificationsOpen = false;
+    if (driveDir !== null) presentation.selectDrive(driveDir);
+    if (view === "drives") {
+      allDrives();
+    } else {
+      presentation.selectView(view);
+    }
+  }
+
+  function sheetOpenChange(next: boolean): void {
+    notificationsOpen = next;
+    // Escape and the close control return focus to the bell, per
+    // the slide-in pattern; navigation owns its own focus.
+    if (!next && !navigatingFromSheet) bellButton?.focus();
+    if (next) navigatingFromSheet = false;
+  }
 
   const selectedServiceState = $derived(selectedDrive?.service_state ?? null);
   const selectedEnablement = $derived(selectedDrive?.enablement ?? null);
@@ -823,7 +907,12 @@
     path: DrivePath,
     call: () => Promise<ProvisionReport>,
   ): Promise<ProvisionReport | null> {
-    const report = await observeAfterCreate(await runProvision(call), driveDir);
+    const notice = {
+      title: path === "join" ? "Join drive" : "Create drive",
+      driveDir,
+      view: "drives" as const,
+    };
+    const report = await observeAfterCreate(await runProvision(call, notice), driveDir);
     if (!driveAdvanceVerified(path, report, driveDir)) return report;
     await refreshLifecycle();
     allDrives();
@@ -847,7 +936,11 @@
     call: () => Promise<ProvisionReport>,
   ): Promise<ProvisionReport | null> {
     removalNotice = null;
-    const report = await runProvision(call);
+    const report = await runProvision(call, {
+      title: keepLocalData ? "Leave drive" : "Delete drive",
+      driveDir,
+      view: "drives",
+    });
     if (!shouldAdvanceAfterRemoval(report, driveDir, keepLocalData)) return report;
     removalNotice = report;
     await refreshLifecycle();
@@ -1253,6 +1346,27 @@
           {presentation.pendingRequests} in flight
         </span>
       {/if}
+      {#if gate === "done"}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          class="relative text-bone hover:bg-bone/10 hover:text-bone"
+          aria-label={notifications.unreadCount > 0
+            ? `Notifications, ${notifications.unreadCount} unread`
+            : "Notifications"}
+          aria-expanded={notificationsOpen}
+          aria-controls="notification-center"
+          onclick={() => (notificationsOpen = true)}
+          bind:ref={bellButton}
+        >
+          <BellIcon data-icon="inline-start" />
+          {#if notifications.unreadCount > 0}
+            <Badge variant="secondary" class="absolute -top-1 -right-1">
+              {notifications.unreadCount}
+            </Badge>
+          {/if}
+        </Button>
+      {/if}
       {#if headerAction === "back"}
         <Button
           variant="ghost"
@@ -1513,12 +1627,48 @@
               onDelete={(args: ProvisionDeleteArgs) =>
                 removalAndAdvance(args.driveDir, false, () => provisionDelete(args))
               }
-              onInvite={(args: ProvisionInviteArgs) => runProvision(() => provisionInvite(args))}
-              onReissue={(args: ProvisionReissueArgs) => runProvision(() => provisionReissue(args))}
-              onPairingExport={(args: PairingExportArgs) => runProvision(() => pairingExport(args))}
-              onRemove={(args: ProvisionRemoveArgs) => runProvision(() => provisionRemove(args))}
-              onRotate={(args: ProvisionRotateArgs) => runProvision(() => provisionRotate(args))}
-              onSetOwner={(args: ProvisionSetOwnerArgs) => runProvision(() => provisionSetOwner(args))}
+              onInvite={(args: ProvisionInviteArgs) =>
+                runProvision(() => provisionInvite(args), {
+                  title: "Invite device",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onReissue={(args: ProvisionReissueArgs) =>
+                runProvision(() => provisionReissue(args), {
+                  title: "Reissue invitation",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onPairingExport={(args: PairingExportArgs) =>
+                runProvision(() => pairingExport(args), {
+                  title: "Write pairing material",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onRemove={(args: ProvisionRemoveArgs) =>
+                runProvision(() => provisionRemove(args), {
+                  title: "Remove device",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onRotate={(args: ProvisionRotateArgs) =>
+                runProvision(() => provisionRotate(args), {
+                  title: "Rotate epoch secret",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
+              onSetOwner={(args: ProvisionSetOwnerArgs) =>
+                runProvision(() => provisionSetOwner(args), {
+                  title: "Hand over ownership",
+                  driveDir: args.driveDir,
+                  view: "settings",
+                })
+              }
               onMemberRead={(args: ProvisionMemberReadArgs) => runProvision(() => provisionMemberRead(args))}
               onApply={(update: SparseUpdateArgs) =>
                 runSettingsWrite(selectedDriveDir, update)
@@ -1542,4 +1692,21 @@
       </Tabs.Root>
     {/if}
   </main>
+  <Toaster position="bottom-right" richColors closeButton />
+  <NotificationsSheet
+    open={notificationsOpen}
+    entries={notifications.entries}
+    unreadCount={notifications.unreadCount}
+    clearedCount={notifications.clearedCount}
+    standing={standing}
+    observedAtMs={selectedDriveDir === null
+      ? null
+      : (presentation.statusSnapshotFor(selectedDriveDir)?.observedAtMs ?? null)}
+    onMarkRead={(id) => notifications.markRead(id)}
+    onMarkAllRead={() => notifications.markAllRead()}
+    onClearAll={() => notifications.clearAll()}
+    onUndoClear={() => notifications.undoClear()}
+    onNavigate={(view, driveDir) => navigateNotification(view, driveDir)}
+    onOpenChange={sheetOpenChange}
+  />
 </div>
