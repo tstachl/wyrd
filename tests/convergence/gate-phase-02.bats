@@ -217,6 +217,21 @@ setup() {
   printf '%s\n' "$output" >"$RUN/logs/export-jw-n.out"
   run on_n "find $GUEST_RUN/export-jw-n -type f | sort"
   printf '%s\n' "$output" >"$RUN/logs/export-jw-n-files.out"
+  # Serve-log forensics: the legs' per-pass intake/fetch timing is
+  # the only record of when announcements landed versus when
+  # fetches ran. Pulled best-effort before the leg verdicts below
+  # (a leg that died before serving leaves nothing), so a red leg
+  # still leaves timing evidence instead of forcing attribution by
+  # elimination. A missing pull warns but never fails: absence is
+  # itself a diagnostic, and the verdict lines below own the gate.
+  guest_pull peer-o "$GUEST_RUN/logs/joinwrite-serve-o.out" "$RUN/logs/joinwrite-serve-o.out" \
+    || echo "WARN: no owner serve log retained (see logs/leg-joinwrite-owner.out)"
+  guest_pull peer-o "$GUEST_RUN/logs/joinwrite-serve-o.err" "$RUN/logs/joinwrite-serve-o.err" \
+    || echo "WARN: no owner serve diagnostics retained (see logs/leg-joinwrite-owner.out)"
+  guest_pull peer-n "$GUEST_RUN/logs/joinwrite-serve-n.out" "$RUN/logs/joinwrite-serve-n.out" \
+    || echo "WARN: no member serve log retained (see logs/leg-joinwrite-member.out)"
+  guest_pull peer-n "$GUEST_RUN/logs/joinwrite-serve-n.err" "$RUN/logs/joinwrite-serve-n.err" \
+    || echo "WARN: no member serve diagnostics retained (see logs/leg-joinwrite-member.out)"
   wait "$LEG_N" || { echo "join-write member leg failed (see logs/leg-joinwrite-member.out)"; return 1; }
   wait "$LEG_O" || { echo "join-write owner leg failed (see logs/leg-joinwrite-owner.out)"; return 1; }
   grep -q "divergence: diverged (2 eligible heads)" "$RUN/logs/diverged-jw-o.out" \
