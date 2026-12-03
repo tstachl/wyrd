@@ -2107,8 +2107,9 @@ fn member_read_argv_renders_the_view_as_the_verb() {
 /// authors nothing) completes the same way a non-owner leave
 /// does. The caller pairs every path with a membership
 /// re-observation — asserted nowhere here (that pairing needs a
-/// live Tauri app state; see the issue thread deferral) — which
-/// is what decides the display, never this text.
+/// live Tauri app state; see the deferral on
+/// nostr:nevent1qqs29akgvuzntcqg6p5eqwyu5f86y2jph9n27g0hpu6dt5m64ty8hpspz9mhxue69uhkwunpwdczuap49eehgu5ll86)
+/// — which is what decides the display, never this text.
 #[test]
 fn run_remove_distinguishes_terminal_from_empty_refusals() {
     let dir = std::env::temp_dir().join(format!(
@@ -2136,8 +2137,10 @@ fn run_remove_distinguishes_terminal_from_empty_refusals() {
         }
         other => panic!("exit 2 refuses expectedly: {other:?}"),
     }
-    // Non-member refusal: exit 0, authors nothing — completed, and
-    // the membership re-observation proves the roster unchanged.
+    // Non-member refusal: exit 0, authors nothing — completed.
+    // Display safety rests on the caller pairing every path with
+    // a membership re-observation (unasserted here; see the top
+    // doc and the linked issue-thread deferral), never on this text.
     let dir_empty = std::env::temp_dir().join(format!(
         "wyrd-desktop-fakecli-{}-remove-empty",
         std::process::id()
