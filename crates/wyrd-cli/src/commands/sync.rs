@@ -1147,9 +1147,21 @@ pub(crate) fn sync(
     let config_path = config.map(|c| c.path.as_path());
     match action {
         SyncAction::Status => {
-            let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
+            let engine = Engine::open_keystore(drive_dir.clone(), passphrase, identity)?;
             let status = observe(&engine, resolution.relays.len())?;
             print!("{}", sync_status_render(&status));
+            // Remote-only wants beside the convergence row: live
+            // eligible heads whose bodies are not all local, derived
+            // over the drive's own object store exactly as the
+            // offline export reads it (see `open_policy_node` in the
+            // export command for the shared open shape). Counts only,
+            // so a missing gauge never leaks identities — and a
+            // missing store fails the observation rather than
+            // reporting a healthy zero.
+            let store = wyrd_format::FsObjectStore::open(drive_dir)
+                .map_err(|error| CliError::Store(error.to_string()))?;
+            let remote_only = wyrd_core::status::remote_only_heads(&engine, &store)?;
+            println!("remote-only heads: {remote_only}");
             print!("{}", relay_source_line(resolution.source, config_path));
             Ok(())
         }

@@ -217,6 +217,38 @@ setup() {
   printf '%s\n' "$output" >"$RUN/logs/export-jw-n.out"
   run on_n "find $GUEST_RUN/export-jw-n -type f | sort"
   printf '%s\n' "$output" >"$RUN/logs/export-jw-n-files.out"
+  # Remote-only want pin: the gauge must track the export outcome
+  # exactly — nonzero where the export fails remote-only, zero
+  # where it succeeds. A good run (bodies landed in overlap)
+  # exports clean and reads zero; a stranded run exports
+  # remote-only and must read loud instead of quiet. Asserting the
+  # bare count either way would fail the opposite outcome, so each
+  # side's expectation follows its own export. Zero-on-complete is
+  # additionally pinned in-unit
+  # (`remote_only_heads_quiet_when_bodies_local`); this gate pins
+  # the tracking on the real two-host shape.
+  run guest_wyrd peer-o sync --identity-file "$JOC/identity" --passphrase-file "$JOC/passphrase" \
+    "$JOD" status
+  printf '%s\n' "$output" >"$RUN/logs/status-jw-o.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  if grep -q "remote-only" "$RUN/logs/export-jw-o.out"; then
+    grep -q "^remote-only heads: [1-9]" "$RUN/logs/status-jw-o.out" \
+      || { echo "owner status hides its remote-only head"; false; }
+  else
+    grep -q "^remote-only heads: 0$" "$RUN/logs/status-jw-o.out" \
+      || { echo "owner status invents a remote-only head"; false; }
+  fi
+  run guest_wyrd peer-n sync --identity-file "$JNC/identity" --passphrase-file "$JNC/passphrase" \
+    "$JND" status
+  printf '%s\n' "$output" >"$RUN/logs/status-jw-n.out"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  if grep -q "remote-only" "$RUN/logs/export-jw-n.out"; then
+    grep -q "^remote-only heads: [1-9]" "$RUN/logs/status-jw-n.out" \
+      || { echo "member status hides its remote-only head"; false; }
+  else
+    grep -q "^remote-only heads: 0$" "$RUN/logs/status-jw-n.out" \
+      || { echo "member status invents a remote-only head"; false; }
+  fi
   # Serve-log forensics: the legs' per-pass intake/fetch timing is
   # the only record of when announcements landed versus when
   # fetches ran. Pulled best-effort before the leg verdicts below
