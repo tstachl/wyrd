@@ -256,6 +256,23 @@ pub async fn submit<R: Runtime>(
     .await
 }
 
+/// Defer network work and obligation discharge from the next pass.
+/// Idempotent; answers with the switch as it reads back.
+#[tauri::command]
+pub async fn pause<R: Runtime>(app: AppHandle<R>, drive_dir: String) -> Result<bool, BackendError> {
+    exchange(app, "pause", drive_dir, move |backend| backend.pause()).await
+}
+
+/// Return to an ordinary pass. Idempotent; answers with the switch
+/// as it reads back.
+#[tauri::command]
+pub async fn resume<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+) -> Result<bool, BackendError> {
+    exchange(app, "resume", drive_dir, move |backend| backend.resume()).await
+}
+
 /// Backend-owned recovery: reconcile a path after an unconfirmed
 /// outcome and receive the verdict. The frontend never reconciles
 /// itself; absence is `Ok(None)`, never a refusal.
@@ -697,6 +714,8 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         freshness,
         capture_parent,
         submit,
+        pause,
+        resume,
         reconcile_lookup,
         policy_pin,
         policy_unpin,
@@ -873,6 +892,15 @@ mod tests {
 
         // The unit answer serializes as `null`.
         assert_eq!(serde_json::to_value(()).unwrap(), serde_json::Value::Null);
+
+        // The pass-loop switch answers with the switch as it reads
+        // back: a bare boolean, never a shaped payload. The
+        // frontend's `pauseDrive`/`resumeDrive` rely on exactly this.
+        assert_eq!(serde_json::to_value(true).unwrap(), serde_json::json!(true));
+        assert_eq!(
+            serde_json::to_value(false).unwrap(),
+            serde_json::json!(false)
+        );
 
         // A refusal-shaped error keeps its code even here, so the
         // mirror's `WireMutationError` stays honest.

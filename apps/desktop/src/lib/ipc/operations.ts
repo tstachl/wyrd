@@ -136,6 +136,23 @@ export function policyStatus(
 }
 
 /**
+ * Defer network work and obligation discharge from the next pass.
+ * Idempotent; answers with the switch as it reads back.
+ * Configuration, never a mutation.
+ */
+export function pauseDrive(driveDir: string): Promise<IpcResult<boolean>> {
+  return invokeCommand<boolean>("pause", { driveDir });
+}
+
+/**
+ * Return to an ordinary pass. Idempotent; answers with the switch
+ * as it reads back. Configuration, like `pauseDrive`.
+ */
+export function resumeDrive(driveDir: string): Promise<IpcResult<boolean>> {
+  return invokeCommand<boolean>("resume", { driveDir });
+}
+
+/**
  * Drop the connection for one drive and mint a new instance
  * against the same drive. Called explicitly (the unavailable
  * view's retry) after an unconfirmed answer — never

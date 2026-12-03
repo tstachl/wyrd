@@ -180,3 +180,21 @@ test("device storage is one bounded path, never a policy manager", () => {
   expect(view).toContain("{policyOutcome}");
   expect(view).toContain("{policyError}");
 });
+
+test("the pass-loop switch is one control, never a sync manager", () => {
+  // The control names match the paused state; the success re-reads
+  // the whole status instead of rendering the returned boolean.
+  expect(view).toContain("Pause sync");
+  expect(view).toContain("Resume sync");
+  expect(view).toContain("runSwitchOp");
+  expect(view).toContain("onRefresh();");
+  // Pausing defers work only — never deletion, never remote removal.
+  expect(view).toContain("defers network work and obligation discharge");
+  expect(view).toContain("never removes anything remotely");
+  // Outcomes name the read-back switch; errors keep the taxonomy.
+  expect(view).toContain("Synchronization is now paused");
+  expect(view).toContain("Synchronization is now running");
+  expect(view).toContain("The switch is unchanged.");
+  expect(view).toContain("{switchOutcome}");
+  expect(view).toContain("{switchError}");
+});

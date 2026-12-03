@@ -31,6 +31,7 @@ import {
   onboardingDefaults,
   onboardingNewPassphrase,
   onboardingVerify,
+  pauseDrive,
   policyEvict,
   policyPin,
   policyStatus,
@@ -40,6 +41,7 @@ import {
   provisionLeave,
   provisionReconfigure,
   reconnect,
+  resumeDrive,
   revealInFolder,
   submit,
 } from "./operations.js";
@@ -149,6 +151,21 @@ test("policy wrappers send the command name and path verbatim", async () => {
     { cmd: "policy_unpin", args: { driveDir: "/drives/alpha", path: "notes.txt" } },
     { cmd: "policy_evict", args: { driveDir: "/drives/alpha", path: "notes.txt" } },
     { cmd: "policy_status", args: { driveDir: "/drives/alpha", path: "" } },
+  ]);
+});
+
+test("pause and resume send the switch commands and return its reading", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    // Read-back semantics: pausing reads paused, resuming reads running.
+    return cmd === "resume" ? false : true;
+  });
+  expect(await pauseDrive("/drives/alpha")).toEqual({ ok: true, value: true });
+  expect(await resumeDrive("/drives/alpha")).toEqual({ ok: true, value: false });
+  expect(seen).toEqual([
+    { cmd: "pause", args: { driveDir: "/drives/alpha" } },
+    { cmd: "resume", args: { driveDir: "/drives/alpha" } },
   ]);
 });
 

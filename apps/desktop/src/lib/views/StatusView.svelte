@@ -57,9 +57,11 @@
     onPolicyUnpin: (path: string) => Promise<IpcResult<PolicyCounts>>;
     onPolicyEvict: (path: string) => Promise<IpcResult<PolicyCounts>>;
     onPolicyStatus: (path: string) => Promise<IpcResult<Served<WirePolicyStatus>>>;
+    onPause: () => Promise<IpcResult<boolean>>;
+    onResume: () => Promise<IpcResult<boolean>>;
   }
 
-  let { snapshot, availability, pending, error, transportNotice, onRefresh, onPolicyPin, onPolicyUnpin, onPolicyEvict, onPolicyStatus }: Props = $props();
+  let { snapshot, availability, pending, error, transportNotice, onRefresh, onPolicyPin, onPolicyUnpin, onPolicyEvict, onPolicyStatus, onPause, onResume }: Props = $props();
 
   /** Technical detail (R-D6): protocol terms live behind this. Closed by default. */
   let showTechnical = $state(false);
@@ -178,6 +180,45 @@
       policyError = failure instanceof Error ? failure.message : String(failure);
     } finally {
       policyWorking = false;
+    }
+  }
+  // Pass-loop switch: one control over the owner's pause flag. The
+  // wire op is idempotent and answers with the switch as it reads
+  // back; success re-reads the whole status (the paused row above
+  // renders the fresh read, never the returned boolean). Refusals
+  // keep their code; an unconfirmed outcome changes nothing shown.
+  let switchWorking = $state(false);
+  let switchError = $state<string | null>(null);
+  let switchOutcome = $state<string | null>(null);
+
+  function switchFailure(error: { kind: string; code?: string; message?: string; detail?: string }): string {
+    if (error.kind === "refused") return `Refused (${error.code ?? "unknown"}): ${error.message ?? "no detail"}. The switch is unchanged.`;
+    if (error.kind === "unavailable") return `The drive is not answering: ${error.detail ?? "no detail"}.`;
+    if (error.kind === "unconfirmed") return "No terminal answer — the outcome is unknown. The switch is unchanged.";
+    return `Incompatible owner: ${error.detail ?? "no detail"}.`;
+  }
+
+  async function runSwitchOp(call: () => Promise<IpcResult<boolean>>): Promise<void> {
+    if (switchWorking) return;
+    switchWorking = true;
+    switchError = null;
+    switchOutcome = null;
+    try {
+      const result = await call();
+      if (result.ok) {
+        switchOutcome = result.value
+          ? "Synchronization is now paused — network work and obligation discharge defer from the next pass."
+          : "Synchronization is now running — the next pass proceeds ordinarily.";
+        // Re-read before rendering: the paused row above shows the
+        // fresh read, never this answer.
+        onRefresh();
+      } else {
+        switchError = switchFailure(result.error);
+      }
+    } catch (failure: unknown) {
+      switchError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      switchWorking = false;
     }
   }
   const firstRun = $derived(isFirstRun(facts));
@@ -408,6 +449,49 @@
                 </span>
               </DetailRow>
             </dl>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              {#if status.liveness.paused}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending || switchWorking}
+                  onclick={() => void runSwitchOp(onResume)}
+                >
+                  {#if switchWorking}
+                    <Spinner data-icon="inline-start" />
+                    Resuming…
+                  {:else}
+                    Resume sync
+                  {/if}
+                </Button>
+              {:else}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pending || switchWorking}
+                  onclick={() => void runSwitchOp(onPause)}
+                >
+                  {#if switchWorking}
+                    <Spinner data-icon="inline-start" />
+                    Pausing…
+                  {:else}
+                    Pause sync
+                  {/if}
+                </Button>
+              {/if}
+            </div>
+            <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+              Pausing defers network work and obligation discharge from the next pass. It never
+              deletes drive data and never removes anything remotely — only this drive's loop.
+            </p>
+            {#if switchOutcome !== null}
+              <p class="text-sm leading-relaxed">{switchOutcome}</p>
+            {/if}
+            {#if switchError !== null}
+              <Alert.Root variant="destructive">
+                <p>{switchError}</p>
+              </Alert.Root>
+            {/if}
           </Card.Content>
         </Card.Root>
 

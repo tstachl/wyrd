@@ -31,6 +31,7 @@
     onboardingNewPassphrase,
     onboardingVerify,
     pairingExport,
+    pauseDrive,
     policyEvict,
     policyPin,
     policyStatus,
@@ -46,6 +47,7 @@
     provisionServiceEnable,
     provisionServiceStart,
     reconnect,
+    resumeDrive,
     revealInFolder,
   } from "$lib/ipc/operations.js";
   import { observeAfterCreate } from "$lib/ipc/provision-advance.js";
@@ -1465,6 +1467,8 @@
               onPolicyUnpin={(path: string) => policyUnpin(selectedDriveDir, path)}
               onPolicyEvict={(path: string) => policyEvict(selectedDriveDir, path)}
               onPolicyStatus={(path: string) => policyStatus(selectedDriveDir, path)}
+              onPause={() => pauseDrive(selectedDriveDir)}
+              onResume={() => resumeDrive(selectedDriveDir)}
             />
             {#if unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir}
               <Alert.Root variant="destructive" class="mt-4">
