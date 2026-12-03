@@ -16,7 +16,9 @@
 
 use std::collections::BTreeSet;
 
-use wyrd_format::{DeviceId, SnapshotId};
+use wyrd_format::{
+    DeviceId, EntryContent, ObjectStore, Snapshot, SnapshotId, Tree, MAX_PATH_DEPTH,
+};
 use wyrd_sync::disclosure::DisclosureRow;
 use wyrd_sync::{
     authorization::Classification,
@@ -455,6 +457,105 @@ impl SyncStatus {
     }
 }
 
+/// Remote-only heads: live eligible heads whose bodies are not all
+/// locally present — the offline-export failure as a count. A head
+/// counts when any reachable tree is absent from the object store or
+/// any reachable file chunk lacks a durable possession claim; the
+/// walk short-circuits per head on the first absence. Policy plays
+/// no role on purpose: an evicted head is still not available
+/// offline, and never-demanded bodies are exactly the case that
+/// reads quiet everywhere else, so the gauge predicts the export
+/// instead of repeating the fetch plan's demand-gated view.
+///
+/// Complementary gauges, never overlapping: closure-incomplete
+/// heads (body, manifest, or tree records missing) stay under
+/// `pending_heads`; authorization-rejected heads stay under
+/// `unfetchable_heads`; in-flight work stays under `queue.fetch`.
+/// Undecodable local tree bytes do not count — verification damage
+/// is the quarantine/scrub domain — and content lost out of band
+/// reads present until a scrub observes it (the scrub reconciles
+/// the claims this walk trusts). Trees read store bytes (they
+/// carry no possession claims and decode needs the bytes anyway);
+/// chunks read the durable possession record, so no chunk byte
+/// ever loads for this gauge. Head-bounded and counts-only: no
+/// identities, no authors. A pure query — reads committed facts
+/// and the store, commits nothing, connects to nothing — so it
+/// runs anywhere `observe` runs, including offline.
+pub fn remote_only_heads<S>(engine: &Engine, store: &S) -> Result<usize, EngineError>
+where
+    S: ObjectStore,
+    S::Error: std::fmt::Debug,
+{
+    let state = engine.runtime_state()?;
+    let mut count = 0;
+    for head in engine.live_heads()? {
+        match head_bodies_present(&state, store, head.snapshot()) {
+            Ok(true) => {}
+            Ok(false) => count += 1,
+            Err(WalkError::Damaged) => {}
+            Err(WalkError::Store(error)) => return Err(EngineError::ObjectStore(error)),
+        }
+    }
+    Ok(count)
+}
+
+/// The walk's two failures: verification damage (owned elsewhere)
+/// versus a store I/O failure (fails the observation, like the
+/// export it predicts).
+enum WalkError {
+    Damaged,
+    Store(String),
+}
+
+/// Whether one head's bodies are all locally present: every
+/// reachable tree decodes from the object store and every reachable
+/// file chunk holds a durable possession claim. Trees recurse with
+/// a visited set (shared subtrees cost one lookup) and a depth cap
+/// at the format maximum; symlinks carry no content. Short-circuits
+/// on the first absence: a missing tree or chunk answers the only
+/// question the gauge asks.
+fn head_bodies_present<S>(
+    state: &wyrd_sync::runtime::RuntimeState,
+    store: &S,
+    snapshot: &Snapshot,
+) -> Result<bool, WalkError>
+where
+    S: ObjectStore,
+    S::Error: std::fmt::Debug,
+{
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![(snapshot.tree, 0usize)];
+    while let Some((tree_id, depth)) = stack.pop() {
+        if !visited.insert(tree_id) {
+            continue;
+        }
+        if depth > MAX_PATH_DEPTH {
+            return Err(WalkError::Damaged);
+        }
+        let bytes = store
+            .get(&tree_id)
+            .map_err(|error| WalkError::Store(format!("{error:?}")))?;
+        let Some(bytes) = bytes else {
+            return Ok(false);
+        };
+        let tree = Tree::decode(&bytes).map_err(|_| WalkError::Damaged)?;
+        for entry in tree.entries() {
+            match &entry.content {
+                EntryContent::File { chunks, .. } => {
+                    for chunk in chunks {
+                        if !state.is_local(chunk) {
+                            return Ok(false);
+                        }
+                    }
+                }
+                EntryContent::Dir { subtree } => stack.push((*subtree, depth + 1)),
+                EntryContent::Symlink { .. } => {}
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// Observe sync status from durable state. Reads committed facts
 /// only; commits nothing, connects to nothing. The retention row is
 /// absent here: callers that hold the byte accountant use
@@ -636,7 +737,7 @@ pub fn observe_with_retention(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wyrd_format::{Entry, ObjectKind, ObjectStore, Tree};
+    use wyrd_format::{ContentId, Entry, MemoryObjectStore, ObjectKind, ObjectStore, Tree};
     use wyrd_sync::keys::DeviceIdentitySecret;
     use wyrd_sync::runtime::DurabilityLevel;
 
@@ -1039,6 +1140,96 @@ mod tests {
         let after = observe(&reopened, 0).unwrap();
         assert_eq!(before.reconciliation, after.reconciliation);
         drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The remote-only gauge is quiet when every live head's bodies
+    /// are local: an authored drive observed over its own store
+    /// names zero remote-only heads.
+    #[test]
+    fn remote_only_heads_quiet_when_bodies_local() {
+        let (engine, dir) = scratch_authored();
+        let store = wyrd_format::FsObjectStore::open(dir.clone()).unwrap();
+        assert_eq!(
+            remote_only_heads(&engine, &store).unwrap(),
+            0,
+            "authored bodies over their own store are not remote-only"
+        );
+        drop(engine);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A head whose tree never landed counts: the member half of the
+    /// join-write red — the announcement is known (the head is
+    /// live) but the root tree is absent from the store.
+    #[test]
+    fn remote_only_heads_fires_on_missing_tree() {
+        let (engine, dir) = scratch_authored();
+        let empty = MemoryObjectStore::default();
+        assert_eq!(
+            remote_only_heads(&engine, &empty).unwrap(),
+            1,
+            "a live head with no tree in the store is remote-only"
+        );
+        drop(engine);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A head whose tree is present but whose chunk claim is gone
+    /// counts: the owner half of the join-write red — structure
+    /// resolved, one chunk never fetched (or evicted), export fails.
+    /// The claim is cleared the same way eviction and scrub clear
+    /// it, so the gauge reads the durable possession record, never
+    /// a live guess.
+    #[test]
+    fn remote_only_heads_fires_on_cleared_chunk_claim() {
+        let (mut engine, dir) = scratch_authored();
+        let chunk = ContentId::derive(ObjectKind::Chunk, b"status-bytes");
+        assert_eq!(engine.record_objects_removed(&[chunk]).unwrap(), 1);
+        let store = wyrd_format::FsObjectStore::open(dir.clone()).unwrap();
+        assert_eq!(
+            remote_only_heads(&engine, &store).unwrap(),
+            1,
+            "a live head with a cleared chunk claim is remote-only"
+        );
+        drop(engine);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Undecodable local tree bytes do not count: verification
+    /// damage is the quarantine/scrub domain, and counting damage
+    /// here would misattribute it as absence.
+    #[test]
+    fn remote_only_heads_skips_undecodable_trees() {
+        struct GarbageTrees(MemoryObjectStore);
+        impl ObjectStore for GarbageTrees {
+            type Error = wyrd_format::MemoryStoreError;
+            fn insert(&mut self, kind: ObjectKind, data: &[u8]) -> Result<ContentId, Self::Error> {
+                self.0.insert(kind, data)
+            }
+            fn insert_verified(
+                &mut self,
+                kind: ObjectKind,
+                expected: &ContentId,
+                data: &[u8],
+            ) -> Result<(), Self::Error> {
+                self.0.insert_verified(kind, expected, data)
+            }
+            fn get(&self, _id: &ContentId) -> Result<Option<Vec<u8>>, Self::Error> {
+                Ok(Some(b"not a tree".to_vec()))
+            }
+            fn has(&self, id: &ContentId) -> Result<bool, Self::Error> {
+                self.0.has(id)
+            }
+        }
+        let (engine, dir) = scratch_authored();
+        let store = GarbageTrees(MemoryObjectStore::default());
+        assert_eq!(
+            remote_only_heads(&engine, &store).unwrap(),
+            0,
+            "local damage is not remote-only absence"
+        );
+        drop(engine);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

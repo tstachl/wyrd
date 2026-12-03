@@ -445,6 +445,38 @@ quiescent state; retransmits solicit nothing), not a gap in the
 gauges: no loss is involved, the pair retries next pass and
 re-arms on the next new statement.
 
+Surfaced as 21e: `sync status` carries a `remote-only heads`
+gauge — live eligible heads whose bodies are not all locally
+present — beside the convergence row, which it never flips. A
+head is remote-only when any reachable tree is absent from the
+object store or any reachable file chunk lacks a durable
+possession claim; the walk short-circuits per head on the first
+absence, so a converged drive pays tree bytes only and no chunk
+byte ever loads for this gauge. Undecodable local tree bytes do
+not count (verification damage is the quarantine/scrub domain,
+with its own gauges), and content lost out of band reads present
+until a scrub observes it (the scrub domain owns the
+reconciliation, as it does for the fetch plan). The gauge is
+head-bounded and counts only — no identities, no authors — and
+is computable offline with no connection: it predicts the
+offline export, which fails closed on exactly this absence.
+
+Three intentional non-overlaps. Closure-incomplete heads (body,
+manifest, or tree records missing) stay under `pending_heads`;
+authorization-rejected heads stay under `unfetchable_heads`; and
+in-flight work stays under `queue.fetch` — the want names
+end-state absence even while a fetch runs, so a stuck fetch
+reads as want plus queue instead of going quiet. The gauge is
+deliberately policy-independent: evicted content counts, because
+an evicted head is still not available offline, and
+never-demanded content counts, because undemanded bodies are
+exactly the case that reads quiet today (no fetch is attempted,
+no error records, the closure gate sees complete records, yet
+the export fails). The `converged` verdict is untouched: no
+locally actionable work may genuinely remain while bodies are
+absent, and the gauge says so beside the verdict instead of
+overturning it.
+
 ### Acceptance scenarios (normative)
 
 A reader with this contract and the code must be able to state, for
