@@ -47,21 +47,40 @@ pub(crate) fn device_with_control(
     service_definition: Option<PathBuf>,
 ) -> Result<(), CliError> {
     match action {
-        DeviceAction::PairingRequest { out } => super::drive::with_managed_owner_stopped(
+        DeviceAction::PairingRequest { out, label } => super::drive::with_managed_owner_stopped(
             &drive_dir,
             registry,
             service_definition,
             control,
             || {
                 let pairing = Engine::pairing_request(&drive_dir, passphrase, &identity)?;
-                fs::write(
-                    &out,
-                    format!(
-                        "device {}\nencryption-key {}\n",
-                        pairing.device, pairing.encryption_key
-                    ),
-                )
-                .map_err(|source| CliError::Io {
+                let label = match label.as_deref() {
+                    None => None,
+                    Some(raw) => {
+                        let clean = wyrd_sync::runtime::sanitize_device_label(raw);
+                        if clean.is_empty() {
+                            return Err(CliError::Usage(
+                                "label sanitizes to empty: name needs visible text".to_string(),
+                            ));
+                        }
+                        Some(clean)
+                    }
+                };
+                // The label rides the struct the rest of the pairing
+                // flow consumes: the file's third line below renders
+                // it, so the material's typed shape and its text
+                // cannot disagree about what was named.
+                let mut pairing = pairing;
+                pairing.label = label.clone();
+                let mut material = format!(
+                    "device {}\nencryption-key {}\n",
+                    pairing.device, pairing.encryption_key
+                );
+                if let Some(name) = &pairing.label {
+                    use std::fmt::Write as _;
+                    let _ = writeln!(material, "label {name}");
+                }
+                fs::write(&out, material).map_err(|source| CliError::Io {
                     path: out.clone(),
                     source,
                 })?;

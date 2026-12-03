@@ -27,13 +27,12 @@ pub mod retention;
 pub(crate) mod test_util;
 
 pub use engine::{
-    AdmitOutcome, DrainReport, DurabilityLevel, Engine, EngineError, ExecuteReport,
-    JoinExpectation, MergePath, MergePlan, MergeSelection, PairingRequest, PublishBudget,
-    RecoveryPath, RecoveryPlan, RecoveryPreview, RecoveryStatus, ResumeOutcome, SnapshotHead,
-    TerminalState, UnqueuedClosure, MAX_PENDING_MESSAGES,
+    sanitize_device_label, AdmitOutcome, DrainReport, DurabilityLevel, Engine, EngineError,
+    ExecuteReport, JoinExpectation, MergePath, MergePlan, MergeSelection, PairingRequest,
+    PublishBudget, RecoveryPath, RecoveryPlan, RecoveryPreview, RecoveryStatus, ResumeOutcome,
+    SnapshotHead, TerminalState, UnqueuedClosure, MAX_DEVICE_LABEL_CHARS, MAX_PENDING_MESSAGES,
 };
 pub use retention::{RefusalLedger, RetentionGate, RetentionRefusal};
-
 /// What one route-publication pass did. `published` counts the address
 /// maps filled; `undecodable` counts announcements whose opaque
 /// `node_addr` bytes the route codec refused — operability signal for a

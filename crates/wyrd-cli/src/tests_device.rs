@@ -308,6 +308,54 @@ fn pairing_join_round_trip() {
     assert_eq!(newcomer, device_id_of(&[0x33; 32]));
 }
 
+/// Pairing material stays the exact two lines unless `--label`
+/// names a device: the label rides a third line, display-only, and
+/// control characters never reach the file. Old readers that grep
+/// the first two lines ignore the third by construction.
+#[test]
+fn pairing_request_label_is_an_opt_in_third_line() {
+    let pair = Pair::new();
+    // Default: two lines, no label.
+    command(pair.newcomer_device(vec![
+        "pairing-request".into(),
+        pair.pairing_file.display().to_string(),
+    ]))
+    .unwrap();
+    let plain = fs::read_to_string(&pair.pairing_file).unwrap();
+    assert_eq!(plain.lines().count(), 2, "unlabeled material: {plain:?}");
+    // Opt-in: a third `label` line with the sanitized name.
+    command(pair.newcomer_device(vec![
+        "pairing-request".into(),
+        pair.pairing_file.display().to_string(),
+        "--label".into(),
+        "Pad\u{202E}".into(),
+    ]))
+    .unwrap();
+    let labeled = fs::read_to_string(&pair.pairing_file).unwrap();
+    let mut lines = labeled.lines();
+    assert!(lines.next().unwrap().starts_with("device "));
+    assert!(lines.next().unwrap().starts_with("encryption-key "));
+    assert_eq!(
+        lines.next(),
+        Some("label Pad"),
+        "bidi override stripped: {labeled:?}"
+    );
+    assert_eq!(lines.next(), None);
+    // A label with no visible text refuses instead of writing a
+    // blank name.
+    let err = command(pair.newcomer_device(vec![
+        "pairing-request".into(),
+        pair.pairing_file.display().to_string(),
+        "--label".into(),
+        "\u{202A}".into(),
+    ]))
+    .unwrap_err();
+    assert!(
+        format!("{err:?}").contains("visible text"),
+        "blank label refuses as usage: {err:?}"
+    );
+}
+
 #[test]
 fn join_without_pairing_refuses() {
     let pair = Pair::new();

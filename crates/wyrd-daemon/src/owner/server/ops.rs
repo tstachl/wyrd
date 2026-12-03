@@ -14,14 +14,17 @@ use wyrd_core::view::{NamespaceView, Node};
 use crate::vault::OwnerView;
 
 use crate::diagnostics::DiagnosticsSetError;
+use crate::owner::ledger;
 use crate::owner::mapping::{
-    map_policy_error, mutation_kind_from_wire, wire_attr, wire_diagnostic_level, wire_dir_entry,
-    wire_freshness, wire_identity, wire_mailbox_health, wire_mutation_error, wire_mutation_outcome,
-    wire_node, wire_policy_row, wire_sync_report, wire_sync_status,
+    map_policy_error, mutation_kind_from_wire, parse_id, wire_attr, wire_diagnostic_level,
+    wire_dir_entry, wire_freshness, wire_identity, wire_label, wire_mailbox_health,
+    wire_mutation_error, wire_mutation_outcome, wire_node, wire_policy_row, wire_roster,
+    wire_sync_report, wire_sync_status,
 };
 use crate::owner::wire::{
-    DiagnosticsSetParams, PathParams, SubmitParams, WireErrorCode, WireLiveness, WireMailboxHealth,
-    WireOk, WireParentToken, WirePolicyStatus,
+    DiagnosticsSetParams, DismissInvitationParams, PathParams, RecordInvitationParams,
+    SubmitParams, WireErrorCode, WireLiveness, WireMailboxHealth, WireOk, WireParentToken,
+    WirePolicyStatus,
 };
 use wyrd_settings::DiagnosticLevel;
 
@@ -302,6 +305,129 @@ impl super::OwnerServer {
         })?;
         Ok(WireOk::Freshness {
             freshness: wire_freshness(&slot),
+        })
+    }
+
+    /// Answer `roster`: the loop-published membership snapshot with
+    /// the invitation ledger joined in. Read-only: the ledger file
+    /// is read, never written, and no durable state is touched. A
+    /// missing observation refuses as `Unobserved` — reachable
+    /// owner with no pass yet — never as a known-but-empty roster.
+    pub(super) fn op_roster(&self) -> Result<WireOk, (WireErrorCode, String)> {
+        let slot = self.handles.observation.read().map_err(|_| {
+            (
+                WireErrorCode::Poisoned,
+                "owner observation lock poisoned".to_string(),
+            )
+        })?;
+        let Some(observation) = slot.as_ref() else {
+            return Err((
+                WireErrorCode::Unobserved,
+                "owner reachable, no sync pass completed yet".to_string(),
+            ));
+        };
+        let ledger = match &self.handles.drive_dir {
+            Some(dir) => ledger::read_ledger(dir).map_err(|error| {
+                (
+                    WireErrorCode::Io,
+                    format!("invitation ledger unreadable: {error}"),
+                )
+            })?,
+            None => std::collections::BTreeMap::new(),
+        };
+        let observed_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|age| age.as_secs())
+            .unwrap_or(0);
+        Ok(WireOk::Roster {
+            roster: wire_roster(&observation.roster, &ledger, observed_at),
+        })
+    }
+
+    /// Record an invitation in the local ledger: the invited device,
+    /// where the invitation file went, and the optional display
+    /// label from the pairing material. The ledger is app-written
+    /// only — no invite path writes it implicitly — so CLI invites
+    /// never appear. The label is re-sanitized server-side (control
+    /// and bidirectional chars stripped, 64-char cap); an empty
+    /// result refuses as `Malformed`, never stores a blank name.
+    pub(super) fn op_record_invitation(
+        &self,
+        params: serde_json::Value,
+    ) -> Result<WireOk, (WireErrorCode, String)> {
+        let params: RecordInvitationParams = serde_json::from_value(params).map_err(|error| {
+            (
+                WireErrorCode::Malformed,
+                format!("bad record-invitation params: {error}"),
+            )
+        })?;
+        let device = parse_id(&params.device)
+            .map_err(|error| (WireErrorCode::Malformed, format!("bad device id: {error}")))?;
+        if params.out_path.is_empty() {
+            return Err((
+                WireErrorCode::Malformed,
+                "out_path names no file".to_string(),
+            ));
+        }
+        if params.out_path.len() > 4096 {
+            return Err((
+                WireErrorCode::Malformed,
+                "out_path exceeds the 4096-char ceiling".to_string(),
+            ));
+        }
+        let label = wire_label(params.label).map_err(|error| (WireErrorCode::Malformed, error))?;
+        let Some(dir) = &self.handles.drive_dir else {
+            return Err((
+                WireErrorCode::Io,
+                "no drive composed for the invitation ledger".to_string(),
+            ));
+        };
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|age| age.as_secs())
+            .unwrap_or(0);
+        let written_at =
+            ledger::record_invitation(dir, &hex::encode(device), &params.out_path, label, now_secs)
+                .map_err(|error| {
+                    (
+                        WireErrorCode::Io,
+                        format!("invitation ledger unwritable: {error}"),
+                    )
+                })?;
+        Ok(WireOk::InvitationRecorded {
+            device: hex::encode(device),
+            written_at,
+        })
+    }
+
+    /// Forget one invitation: delete its ledger entry. Absence is
+    /// still a success — `had_entry: false` — never a refusal, so a
+    /// dismiss races with nothing.
+    pub(super) fn op_dismiss_invitation(
+        &self,
+        params: serde_json::Value,
+    ) -> Result<WireOk, (WireErrorCode, String)> {
+        let params: DismissInvitationParams = serde_json::from_value(params).map_err(|error| {
+            (
+                WireErrorCode::Malformed,
+                format!("bad dismiss-invitation params: {error}"),
+            )
+        })?;
+        let device = parse_id(&params.device)
+            .map_err(|error| (WireErrorCode::Malformed, format!("bad device id: {error}")))?;
+        let hex = hex::encode(device);
+        let had_entry = match &self.handles.drive_dir {
+            Some(dir) => ledger::dismiss_invitation(dir, &hex).map_err(|error| {
+                (
+                    WireErrorCode::Io,
+                    format!("invitation ledger unwritable: {error}"),
+                )
+            })?,
+            None => false,
+        };
+        Ok(WireOk::InvitationDismissed {
+            device: hex,
+            had_entry,
         })
     }
 

@@ -7,7 +7,7 @@
 //! immutable generation under a short write lock.
 
 use wyrd_format::{
-    chunk, ContentId, DiscardRejectedRepresentation, Entry, EntryIdentity, FetchStatus,
+    chunk, ContentId, DeviceId, DiscardRejectedRepresentation, Entry, EntryIdentity, FetchStatus,
     ObjectStore, RetainedBytes, SharedStore, SnapshotId, StoreError, StoreFailure, Tree,
 };
 use wyrd_sync::closure::ClosureError;
@@ -278,12 +278,91 @@ pub struct LiveNode<V: NamespaceView> {
     /// idle loops skip the replay, classification, and
     /// reconciliation reads; reports and health stay per-pass.
     pub(super) observed_status: Option<(u64, usize, SyncStatus)>,
+    /// The last published membership snapshot, keyed by the durable
+    /// revision it was derived at. Same caching discipline as the
+    /// status above: membership changes commit facts, so an unchanged
+    /// revision means provably identical sets. The roster op reads
+    /// this, never the engine — the server holds no engine by
+    /// contract.
+    pub(super) observed_roster: Option<(u64, RosterSnapshot)>,
     /// Pause switch (OD-19-A/B/C/D): when set, passes defer network
     /// work and obligation discharge while local authoring and
     /// serving continue. Process-local (`Arc`, never durable), read
     /// atomically once per pass, set through the owner surface.
     /// Never a `Wake` variant, never the daemon stop flag.
     pub(super) paused: Arc<AtomicBool>,
+}
+
+/// One member's role at the tip: exactly the log's sets, one role
+/// per device by construction. Owners win over members, members
+/// over readers, so a device named in several sets reads at its
+/// highest privilege.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberRole {
+    /// A member with admission authority.
+    Owner,
+    /// A member without admission authority.
+    Member,
+    /// A read-only participant.
+    Reader,
+}
+
+/// The membership snapshot the roster op serves: the viewing
+/// device plus every tip member with its role, sorted by device
+/// id bytes so reruns render identically. Derived per durable
+/// revision alongside the status; empty exactly when there is no
+/// membership tip, never as a healthy-looking empty roster.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterSnapshot {
+    /// Whether a membership tip existed to read.
+    pub known: bool,
+    /// The device whose engine derived this snapshot.
+    pub viewer: DeviceId,
+    /// One entry per tip member, owner/member/reader.
+    pub roles: Vec<(DeviceId, MemberRole)>,
+}
+
+/// Derive the membership snapshot from the engine's canonical
+/// state: owner-set membership, read-only, commits nothing. Used
+/// by the loop when it publishes a new revision; the roster op
+/// serves the published copy.
+pub(super) fn roster_snapshot(engine: &Engine) -> RosterSnapshot {
+    let viewer = engine.device();
+    let mut roles: Vec<(DeviceId, MemberRole)> = Vec::new();
+    let mut known = false;
+    if let Some(tip) = engine.membership_log().known_state() {
+        known = true;
+        let owners = engine
+            .membership_log()
+            .owners_of(&tip.transition_id)
+            .unwrap_or_default();
+        let members = engine
+            .membership_log()
+            .members_of(&tip.transition_id)
+            .unwrap_or_default();
+        let readers = engine
+            .membership_log()
+            .readers_of(&tip.transition_id)
+            .unwrap_or_default();
+        for device in owners {
+            roles.push((device, MemberRole::Owner));
+        }
+        for device in members {
+            if !roles.iter().any(|(d, _)| *d == device) {
+                roles.push((device, MemberRole::Member));
+            }
+        }
+        for device in readers {
+            if !roles.iter().any(|(d, _)| *d == device) {
+                roles.push((device, MemberRole::Reader));
+            }
+        }
+    }
+    RosterSnapshot {
+        known,
+        viewer,
+        roles,
+    }
 }
 
 /// What the owner publishes for out-of-process consumers at the end
@@ -303,6 +382,8 @@ pub struct LiveNode<V: NamespaceView> {
 pub struct OwnerObservation {
     /// The durable sync observation at pass end.
     pub status: SyncStatus,
+    /// The membership snapshot at pass end, for the roster op.
+    pub roster: RosterSnapshot,
     /// The pass's own intake/fetch/publication report.
     pub report: SyncReport,
     /// The transport health snapshot behind the pass.
@@ -533,6 +614,7 @@ where
                 observation,
                 configured_relays: 0,
                 observed_status: None,
+                observed_roster: None,
                 paused,
             },
             parts,

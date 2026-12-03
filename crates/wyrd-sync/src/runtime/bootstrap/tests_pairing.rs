@@ -366,3 +366,42 @@ fn join_with_wrong_owner_expectation_is_refused_before_disk() {
         "a mismatched expectation never touches disk"
     );
 }
+
+/// A fresh pairing carries no label: the material stays the exact
+/// two lines old owners parse, and only an explicit `--label`
+/// adds the third.
+#[test]
+fn pairing_material_defaults_to_no_label() {
+    let dir = TestDir::new("pairing-no-label");
+    let identity = DeviceIdentitySecret::generate().unwrap();
+    let pairing = pairing_request(&dir.path, "test-pass", &identity).unwrap();
+    assert_eq!(pairing.label, None);
+}
+
+/// The label strips control and bidirectional characters (the
+/// spoofing surface), keeps a single renderable line, and
+/// truncates to the 64-char cap without splitting a code point.
+#[test]
+fn sanitize_device_label_strips_controls_and_bidi() {
+    assert_eq!(sanitize_device_label("Pad"), "Pad");
+    assert_eq!(
+        sanitize_device_label("a\u{202E}b\u{2066}c\u{200E}d\ne"),
+        "abcde"
+    );
+    // Invisible format characters with no rendering function go too.
+    assert_eq!(
+        sanitize_device_label("a\u{200B}b\u{FEFF}c\u{2064}d\u{00AD}e"),
+        "abcde"
+    );
+    assert_eq!(sanitize_device_label("\u{202A}\u{200F}"), "");
+    let long = "x".repeat(100);
+    let clean = sanitize_device_label(&long);
+    assert_eq!(clean.len(), MAX_DEVICE_LABEL_CHARS);
+    // Multi-byte content truncates on char boundaries, never mid-code-point.
+    let emoji = "\u{1F600}".repeat(100);
+    let clean_emoji = sanitize_device_label(&emoji);
+    assert_eq!(clean_emoji.chars().count(), MAX_DEVICE_LABEL_CHARS);
+    assert!(clean_emoji.is_char_boundary(clean_emoji.len()));
+    // Joiners needed for correct rendering survive the strip.
+    assert_eq!(sanitize_device_label("a\u{200D}b"), "a\u{200D}b");
+}

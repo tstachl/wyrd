@@ -9,7 +9,11 @@
 //! field to a domain type fails the build here until the mapping
 //! decides what the wire says about it.
 
-use wyrd_core::live::{OwnerObservation, PendingObligations, PoisonCounts, SyncReport};
+use std::collections::BTreeMap;
+
+use wyrd_core::live::{
+    MemberRole, OwnerObservation, PendingObligations, PoisonCounts, RosterSnapshot, SyncReport,
+};
 use wyrd_core::mutation::{
     FileIdentity, FoldDisposition, FoldForcerOutcome, MutationError, MutationKind, MutationOutcome,
     ParentToken,
@@ -34,13 +38,15 @@ use wyrd_sync::transport::mailbox::MailboxSnapshot;
 
 use wyrd_owner_client::wire::*;
 
+use crate::owner::ledger::LedgerEntry;
+
 /// Encode 32 raw identifier bytes as wire hex.
 fn hex_id(bytes: &[u8; 32]) -> String {
     hex::encode(bytes)
 }
 
 /// Parse wire hex back into 32 raw identifier bytes.
-fn parse_id(raw: &str) -> Result<[u8; 32], String> {
+pub(crate) fn parse_id(raw: &str) -> Result<[u8; 32], String> {
     let bytes = hex::decode(raw).map_err(|error| format!("invalid id hex: {error}"))?;
     bytes
         .try_into()
@@ -751,10 +757,13 @@ pub fn wire_sync_report(report: &SyncReport) -> WireSyncReport {
 }
 
 /// Map `OwnerObservation` to its wire form. Exhaustive destructure:
-/// a new source field fails the build here, not on the wire.
+/// a new source field fails the build here, not on the wire. The
+/// roster snapshot rides its own op, so this mapping names it only
+/// to keep the exhaustiveness check honest.
 pub fn wire_observation(observation: &OwnerObservation) -> WireObservation {
     let OwnerObservation {
         status,
+        roster: _,
         report,
         health,
         passes,
@@ -767,8 +776,92 @@ pub fn wire_observation(observation: &OwnerObservation) -> WireObservation {
     }
 }
 
-/// Map `FileIdentity` to its wire form. Exhaustive destructure:
-/// a new source field fails the build here, not on the wire.
+/// Map a member role to its wire form. Exhaustive match: a new
+/// role fails the build here, never as a silent downgrade.
+pub fn wire_role(role: MemberRole) -> WireRosterRole {
+    match role {
+        MemberRole::Owner => WireRosterRole::Owner,
+        MemberRole::Member => WireRosterRole::Member,
+        MemberRole::Reader => WireRosterRole::Reader,
+    }
+}
+
+/// Map a membership snapshot plus the invitation ledger to its
+/// wire roster. Rows sort by device id bytes here, at the wire
+/// boundary, so reruns over the same membership render identically
+/// no matter which order the snapshot carried. Ledger entries for
+/// departed devices never surface, because a row's invitation
+/// state requires current membership.
+pub fn wire_roster(
+    snapshot: &RosterSnapshot,
+    ledger: &BTreeMap<String, LedgerEntry>,
+    observed_at: u64,
+) -> WireRoster {
+    let is_owner = snapshot
+        .roles
+        .iter()
+        .any(|(device, role)| *device == snapshot.viewer && *role == MemberRole::Owner);
+    // Rows iterate the snapshot's roles, which name tip members
+    // only — ledger entries for departed devices never surface,
+    // because the row's invitation state requires current
+    // membership by construction. Sorted here, at the wire
+    // boundary, so the render order never depends on the
+    // snapshot's carry order.
+    let mut entries: Vec<WireRosterEntry> = snapshot
+        .roles
+        .iter()
+        .map(|(device, role)| {
+            let hex = hex_id(device.as_bytes());
+            let invited = ledger.get(&hex);
+            WireRosterEntry {
+                device_id: hex,
+                role: wire_role(*role),
+                invited_from_here: invited.is_some(),
+                invited_at: invited.map(|entry| entry.written_at),
+                label: invited.and_then(|entry| entry.label.clone()),
+            }
+        })
+        .collect();
+    entries.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+    WireRoster {
+        observed_at,
+        status: if snapshot.known {
+            WireRosterStatus::Known
+        } else {
+            WireRosterStatus::Unknown
+        },
+        viewer: WireRosterViewer {
+            device_id: hex_id(snapshot.viewer.as_bytes()),
+            can_invite: is_owner,
+            can_remove: is_owner,
+            can_transfer: is_owner,
+            can_delete: is_owner,
+        },
+        entries,
+    }
+}
+
+/// Sanitize an inbound display label to safe roster text:
+/// control and bidirectional characters stripped, truncated to the
+/// 64-char cap. An input that sanitizes to nothing is a `Malformed`
+/// refusal, never a stored blank name. Lives here (not at the call
+/// site) because the interface closure bars `wyrd_sync::runtime`
+/// names from the operation surface — the mapping module is the
+/// exempt conversion layer.
+pub fn wire_label(raw: Option<String>) -> Result<Option<String>, String> {
+    match raw {
+        None => Ok(None),
+        Some(text) => {
+            let clean = wyrd_sync::runtime::sanitize_device_label(&text);
+            if clean.is_empty() {
+                return Err("label sanitizes to empty".to_string());
+            }
+            Ok(Some(clean))
+        }
+    }
+}
+
+/// Map `FileIdentity` to its wire form. Exhaustive destructure:/// a new source field fails the build here, not on the wire.
 pub fn wire_file_identity(identity: &FileIdentity) -> WireFileIdentity {
     WireFileIdentity {
         size: identity.size(),

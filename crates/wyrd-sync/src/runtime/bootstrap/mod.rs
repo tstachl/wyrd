@@ -19,8 +19,8 @@ mod pairing;
 pub use invitation::JoinExpectation;
 pub(super) use invitation::{accept_invitation, install_invitation_keys};
 pub(super) use keystore::{create, open_keystore};
-pub use pairing::PairingRequest;
 pub(super) use pairing::{join, pairing_request};
+pub use pairing::{sanitize_device_label, PairingRequest, MAX_DEVICE_LABEL_CHARS};
 
 #[cfg(test)]
 use crate::control::bootstrap::seal_bootstrap;

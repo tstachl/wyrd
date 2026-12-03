@@ -9,30 +9,32 @@ use super::mapping::{
     attr_from_wire, file_identity_from_wire, kind_from_wire, map_policy_error,
     mutation_kind_from_wire, node_from_wire, node_token, wire_attr, wire_dir_entry,
     wire_mutation_error, wire_mutation_outcome, wire_node, wire_presence, wire_retention,
-    wire_retention_policy, wire_sync_report,
+    wire_retention_policy, wire_roster, wire_sync_report,
 };
 use super::server::bound_read_refusal;
 use super::wire::{
-    PathParams, RawRequest, SubmitParams, WireAttr, WireDiagnosticLevel, WireDirEntry,
-    WireDurabilityLevel, WireError, WireErrorCode, WireFileIdentity, WireFreshnessState, WireKind,
-    WireLiveness, WireMutationKind, WireMutationOutcome, WireNode, WireOk, WireParentToken,
-    WirePresence, WireResponse, WireResult, WireRetentionPolicy, OP_CAPTURE_PARENT,
-    OP_DIAGNOSTICS_SET, OP_DIAGNOSTICS_STATUS, OP_FRESHNESS, OP_LIVENESS, OP_LOOKUP, OP_OBSERVE,
+    DismissInvitationParams, PathParams, RawRequest, RecordInvitationParams, SubmitParams,
+    WireAttr, WireDiagnosticLevel, WireDirEntry, WireDurabilityLevel, WireError, WireErrorCode,
+    WireFileIdentity, WireFreshnessState, WireKind, WireLiveness, WireMutationKind,
+    WireMutationOutcome, WireNode, WireOk, WireParentToken, WirePresence, WireResponse, WireResult,
+    WireRetentionPolicy, WireRosterRole, WireRosterStatus, OP_CAPTURE_PARENT, OP_DIAGNOSTICS_SET,
+    OP_DIAGNOSTICS_STATUS, OP_DISMISS_INVITATION, OP_FRESHNESS, OP_LIVENESS, OP_LOOKUP, OP_OBSERVE,
     OP_PAUSE, OP_POLICY_EVICT, OP_POLICY_PIN, OP_POLICY_STATUS, OP_POLICY_UNPIN, OP_READ,
-    OP_READDIR, OP_RESUME, OP_STAT, OP_SUBMIT, WIRE_VERSION,
+    OP_READDIR, OP_RECORD_INVITATION, OP_RESUME, OP_ROSTER, OP_STAT, OP_SUBMIT, WIRE_VERSION,
 };
 use super::{
     OwnerHandles, OwnerServer, MAX_FRAME_BYTES, MAX_OWNER_CONNECTIONS, MAX_SUBMIT_CONTENT_BYTES,
 };
+use crate::owner::ledger::LedgerEntry;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use wyrd_core::live::{LiveParts, PoisonCounts, SyncReport};
+use wyrd_core::live::{LiveParts, MemberRole, PoisonCounts, RosterSnapshot, SyncReport};
 use wyrd_core::projection::Projection;
 use wyrd_core::status::RetentionView;
 use wyrd_core::view::{Attr, ConflictVersion, DirEntry, Kind, Node, RuntimeMaterialization};
@@ -793,6 +795,412 @@ fn observation_before_the_first_pass_is_explicit() {
         other => panic!("liveness before the first pass unexpectedly failed: {other:?}"),
     }
 
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Before the first pass completes, the roster slot is empty:
+/// like `observe`, `roster` refuses as unobserved instead of
+/// answering a known-but-empty roster.
+#[test]
+fn roster_before_the_first_pass_is_unobserved() {
+    let (parts, dir) = composed_parts();
+    let server = OwnerServer::new(OwnerHandles::from_parts(&parts));
+    let response = server.dispatch(RawRequest {
+        v: WIRE_VERSION,
+        id: 1,
+        op: OP_ROSTER.to_string(),
+        params: serde_json::Value::Null,
+    });
+    match response.result {
+        WireResult::Err(error) => assert_eq!(error.code, WireErrorCode::Unobserved),
+        other => panic!("roster before the first pass unexpectedly succeeded: {other:?}"),
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A server whose loop ran at least one pass: the observation slot
+/// (durable status plus roster snapshot) is published. Mirrors the
+/// read-side loop in
+/// `interface_read_side_never_constructs_a_mailbox`; the loop stops
+/// before returning, so the ledger assertions below race nothing.
+/// The drive dir is wired so the invitation ledger reads and writes.
+fn looped_server() -> (OwnerServer, std::path::PathBuf) {
+    let (engine, dir) = scratch_drive();
+    let store = wyrd_format::FsObjectStore::open(dir.clone()).unwrap();
+    let mut daemon = wyrd_core::node::WyrdNode::new(engine, store).unwrap();
+    daemon.put_file("stable.txt", b"repeatable").unwrap();
+    daemon.refresh_live_heads().unwrap();
+    let (mut live, parts) = daemon
+        .into_live(
+            Duration::from_secs(5),
+            &wyrd_core::live::LiveConfig::default(),
+        )
+        .unwrap();
+    let handles = OwnerHandles::from_parts(&parts).with_drive_dir(dir.clone());
+    let server = OwnerServer::new(handles);
+    let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+    let loop_thread = std::thread::spawn(move || {
+        let mut mailbox = NoopMailbox;
+        live.run_loop(
+            &mut mailbox,
+            None::<&mut wyrd_sync::bulk::MemoryBulkSource>,
+            stop,
+            &wyrd_core::live::LiveConfig::default(),
+            &mut |_, _| {},
+        )
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if parts
+            .observation
+            .read()
+            .map(|slot| slot.is_some())
+            .unwrap_or(false)
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the loop published no observation"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    stop.store(true, Ordering::Relaxed);
+    let summary = loop_thread.join().unwrap();
+    assert!(summary.is_ok(), "the loop ends clean on stop");
+    (server, dir)
+}
+
+fn dispatch_roster(server: &OwnerServer) -> wyrd_owner_client::wire::WireRoster {
+    let response = server.dispatch(RawRequest {
+        v: WIRE_VERSION,
+        id: 1,
+        op: OP_ROSTER.to_string(),
+        params: serde_json::Value::Null,
+    });
+    match response.result {
+        WireResult::Ok(ok) => match *ok {
+            WireOk::Roster { roster } => roster,
+            other => panic!("unexpected roster result: {other:?}"),
+        },
+        WireResult::Err(error) => {
+            panic!(
+                "roster unexpectedly failed: {:?} {}",
+                error.code, error.message
+            )
+        }
+    }
+}
+
+/// After a pass, the roster names this device as its own owner
+/// with every permission set: a single-member drive is its own
+/// sole owner, invited by nobody, labelled by nobody.
+#[test]
+fn roster_lists_self_as_owner_with_all_permissions() {
+    let (server, dir) = looped_server();
+    let roster = dispatch_roster(&server);
+    assert_eq!(roster.status, WireRosterStatus::Known);
+    assert_eq!(roster.entries.len(), 1, "one member: {roster:?}");
+    let viewer = roster.viewer.device_id.clone();
+    assert_eq!(roster.entries[0].device_id, viewer);
+    assert_eq!(
+        roster.entries[0].role,
+        WireRosterRole::Owner,
+        "the composing device owns its drive"
+    );
+    assert!(roster.viewer.can_invite);
+    assert!(roster.viewer.can_remove);
+    assert!(roster.viewer.can_transfer);
+    assert!(roster.viewer.can_delete);
+    assert!(!roster.entries[0].invited_from_here);
+    assert_eq!(roster.entries[0].invited_at, None);
+    assert_eq!(roster.entries[0].label, None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Record then dismiss round-trips through the socket: the entry
+/// lands with the server-stamped time, the roster shows it while
+/// the device is a member, and dismissing twice reports the
+/// second as absent — still a success, never a refusal.
+#[test]
+fn record_invitation_round_trip_and_dismiss() {
+    let (server, dir) = looped_server();
+    let viewer = dispatch_roster(&server).viewer.device_id.clone();
+    let response = server.dispatch(RawRequest {
+        v: WIRE_VERSION,
+        id: 2,
+        op: OP_RECORD_INVITATION.to_string(),
+        params: serde_json::to_value(RecordInvitationParams {
+            device: viewer.clone(),
+            out_path: "/tmp/invite".to_string(),
+            label: Some("Pad".to_string()),
+        })
+        .unwrap(),
+    });
+    let written_at = match response.result {
+        WireResult::Ok(ok) => match *ok {
+            WireOk::InvitationRecorded { device, written_at } => {
+                assert_eq!(device, viewer);
+                written_at
+            }
+            other => panic!("unexpected record result: {other:?}"),
+        },
+        WireResult::Err(error) => {
+            panic!(
+                "record unexpectedly failed: {:?} {}",
+                error.code, error.message
+            )
+        }
+    };
+    let roster = dispatch_roster(&server);
+    assert_eq!(roster.entries.len(), 1);
+    assert!(roster.entries[0].invited_from_here);
+    assert_eq!(roster.entries[0].invited_at, Some(written_at));
+    assert_eq!(roster.entries[0].label.as_deref(), Some("Pad"));
+    let response = server.dispatch(RawRequest {
+        v: WIRE_VERSION,
+        id: 3,
+        op: OP_DISMISS_INVITATION.to_string(),
+        params: serde_json::to_value(DismissInvitationParams {
+            device: viewer.clone(),
+        })
+        .unwrap(),
+    });
+    match response.result {
+        WireResult::Ok(ok) => match *ok {
+            WireOk::InvitationDismissed { device, had_entry } => {
+                assert_eq!(device, viewer);
+                assert!(had_entry);
+            }
+            other => panic!("unexpected dismiss result: {other:?}"),
+        },
+        WireResult::Err(error) => {
+            panic!(
+                "dismiss unexpectedly failed: {:?} {}",
+                error.code, error.message
+            )
+        }
+    }
+    let roster = dispatch_roster(&server);
+    assert!(!roster.entries[0].invited_from_here);
+    let response = server.dispatch(RawRequest {
+        v: WIRE_VERSION,
+        id: 4,
+        op: OP_DISMISS_INVITATION.to_string(),
+        params: serde_json::to_value(DismissInvitationParams { device: viewer }).unwrap(),
+    });
+    match response.result {
+        WireResult::Ok(ok) => match *ok {
+            WireOk::InvitationDismissed { had_entry, .. } => assert!(
+                !had_entry,
+                "dismissing nothing reports absence, never a refusal"
+            ),
+            other => panic!("unexpected dismiss result: {other:?}"),
+        },
+        WireResult::Err(error) => {
+            panic!(
+                "dismiss unexpectedly failed: {:?} {}",
+                error.code, error.message
+            )
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Record refuses what it cannot store honestly: unparseable
+/// device ids and labels that sanitize to nothing fail as
+/// `Malformed`, and an overlong out path fails before any write.
+#[test]
+fn record_invitation_refuses_bad_input() {
+    let (server, dir) = looped_server();
+    for (params, name) in [
+        (
+            serde_json::to_value(RecordInvitationParams {
+                device: "zz".to_string(),
+                out_path: "/tmp/invite".to_string(),
+                label: None,
+            })
+            .unwrap(),
+            "unparseable device id",
+        ),
+        (
+            serde_json::to_value(RecordInvitationParams {
+                device: "ab".repeat(32),
+                out_path: "/tmp/invite".to_string(),
+                label: Some("\u{202A}".to_string()),
+            })
+            .unwrap(),
+            "label that sanitizes to nothing",
+        ),
+        (
+            serde_json::to_value(RecordInvitationParams {
+                device: "ab".repeat(32),
+                out_path: String::new(),
+                label: None,
+            })
+            .unwrap(),
+            "empty out path",
+        ),
+        (
+            serde_json::to_value(RecordInvitationParams {
+                device: "ab".repeat(32),
+                out_path: "x".repeat(5000),
+                label: None,
+            })
+            .unwrap(),
+            "overlong out path",
+        ),
+    ] {
+        let response = server.dispatch(RawRequest {
+            v: WIRE_VERSION,
+            id: 5,
+            op: OP_RECORD_INVITATION.to_string(),
+            params,
+        });
+        match response.result {
+            WireResult::Err(error) => assert_eq!(
+                error.code,
+                WireErrorCode::Malformed,
+                "{name} refuses as Malformed"
+            ),
+            ok => panic!("{name} unexpectedly succeeded: {ok:?}"),
+        }
+    }
+    assert!(
+        !dir.join("invitations.json").exists(),
+        "refused records leave no ledger behind"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The roster join, pinned without a loop: departed devices never
+/// surface (the invitation condition requires current membership),
+/// rows sort by device id, and non-owners read back no permissions.
+#[test]
+fn wire_roster_joins_ledger_over_members_only() {
+    use wyrd_format::DeviceId;
+    let owner = DeviceId::from_bytes([0x03; 32]);
+    let member = DeviceId::from_bytes([0x01; 32]);
+    let reader = DeviceId::from_bytes([0x02; 32]);
+    let departed = DeviceId::from_bytes([0x04; 32]);
+    let snapshot = RosterSnapshot {
+        known: true,
+        viewer: member,
+        roles: vec![
+            (owner, MemberRole::Owner),
+            (member, MemberRole::Member),
+            (reader, MemberRole::Reader),
+        ],
+    };
+    let mut ledger = BTreeMap::new();
+    ledger.insert(
+        hex::encode(member.as_bytes()),
+        LedgerEntry {
+            written_at: 100,
+            out_path: "/tmp/a".to_string(),
+            label: Some("Pad".to_string()),
+        },
+    );
+    ledger.insert(
+        hex::encode(departed.as_bytes()),
+        LedgerEntry {
+            written_at: 50,
+            out_path: "/tmp/gone".to_string(),
+            label: None,
+        },
+    );
+    let roster = wire_roster(&snapshot, &ledger, 7);
+    assert_eq!(roster.status, WireRosterStatus::Known);
+    assert_eq!(roster.observed_at, 7);
+    let ids: Vec<_> = roster
+        .entries
+        .iter()
+        .map(|entry| entry.device_id.clone())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            hex::encode(member.as_bytes()),
+            hex::encode(reader.as_bytes()),
+            hex::encode(owner.as_bytes()),
+        ],
+        "rows sort by device id bytes: {ids:?}"
+    );
+    assert!(!roster.viewer.can_invite, "a member holds no permissions");
+    let invited: Vec<_> = roster
+        .entries
+        .iter()
+        .filter(|entry| entry.invited_from_here)
+        .collect();
+    assert_eq!(invited.len(), 1, "only the ledgered member: {roster:?}");
+    assert_eq!(invited[0].invited_at, Some(100));
+    assert_eq!(invited[0].label.as_deref(), Some("Pad"));
+    assert!(
+        !ids.contains(&hex::encode(departed.as_bytes())),
+        "a departed invitee never surfaces"
+    );
+}
+
+/// The roster through the typed client against a running loop:
+/// record, re-observe, dismiss, re-observe. The client is the
+/// adapter the shell builds on — this pins its typed surface plus
+/// the re-read rule (never cached across navigations) end to end.
+#[test]
+fn client_roster_round_trip_reobserves() {
+    let (engine, dir) = scratch_drive();
+    let store = wyrd_format::FsObjectStore::open(dir.clone()).unwrap();
+    let mut daemon = wyrd_core::node::WyrdNode::new(engine, store).unwrap();
+    daemon.put_file("seed.txt", b"seed").unwrap();
+    daemon.refresh_live_heads().unwrap();
+    let (live, parts) = daemon
+        .into_live(
+            Duration::from_secs(5),
+            &wyrd_core::live::LiveConfig::default(),
+        )
+        .unwrap();
+    let server = OwnerServer::new(OwnerHandles::from_parts(&parts).with_drive_dir(dir.clone()));
+    let stop: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+    let loop_thread = spawn_loop(live, stop);
+    let (socket_path, serve_thread) = serve_parts(server, "client-roster.sock", &dir, stop);
+    let mut client = OwnerClient::connect(&socket_path).expect("the owner answers");
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let roster = loop {
+        match client.roster() {
+            Ok(roster) => break roster,
+            Err(ClientError::Refused(error)) => {
+                assert_eq!(error.code, WireErrorCode::Unobserved);
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the loop published no observation"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(other) => panic!("roster unexpectedly failed: {other:?}"),
+        }
+    };
+    assert_eq!(roster.status, WireRosterStatus::Known);
+    assert_eq!(roster.entries.len(), 1, "one member: {roster:?}");
+    let viewer = roster.viewer.device_id.clone();
+    assert_eq!(roster.entries[0].device_id, viewer);
+    assert!(!roster.entries[0].invited_from_here);
+    let (recorded, written_at) = client
+        .record_invitation(&viewer, "/tmp/invite", Some("Pad".to_string()))
+        .expect("record stores");
+    assert_eq!(recorded, viewer);
+    let roster = client.roster().expect("re-observe reads the record");
+    assert!(roster.entries[0].invited_from_here);
+    assert_eq!(roster.entries[0].invited_at, Some(written_at));
+    assert_eq!(roster.entries[0].label.as_deref(), Some("Pad"));
+    assert!(
+        client.dismiss_invitation(&viewer).expect("dismiss deletes"),
+        "the recorded entry reports as present"
+    );
+    let roster = client.roster().expect("re-observe reads the dismiss");
+    assert!(!roster.entries[0].invited_from_here);
+    stop.store(true, Ordering::Relaxed);
+    serve_thread.join().unwrap();
+    let summary = loop_thread.join().unwrap();
+    assert!(summary.is_ok(), "the loop ends clean on stop");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

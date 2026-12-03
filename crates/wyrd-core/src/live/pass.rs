@@ -406,8 +406,20 @@ where
                 }
             },
         };
+        // Same revision key as the status above: membership changes
+        // commit facts, so an unchanged revision means provably
+        // identical sets and the cached snapshot stays exact.
+        let roster = match &self.observed_roster {
+            Some((cached_revision, cached)) if *cached_revision == revision => cached.clone(),
+            _ => {
+                let snapshot = super::roster_snapshot(&self.engine);
+                self.observed_roster = Some((revision, snapshot.clone()));
+                snapshot
+            }
+        };
         let observation = OwnerObservation {
             status,
+            roster,
             report: report.clone(),
             health,
             passes,

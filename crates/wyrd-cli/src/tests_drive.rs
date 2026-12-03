@@ -812,7 +812,10 @@ fn unregistered_pairing_request_never_touches_the_service() {
 
     device_with_control(
         fixture.drive.clone(),
-        DeviceAction::PairingRequest { out: out.clone() },
+        DeviceAction::PairingRequest {
+            out: out.clone(),
+            label: None,
+        },
         "test-pass",
         identity,
         Some(&control),
@@ -839,7 +842,10 @@ fn managed_pairing_request_stops_and_resumes() {
 
     device_with_control(
         fixture.drive.clone(),
-        DeviceAction::PairingRequest { out: out.clone() },
+        DeviceAction::PairingRequest {
+            out: out.clone(),
+            label: None,
+        },
         "test-pass",
         identity,
         Some(&control),

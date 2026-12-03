@@ -70,6 +70,12 @@ pub struct OwnerHandles {
     /// `None` (tests that never run a loop) stores bare, which defers
     /// only, never incorrectly.
     pub waker: Option<Arc<WakeSignal>>,
+    /// The drive directory holding the invitation ledger. The roster
+    /// op reads it and the record/dismiss ops write it; nothing else
+    /// touches it, and the server never opens the durable store
+    /// through it. `None` in fixtures that never compose a drive:
+    /// roster reads then see an empty ledger, never a failure.
+    pub drive_dir: Option<PathBuf>,
     /// Largest whole-file read served in one request.
     pub max_read_bytes: u64,
     /// Largest estimated served-work load of one directory listing.
@@ -99,6 +105,7 @@ impl OwnerHandles {
             scrub: None,
             paused: Arc::clone(&parts.paused),
             waker: None,
+            drive_dir: None,
             max_read_bytes: DEFAULT_MAX_READ_BYTES,
             max_readdir_work: wyrd_core::view::MAX_READDIR_WORK,
             diagnostics: Arc::new(DiagnosticsController::inert()),
@@ -120,6 +127,15 @@ impl OwnerHandles {
     /// never run a loop may skip it and store bare.
     pub fn with_waker(mut self, waker: Arc<WakeSignal>) -> Self {
         self.waker = Some(waker);
+        self
+    }
+
+    /// Point the roster and ledger ops at the drive directory. The
+    /// composer wires this wherever it binds the socket (the socket
+    /// itself lives in this directory); fixtures that never compose
+    /// a drive skip it and read an empty ledger.
+    pub fn with_drive_dir(mut self, drive_dir: PathBuf) -> Self {
+        self.drive_dir = Some(drive_dir);
         self
     }
 
