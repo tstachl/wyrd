@@ -39,7 +39,11 @@ import {
   provisionCreate,
   provisionJoin,
   provisionLeave,
+  provisionMemberRead,
   provisionReconfigure,
+  provisionRemove,
+  provisionRotate,
+  provisionSetOwner,
   reconnect,
   resumeDrive,
   revealInFolder,
@@ -333,8 +337,92 @@ test("provisioning wrappers send one args object per command", async () => {
   ]);
 });
 
-test("provisioning wrappers send the store reference for os-store drives", async () => {
-  // Wire-agreement pin for the store backend: the camelCase keys
+test("member wrappers send one args object per command", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    return {
+      result: { result: "completed", detail: "ready" },
+      observed: { status: "nofile", drives: [], skipped: [] },
+    };
+  });
+  const removed = await provisionRemove({
+    driveDir: "/drives/alpha",
+    identityFile: "/keys/identity",
+    passphraseFile: "/keys/passphrase",
+    device: "a".repeat(64),
+    acknowledged: false,
+  });
+  expect(removed.result.result).toBe("completed");
+  const rotated = await provisionRotate({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+  });
+  expect(rotated.result.result).toBe("completed");
+  const handedOver = await provisionSetOwner({
+    driveDir: "/drives/alpha",
+    identityFile: "/keys/identity",
+    passphraseFile: "/keys/passphrase",
+    device: "c".repeat(64),
+  });
+  expect(handedOver.result.result).toBe("completed");
+  const roster = await provisionMemberRead({
+    driveDir: "/drives/alpha",
+    identityFile: "/keys/identity",
+    passphraseFile: "/keys/passphrase",
+    view: "list",
+  });
+  expect(roster.result.result).toBe("completed");
+  expect(seen).toEqual([
+    {
+      cmd: "provision_remove",
+      args: {
+        args: {
+          driveDir: "/drives/alpha",
+          identityFile: "/keys/identity",
+          passphraseFile: "/keys/passphrase",
+          device: "a".repeat(64),
+          acknowledged: false,
+        },
+      },
+    },
+    {
+      cmd: "provision_rotate",
+      args: {
+        args: {
+          driveDir: "/drives/alpha",
+          credentialBackend: "os-store",
+          credentialAccount: "wyrd-drive-alpha",
+        },
+      },
+    },
+    {
+      cmd: "provision_set_owner",
+      args: {
+        args: {
+          driveDir: "/drives/alpha",
+          identityFile: "/keys/identity",
+          passphraseFile: "/keys/passphrase",
+          device: "c".repeat(64),
+        },
+      },
+    },
+    {
+      cmd: "provision_member_read",
+      args: {
+        args: {
+          driveDir: "/drives/alpha",
+          identityFile: "/keys/identity",
+          passphraseFile: "/keys/passphrase",
+          view: "list",
+        },
+      },
+    },
+  ]);
+});
+
+test("provisioning wrappers send the store reference for os-store drives", async () => {  // Wire-agreement pin for the store backend: the camelCase keys
   // and the file-or-reference shapes below must match
   // `crates/wyrd-desktop/src/commands.rs` verbatim — types alone
   // do not prove the boundary agrees.

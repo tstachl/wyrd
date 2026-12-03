@@ -40,13 +40,15 @@ mod reobserve;
 mod unlock;
 
 pub use argv::{
-    bootstrap_argv, delete_argv, invite_argv, leave_argv, pairing_export_argv, reconfigure_argv,
-    reissue_argv, service_disable_argv, service_enable_argv, service_start_argv, unlock_argv,
-    CredentialSource, SeedFiles,
+    bootstrap_argv, delete_argv, invite_argv, leave_argv, member_read_argv, pairing_export_argv,
+    reconfigure_argv, reissue_argv, remove_argv, rotate_argv, service_disable_argv,
+    service_enable_argv, service_start_argv, set_owner_argv, unlock_argv, CredentialSource,
+    SeedFiles,
 };
 pub use lifecycle::{
-    run_bootstrap, run_delete, run_invite, run_leave, run_pairing_export, run_reconfigure,
-    run_reissue, run_service_disable, run_service_enable, run_service_start,
+    run_bootstrap, run_delete, run_invite, run_leave, run_member_read, run_pairing_export,
+    run_reconfigure, run_reissue, run_remove, run_rotate, run_service_disable, run_service_enable,
+    run_service_start, run_set_owner,
 };
 pub use process::{
     bundled_cli_path, check_cli_version, desktop_build_version, parse_build_info, resolve_cli_bin,
@@ -191,6 +193,81 @@ pub struct ReissueRequest {
     /// Where to write the sealed invitation. An existing file is
     /// refused before any process spawns.
     pub out: PathBuf,
+}
+
+/// Remove a device from the membership (owner-only). Removing the
+/// sole owner is valid but terminal — it empties the owner set and
+/// no future transition can be authorized — so `acknowledged` must
+/// be true (`--yes` at the CLI boundary); the CLI refuses without
+/// it. A frontend omitting the dialog cannot bypass the
+/// requirement.
+#[derive(Debug, Clone)]
+pub struct RemoveRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// Device to remove, 64 hex characters. Public, never a secret.
+    pub device: String,
+    /// Last-owner terminal confirmation. The UI explains the
+    /// consequences; this flag carries the acknowledgement to the CLI.
+    pub acknowledged: bool,
+}
+
+/// Force a fresh epoch secret (owner-only). Membership unchanged.
+#[derive(Debug, Clone)]
+pub struct RotateRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+}
+
+/// Hand ownership to a member (owner-only). Authority comes from the
+/// pre-transition owner set, so the transition author is the
+/// outgoing owner signing the handover — never the incoming one.
+#[derive(Debug, Clone)]
+pub struct SetOwnerRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// The new owner, 64 hex characters. Public, never a secret.
+    pub device: String,
+}
+
+/// Which offline membership projection to read. Reads are offline
+/// projections of the keystore; like the mutating arms they need
+/// exclusive store access, so they ride the same session-stop
+/// discipline — a live owner otherwise refuses with the held-drive
+/// exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemberReadView {
+    /// Members and owners at the canonical tip.
+    List,
+    /// Every observed transition with its canonical status.
+    Log,
+    /// Known tip, frozen conflicts, and held epoch secrets.
+    Status,
+}
+
+/// Read one offline membership projection. Authors nothing; the
+/// report travels as opaque display detail, never parsed — the
+/// paired membership re-observation decides what the display says
+/// about membership, exactly like every other provision report.
+#[derive(Debug, Clone)]
+pub struct MemberReadRequest {
+    /// Absolute drive directory, exact string (shared drive-identity rule).
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
+    /// Which projection to read.
+    pub view: MemberReadView,
 }
 
 /// Stage (or reuse) this device's pairing secret and write the

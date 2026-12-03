@@ -57,7 +57,11 @@ mod sharing;
 mod unlock;
 
 pub use delete::{provision_delete, ProvisionDeleteArgs};
-pub use membership::{provision_leave, MembershipObservation, ProvisionLeaveArgs};
+pub use membership::{
+    provision_leave, provision_member_read, provision_remove, provision_rotate,
+    provision_set_owner, MembershipObservation, ProvisionLeaveArgs, ProvisionMemberReadArgs,
+    ProvisionRemoveArgs, ProvisionRotateArgs, ProvisionSetOwnerArgs,
+};
 pub use onboarding::{
     onboarding_adopt, onboarding_commit, onboarding_defaults, onboarding_new_passphrase,
     onboarding_verify, reveal_in_folder, OnboardingAdoptArgs, OnboardingCommitArgs,
@@ -736,6 +740,10 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         provision::provision_join,
         delete::provision_delete,
         membership::provision_leave,
+        membership::provision_remove,
+        membership::provision_rotate,
+        membership::provision_set_owner,
+        membership::provision_member_read,
         sharing::provision_invite,
         sharing::provision_reissue,
         sharing::pairing_export,

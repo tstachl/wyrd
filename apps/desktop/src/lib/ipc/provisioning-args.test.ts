@@ -8,7 +8,7 @@
 // Run: `bun run test` from `apps/desktop/`.
 
 import { expect, test } from "bun:test";
-import { buildCreateArgs, buildDeleteArgs, buildInviteArgs, buildJoinArgs, buildLeaveArgs, buildPairingExportArgs, buildReconfigureArgs, buildReissueArgs, isPairingHex } from "./provisioning-args.js";
+import { buildCreateArgs, buildDeleteArgs, buildInviteArgs, buildJoinArgs, buildLeaveArgs, buildMemberReadArgs, buildPairingExportArgs, buildReconfigureArgs, buildReissueArgs, buildRemoveArgs, buildRotateArgs, buildSetOwnerArgs, isPairingHex } from "./provisioning-args.js";
 
 test("store create seeds the item and names the reference", () => {
   expect(
@@ -322,5 +322,41 @@ test("reissue and pairing export share the credential shape, minus admission fie
     credentialBackend: "os-store",
     credentialAccount: "wyrd-drive-alpha",
     out: "/tmp/pairing.txt",
+  });
+});
+
+test("remove, rotate, handover and read share the credential shape", () => {
+  const base = {
+    driveDir: "/drives/alpha",
+    credentialMode: "store" as const,
+    storeAccount: "wyrd-drive-alpha",
+    identityFile: null,
+    passphraseFile: null,
+  };
+  expect(
+    buildRemoveArgs({ ...base, device: `  ${"a".repeat(64)}  `, acknowledged: true }),
+  ).toEqual({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+    device: "a".repeat(64),
+    acknowledged: true,
+  });
+  expect(buildRotateArgs(base)).toEqual({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+  });
+  expect(buildSetOwnerArgs({ ...base, device: "c".repeat(64) })).toEqual({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+    device: "c".repeat(64),
+  });
+  expect(buildMemberReadArgs({ ...base, view: "log" })).toEqual({
+    driveDir: "/drives/alpha",
+    credentialBackend: "os-store",
+    credentialAccount: "wyrd-drive-alpha",
+    view: "log",
   });
 });

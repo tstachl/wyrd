@@ -1957,3 +1957,252 @@ fn restart_failure_after_refusal_keeps_the_refusal() {
         other => panic!("a dead owner resolves RestartFailed: {other:?}"),
     }
 }
+
+fn remove_request() -> RemoveRequest {
+    RemoveRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        acknowledged: false,
+    }
+}
+
+/// Remove renders the member verb with the device positional; the
+/// acknowledgement rides `--yes`, absent otherwise — a frontend
+/// omitting the dialog cannot confirm a last-owner removal.
+#[test]
+fn remove_argv_orders_device_positional_and_optional_yes() {
+    let rendered: Vec<String> = remove_argv(&remove_request())
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "remove",
+            &"a".repeat(64),
+        ]
+    );
+    let mut acked = remove_request();
+    acked.acknowledged = true;
+    let rendered: Vec<String> = remove_argv(&acked)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert!(rendered.contains(&"--yes".to_string()));
+}
+
+/// A non-hex device refuses before any process spawns.
+#[test]
+fn remove_argv_refuses_non_hex_device() {
+    let mut short = remove_request();
+    short.device = "abc".to_string();
+    assert!(remove_argv(&short).unwrap_err().contains("64 hex"));
+}
+
+/// Rotate renders the member verb with no device and no flag:
+/// membership unchanged, only the epoch secret turns over.
+#[test]
+fn rotate_argv_carries_no_device_and_no_flag() {
+    let request = RotateRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+    };
+    let rendered: Vec<String> = rotate_argv(&request)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "rotate",
+        ]
+    );
+}
+
+/// Set-owner renders the member verb with the incoming owner as
+/// the positional.
+#[test]
+fn set_owner_argv_orders_incoming_owner_positional() {
+    let request = SetOwnerRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "c".repeat(64),
+    };
+    let rendered: Vec<String> = set_owner_argv(&request)
+        .unwrap()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "member",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "set-owner",
+            &"c".repeat(64),
+        ]
+    );
+    let mut short = request;
+    short.device = "zz".to_string();
+    assert!(set_owner_argv(&short).unwrap_err().contains("64 hex"));
+}
+
+/// Each read view renders the member verb with the view as the
+/// verb: list, log, or status — nothing else differs.
+#[test]
+fn member_read_argv_renders_the_view_as_the_verb() {
+    for (view, verb) in [
+        (MemberReadView::List, "list"),
+        (MemberReadView::Log, "log"),
+        (MemberReadView::Status, "status"),
+    ] {
+        let request = MemberReadRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            view,
+        };
+        let rendered: Vec<String> = member_read_argv(&request)
+            .unwrap()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![
+                "member",
+                "/drives/alpha",
+                "--identity-file",
+                "/keys/identity",
+                "--passphrase-file",
+                "/keys/passphrase",
+                verb,
+            ]
+        );
+    }
+}
+
+/// Per-path refusal pins for `member remove` through a fake CLI:
+/// a last-owner refusal (exit 2) is an expected failure with the
+/// terminal text carried opaquely; a non-member refusal (exit 0,
+/// authors nothing) completes the same way a non-owner leave
+/// does. The caller pairs every path with a membership
+/// re-observation — asserted nowhere here (that pairing needs a
+/// live Tauri app state; see the deferral on
+/// nostr:nevent1qqs29akgvuzntcqg6p5eqwyu5f86y2jph9n27g0hpu6dt5m64ty8hpspz9mhxue69uhkwunpwdczuap49eehgu5ll86)
+/// — which is what decides the display, never this text.
+#[test]
+fn run_remove_distinguishes_terminal_from_empty_refusals() {
+    let dir = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-terminal",
+        std::process::id()
+    ));
+    let request = RemoveRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+        device: "a".repeat(64),
+        acknowledged: false,
+    };
+    // Last-owner refusal: exit 2, terminal text opaque in detail.
+    let cli = fake_cli(
+        "remove-terminal",
+        "Removing the sole owner is valid but terminal",
+        2,
+    );
+    match run_remove(&cli, &request, Duration::from_secs(30)).result {
+        ProvisionResult::ExpectedFailure { detail } => {
+            assert!(
+                detail.contains("sole owner is valid but terminal"),
+                "terminal text rides opaquely: {detail}"
+            );
+        }
+        other => panic!("exit 2 refuses expectedly: {other:?}"),
+    }
+    // Non-member refusal: exit 0, authors nothing — completed.
+    // Display safety rests on the caller pairing every path with
+    // a membership re-observation (unasserted here; see the top
+    // doc and the linked issue-thread deferral), never on this text.
+    let dir_empty = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-empty",
+        std::process::id()
+    ));
+    let cli = fake_cli("remove-empty", "only an owner can remove a device", 0);
+    match run_remove(&cli, &request, Duration::from_secs(30)).result {
+        ProvisionResult::Completed { detail } => {
+            assert!(
+                detail.contains("only an owner can remove"),
+                "empty refusal reads completed: {detail}"
+            );
+        }
+        other => panic!("exit 0 completes even refusing: {other:?}"),
+    }
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+    std::fs::remove_dir_all(&dir_empty).unwrap_or(());
+}
+
+/// A wedged `member remove` resolves unconfirmed like every other
+/// lifecycle path: the wait is bounded by the timeout, the outcome
+/// is unknown by definition, and only a re-read could decide what
+/// the CLI committed before the kill.
+#[test]
+fn run_remove_resolves_unknown_past_the_timeout() {
+    let dir = std::env::temp_dir().join(format!(
+        "wyrd-desktop-fakecli-{}-remove-wedge",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cli = dir.join("wyrd");
+    let version = env!("CARGO_PKG_VERSION");
+    std::fs::write(
+        &cli,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"__build_info\" ]; then\necho \"update build: {version}\"\nexit 0\nfi\nsleep 30\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let start = std::time::Instant::now();
+    let outcome = run_remove(
+        &cli,
+        &RemoveRequest {
+            drive_dir: PathBuf::from("/drives/alpha"),
+            credentials: share_credentials(),
+            device: "a".repeat(64),
+            acknowledged: true,
+        },
+        Duration::from_secs(2),
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "the wait is bounded by the timeout"
+    );
+    assert!(
+        matches!(outcome.result, ProvisionResult::Unknown { .. }),
+        "a wedged remove resolves unknown: {:?}",
+        outcome.result
+    );
+    std::fs::remove_dir_all(&dir).unwrap_or(());
+}
