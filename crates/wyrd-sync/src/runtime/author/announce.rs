@@ -151,9 +151,93 @@ pub(crate) fn announce(
         &sealed_bytes,
         mailbox,
         route_id_of(node_addr),
+        relays_of(node_addr).as_deref(),
         scope,
         budget,
     )
+}
+
+/// Retry pacing for delivered-but-unevidenced announcements, in
+/// publish drains: the first retry waits 12 drains (~a minute at the
+/// default idle cadence), doubling to a 180-drain cap. The
+/// bounded-exponential shape is normative; the constants are tuning,
+/// not protocol.
+const ANNOUNCE_RETRY_BASE_DRAINS: u64 = 12;
+const ANNOUNCE_RETRY_CAP_DRAINS: u64 = 180;
+
+impl Engine {
+    /// One publish-drain opportunity consumed: advances the clock the
+    /// announcement-retry backoff ticks against.
+    pub(super) fn advance_announce_run(&mut self) {
+        self.announce_run = self.announce_run.saturating_add(1);
+    }
+
+    /// Whether one delivered pair may resend on this drain: due when
+    /// no backoff is recorded, or the recorded eligibility drain has
+    /// passed. Restart clears the map, so every pair is due on the
+    /// first drain after a restart.
+    fn announce_retry_due(&self, pair: &(SnapshotId, DeviceId)) -> bool {
+        match self.announce_backoff.get(pair) {
+            None => true,
+            Some((_, eligible)) => self.announce_run >= *eligible,
+        }
+    }
+
+    /// Shed pacing for a pair whose obligation is fresh or whose route
+    /// changed: both resend immediately, and the next accepted send
+    /// seeds pacing anew.
+    fn clear_announce_backoff(&mut self, pair: &(SnapshotId, DeviceId)) {
+        self.announce_backoff.remove(pair);
+    }
+
+    /// Record one relay-accepted send of an already-delivered pair:
+    /// attempts climb, and the next retry waits twice as long up to
+    /// the cap. A first delivery seeds pacing the same way, so the
+    /// first retry of a silently-dropped announcement waits the base
+    /// delay instead of hammering the next pass.
+    fn note_announce_resend(&mut self, pair: (SnapshotId, DeviceId)) {
+        let attempts = self
+            .announce_backoff
+            .get(&pair)
+            .map(|(n, _)| n.saturating_add(1))
+            .unwrap_or(0);
+        let shift = attempts.min(4);
+        let delay = ANNOUNCE_RETRY_BASE_DRAINS
+            .saturating_mul(1 << shift)
+            .min(ANNOUNCE_RETRY_CAP_DRAINS);
+        self.announce_backoff
+            .insert(pair, (attempts, self.announce_run.saturating_add(delay)));
+    }
+
+    /// Delivered-but-unevidenced pairs in the redelivery scope
+    /// whose retry backoff is due: the provisional revisit set.
+    /// Retired pairs never revisit; pending pairs are listed
+    /// elsewhere. One predicate for the selecting pass (which
+    /// snapshots to visit) and the send path (which recipients of
+    /// one snapshot to include), so the two can never disagree
+    /// about who is due.
+    fn backoff_due_pairs(
+        &self,
+        rebuilt: &Rebuilt,
+        scope: &std::collections::BTreeSet<SnapshotId>,
+    ) -> Vec<(SnapshotId, DeviceId)> {
+        rebuilt
+            .runtime
+            .announcement_delivered
+            .iter()
+            .filter(|pair| {
+                let snapshot = pair.0;
+                let recipient = pair.1;
+                scope.contains(&snapshot)
+                    && !rebuilt
+                        .runtime
+                        .announcement_reconciled_pairs
+                        .contains(&(snapshot, recipient))
+                    && self.announce_retry_due(&(snapshot, recipient))
+            })
+            .map(|pair| (pair.0, pair.1))
+            .collect()
+    }
 }
 
 /// The serving endpoint identity behind route bytes, for
@@ -163,6 +247,15 @@ pub(crate) fn announce(
 /// resending, never toward stranding a peer on a dead route.
 fn route_id_of(node_addr: Option<&[u8]>) -> Option<[u8; 32]> {
     node_addr.and_then(endpoint_id)
+}
+
+/// The relay set behind route bytes, for relay-scoped redelivery
+/// eligibility and per-send relay records. Canonical comparison
+/// bytes (`transport::relay_set_bytes`); `None` for missing or
+/// malformed routes, where only the endpoint-id comparison above
+/// applies and unknown relay sets count as changed.
+fn relays_of(node_addr: Option<&[u8]>) -> Option<Vec<u8>> {
+    node_addr.and_then(crate::transport::relay_set_bytes)
 }
 
 /// The redelivery scope gating reopen: the live heads plus their
@@ -261,12 +354,17 @@ pub(crate) fn announce_pending(
     node_addr: Option<&[u8]>,
     budget: &mut PublishBudget,
 ) -> Result<usize, EngineError> {
+    // One drain opportunity consumed: the announcement-retry backoff
+    // ticks against this counter, so pacing survives pass boundaries
+    // and resets on restart with the volatile map.
+    engine.advance_announce_run();
     let rebuilt = engine.cached_rebuilt()?;
     // The live route's endpoint identity, for route-scoped
     // redelivery below. `None` (no serving route) degrades the
     // eligibility to plain pending: repair toward no route is
     // meaningless.
     let route_id = route_id_of(node_addr);
+    let live_relays = relays_of(node_addr);
     // Distinct snapshots with send-eligible obligations, in
     // snapshot-id order (`announce_eligible_for` yields sorted
     // pairs): still-pending pairs plus pairs in the redelivery scope
@@ -279,7 +377,7 @@ pub(crate) fn announce_pending(
     let unioned = requester_gap_evidence(&rebuilt);
     let mut snapshots: Vec<wyrd_format::SnapshotId> = rebuilt
         .runtime
-        .announce_eligible_for(route_id, &scope)
+        .announce_eligible_for(route_id, live_relays.as_deref(), &scope)
         .into_iter()
         .map(|(snapshot, _)| snapshot)
         .collect();
@@ -295,6 +393,21 @@ pub(crate) fn announce_pending(
         .map(|(snapshot, _, _)| snapshot)
         .collect();
     snapshots.append(&mut retransmit);
+    // Provisional acceptance revisits: delivered-but-unevidenced
+    // pairs in the redelivery scope whose backoff is due join the
+    // visit list even with no route change and no evidencing
+    // statement — otherwise a relay-accepted-but-undelivered
+    // envelope the peer never evidences stays discharged forever.
+    // Retired pairs never revisit; pending pairs are already listed.
+    // The send path includes the same pairs per snapshot through
+    // `backoff_due_pairs`, so selection and sending agree on who is
+    // due.
+    let mut backoff_due: Vec<wyrd_format::SnapshotId> = engine
+        .backoff_due_pairs(&rebuilt, &scope)
+        .into_iter()
+        .map(|(snapshot, _)| snapshot)
+        .collect();
+    snapshots.append(&mut backoff_due);
     snapshots.sort();
     snapshots.dedup();
     let mut sent = 0usize;
@@ -451,6 +564,7 @@ fn send_with_live_route(
         &bytes,
         mailbox,
         route_id_of(node_addr),
+        relays_of(node_addr).as_deref(),
         scope,
         budget,
     )?))
@@ -573,6 +687,7 @@ fn reannounce_one(
         &sealed_bytes,
         mailbox,
         None,
+        None,
         scope,
         budget,
     )
@@ -650,19 +765,22 @@ fn reannounce_sealed_bytes(
 
 /// Send the sealed bytes to every send-eligible recipient of one
 /// snapshot — still-pending pairs, pairs in the redelivery scope
-/// discharged against an older route, and delivered-but-unevidenced
-/// pairs the unioned gap evidence re-opens — recording one
-/// delivered marker plus its serving-route record per relay-accepted
-/// send. A send of an already-delivered pair additionally commits
-/// the per-latest-digest retransmit marker, so each newer statement
-/// re-arms its gap exactly once. A send failure returns
-/// immediately with the rest still pending.
+/// discharged against an older route or an older relay set, and
+/// delivered-but-unevidenced pairs the unioned gap evidence re-opens
+/// — recording one delivered marker plus its serving-route and
+/// relay-set records per relay-accepted send. A send of an
+/// already-delivered pair additionally commits the per-latest-digest
+/// retransmit marker, so each newer statement re-arms its gap
+/// exactly once. A send failure returns immediately with the rest
+/// still pending.
+#[allow(clippy::too_many_arguments)]
 fn send_pending_for(
     engine: &mut Engine,
     snapshot: wyrd_format::SnapshotId,
     sealed_bytes: &[u8],
     mailbox: &mut impl Mailbox,
     route_id: Option<[u8; 32]>,
+    live_relays: Option<&[u8]>,
     scope: &std::collections::BTreeSet<wyrd_format::SnapshotId>,
     budget: &mut PublishBudget,
 ) -> Result<usize, EngineError> {
@@ -682,7 +800,7 @@ fn send_pending_for(
     let unioned = requester_gap_evidence(&rebuilt);
     let mut recipients: Vec<wyrd_format::DeviceId> = rebuilt
         .runtime
-        .announce_eligible_for(route_id, scope)
+        .announce_eligible_for(route_id, live_relays, scope)
         .into_iter()
         .filter(|(id, _)| *id == snapshot)
         .map(|(_, recipient)| recipient)
@@ -702,10 +820,53 @@ fn send_pending_for(
             recipients.push(*recipient);
         }
     }
+    // Provisional revisits join the fan-out: the selecting pass
+    // visits this snapshot for its backoff-due pairs, so they join
+    // here even though eligibility alone never lists a delivered
+    // same-route pair without an evidencing statement.
+    for (due_snapshot, recipient) in engine.backoff_due_pairs(&rebuilt, scope) {
+        if due_snapshot == snapshot && !recipients.contains(&recipient) {
+            recipients.push(recipient);
+        }
+    }
+    // Provisional acceptance: relay-accepted pairs are retryable,
+    // not retired. Fresh obligations always send; route-changed
+    // pairs repair immediately (shedding stale pacing); delivered
+    // pairs under the live route resend only when the backoff is
+    // due. A backed-off pair stays eligible — no marker commits, so
+    // the next drain retries it.
+    let mut paced = Vec::with_capacity(recipients.len());
+    for recipient in recipients {
+        let pair = (snapshot, recipient);
+        if !rebuilt.runtime.announcement_delivered.contains(&pair) {
+            engine.clear_announce_backoff(&pair);
+            paced.push(recipient);
+        } else if route_id.is_none()
+            || rebuilt
+                .runtime
+                .route_changed_for(&pair, route_id, live_relays)
+        {
+            // Route repair sends immediately: a changed route
+            // re-addresses, and a withdrawn route must reach the peer
+            // once through the route-update channel. Pacing restarts
+            // after the repair send.
+            engine.clear_announce_backoff(&pair);
+            paced.push(recipient);
+        } else if engine.announce_retry_due(&pair) {
+            paced.push(recipient);
+        } else {
+            tracing::debug!(
+                snapshot = ?snapshot,
+                recipient = ?recipient,
+                "announcement retry backed off; the pair stays eligible"
+            );
+        }
+    }
+    let recipients = paced;
     // Names the send's warn-once marker: one snapshot's fan-out, so
     // the marker still tracks each recipient pair independently.
     let obligation = announcement_obligation(&snapshot);
-    send_sealed_to(
+    let sent = send_sealed_to(
         engine,
         mailbox,
         "announcement",
@@ -728,6 +889,18 @@ fn send_pending_for(
                 recipient,
                 route_id.unwrap_or(crate::runtime::state::WITHDRAWN_ROUTE),
             ));
+            // The relay-set record commits atomically with its
+            // endpoint record, so the two can never diverge across a
+            // crash. Route-less sends record no relay set — absent
+            // counts as changed, so the next routed send re-addresses
+            // like any relay change.
+            if let Some(relays) = live_relays {
+                facts.push(Fact::AnnouncementDeliveredRelays(
+                    snapshot,
+                    recipient,
+                    relays.to_vec(),
+                ));
+            }
             // The one-shot marker commits atomically with the resend
             // it quenches, so a crash between send and marker is
             // impossible: a resend with no marker repeats (harmless —
@@ -752,5 +925,19 @@ fn send_pending_for(
             facts
         },
         budget,
-    )
+    )?;
+    // Provisional-acceptance bookkeeping: every relay-accepted send
+    // of this snapshot paces the pair's next retry. Newly delivered
+    // pairs seed the backoff (their first retry waits the base
+    // delay); resent delivered pairs climb it. Refused sends commit
+    // nothing, so their pacing is untouched and the next drain
+    // retries them immediately.
+    let after = engine.cached_rebuilt()?;
+    for recipient in &recipients {
+        let pair = (snapshot, *recipient);
+        if after.runtime.announcement_delivered.contains(&pair) {
+            engine.note_announce_resend(pair);
+        }
+    }
+    Ok(sent)
 }

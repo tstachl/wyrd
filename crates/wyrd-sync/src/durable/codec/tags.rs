@@ -81,6 +81,14 @@ pub(crate) const TAG_CAPABILITY_RECONCILED: u8 = 0x1B;
 /// exactly which serving endpoint carried it, nothing else.
 /// Crate-visible for the tag-boundary pin below.
 pub(crate) const TAG_ANNOUNCEMENT_DELIVERED_ROUTE: u8 = 0x1C;
+/// The relay set one discharged announcement was sent against:
+/// snapshot (32) ‖ recipient DeviceId (32) ‖ canonical relay-set
+/// bytes (variable). Tag 0x1F: the tag space is append-only. A
+/// redelivery record names the obligation, whom it went to, and
+/// exactly which relay set carried it — the relay half of the route
+/// record above, so relay churn re-opens redelivery without a node-id
+/// change. Crate-visible for the tag-boundary pin below.
+pub(crate) const TAG_ANNOUNCEMENT_DELIVERED_RELAYS: u8 = 0x1F;
 /// A retired announcement obligation: snapshot id (32) ‖ recipient
 /// DeviceId (32) ‖ authenticated statement digest (32). Tag 0x1D:
 /// the tag space is append-only. Fixed 96 bytes — a retirement names
@@ -102,7 +110,7 @@ pub(crate) const TAG_ANNOUNCEMENT_RECONCILED: u8 = 0x1D;
 pub(crate) const TAG_ANNOUNCEMENT_RETRANSMITTED: u8 = 0x1E;
 /// Record tags this version understands. Unknown tags are skipped on
 /// decode for forward compatibility.
-pub(crate) const KNOWN_TAGS: [u8; 30] = [
+pub(crate) const KNOWN_TAGS: [u8; 31] = [
     TAG_TRANSITION,
     TAG_CAPABILITY,
     TAG_ANNOUNCEMENT,
@@ -133,6 +141,7 @@ pub(crate) const KNOWN_TAGS: [u8; 30] = [
     TAG_ANNOUNCEMENT_DELIVERED_ROUTE,
     TAG_ANNOUNCEMENT_RECONCILED,
     TAG_ANNOUNCEMENT_RETRANSMITTED,
+    TAG_ANNOUNCEMENT_DELIVERED_RELAYS,
 ];
 
 /// Resource limits: a corrupt local file must not cause unbounded

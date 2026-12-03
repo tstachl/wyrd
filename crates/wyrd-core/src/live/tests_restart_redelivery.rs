@@ -146,18 +146,20 @@ fn restarted_node_sends_redelivery_with_empty_pending_outbox() {
         &heads,
         &LiveConfig::for_local_sync(),
     );
-    // The restart alone resends no obligations: quiescence
-    // survives the reopen under the same route. The first pass may
-    // still send the once-per-lifetime reconciliation re-probe
-    // (`request_once`'s mark is volatile by design), so quiescence
-    // is pinned on the second pass: by then the probe has stated
-    // its digest, the outbox is still empty, and the route still
-    // matches — a silent pass here means every repair path is
-    // quiet, and the route-B pass below owns the single send.
+    // The restart alone re-offers unevidenced obligations once:
+    // relay acceptance is provisional, and the restart clears the
+    // retry pacing, so the first drain retries every unevidenced
+    // in-scope pair under the recorded route. Quiescence then
+    // returns behind the fresh backoff: the first pass may still
+    // send the once-per-lifetime reconciliation re-probe
+    // (`request_once`'s mark is volatile by design), so full
+    // silence is pinned on the second pass — and the route-B pass
+    // below owns the route-change send.
     node.set_node_addr(Some(route_a.clone()));
-    // Class-level pins through the direct APIs: announcements quiet
-    // under the recorded route, transitions/capabilities quiet with
-    // an empty outbox, nothing to answer with no statements.
+    // Class-level pins through the direct APIs: the resumed
+    // announcement re-offers the unevidenced pair once under the
+    // recorded route; transitions/capabilities stay quiet with an
+    // empty outbox, nothing to answer with no statements.
     let mut mailbox = AcceptingMailbox { sent: Vec::new() };
     assert_eq!(
         node.engine
@@ -167,8 +169,8 @@ fn restarted_node_sends_redelivery_with_empty_pending_outbox() {
                 &mut PublishBudget::unbounded()
             )
             .unwrap(),
-        0,
-        "direct resume under the recorded route is silent"
+        1,
+        "direct resume under the recorded route re-offers the unevidenced pair once"
     );
     let mut mailbox = AcceptingMailbox { sent: Vec::new() };
     assert_eq!(

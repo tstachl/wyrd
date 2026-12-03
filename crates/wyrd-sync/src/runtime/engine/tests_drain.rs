@@ -108,13 +108,15 @@ fn other_members(pair: &Pair, snapshot: &AuthorizedSnapshot) -> Vec<DeviceId> {
     members
 }
 
-/// A partial send followed by a restart resends only the
-/// undischarged obligation: the first recipient's delivered marker
-/// survives, the sealed bytes survive unchanged, the resume sends
-/// exactly the pending recipient, and a drained outbox stays
-/// quiet.
+/// A partial send followed by a restart resends the undischarged
+/// obligation — and re-offers the relay-accepted one: relay
+/// acceptance is provisional, and the restart clears the retry
+/// pacing, so the first drain after a restart retries every
+/// unevidenced in-scope pair once. The sealed bytes survive
+/// unchanged, nothing re-authors, and a drained outbox stays quiet
+/// behind the fresh backoff.
 #[test]
-fn partial_send_then_restart_resends_only_the_unacked() {
+fn partial_send_then_restart_reoffers_the_unevidenced() {
     let (mut pair, controls, _) = scenario();
     assert_eq!(drain_side(&mut pair.relay, &mut pair.a).accepted, 7);
     assert_eq!(drain_side(&mut pair.relay, &mut pair.b).accepted, 6);
@@ -165,7 +167,11 @@ fn partial_send_then_restart_resends_only_the_unacked() {
         Some(sealed_before.as_slice())
     );
 
-    // Resume sends exactly the unacked recipient, then idles.
+    // Resume sends the unacked recipient — and re-offers the
+    // relay-accepted one, whose receipt no evidence confirms: the
+    // restart cleared the retry pacing, so the first drain retries
+    // every unevidenced in-scope pair once. The receiver dedupes
+    // the byte-identical envelope.
     let mut mailbox = RecordingMailbox {
         inner: MemoryMailbox {
             relay: &mut pair.relay,
@@ -178,15 +184,14 @@ fn partial_send_then_restart_resends_only_the_unacked() {
         .engine
         .announce_pending(&mut mailbox, None, &mut PublishBudget::unbounded())
         .unwrap();
-    assert_eq!(sent, 1);
+    assert_eq!(sent, 2);
+    let mut got: Vec<_> = mailbox.recorded.iter().map(|e| e.recipient).collect();
+    got.sort();
+    let mut want = vec![others[0], others[1]];
+    want.sort();
     assert_eq!(
-        mailbox
-            .recorded
-            .iter()
-            .map(|e| e.recipient)
-            .collect::<Vec<_>>(),
-        vec![others[1]],
-        "the resume resends only the unacked recipient"
+        got, want,
+        "the resume sends the unacked recipient and re-offers the unevidenced one"
     );
     assert!(pair.a.engine.pending_announcements().unwrap().is_empty());
     let idle = pair
@@ -196,10 +201,14 @@ fn partial_send_then_restart_resends_only_the_unacked() {
         .unwrap();
     assert_eq!(idle, 0, "a drained outbox stays quiet");
 
-    // The resumed envelope converges at the receiver when it is
-    // addressed there.
+    // The resumed envelopes converge at the receiver when they
+    // are addressed there: each recipient's own envelope lands once.
     let accepted = drain_side(&mut pair.relay, &mut pair.b).accepted;
-    assert_eq!(accepted, usize::from(others[1] == pair.b.device));
+    assert_eq!(
+        accepted,
+        usize::from(others.contains(&pair.b.device)),
+        "each recipient ingests its own envelope"
+    );
     if others[1] == pair.b.device {
         let state = pair.b.engine.runtime_state().unwrap();
         assert!(state.announcement(&id).is_some());
@@ -725,6 +734,118 @@ fn authored_snapshot_survives_restart() {
 fn live_route(byte: u8) -> Vec<u8> {
     let id = iroh::SecretKey::from_bytes(&[byte; 32]).public();
     crate::transport::encode_node_addr(&iroh::EndpointAddr::new(id))
+}
+
+/// A live route with one relay: same shape as `live_route` plus a
+/// relay URL, so relay-set changes exercise redelivery with the
+/// endpoint id held constant.
+fn relayed_route(id_byte: u8, relay: &str) -> Vec<u8> {
+    let id = iroh::SecretKey::from_bytes(&[id_byte; 32]).public();
+    let url: iroh::RelayUrl = relay.parse().unwrap();
+    crate::transport::encode_node_addr(&iroh::EndpointAddr::new(id).with_relay_url(url))
+}
+
+/// One publish drain for side A under a live route: the harness
+/// equivalent of a live-loop publish pass.
+fn drain_a(pair: &mut Pair, route: &[u8]) -> usize {
+    let mut mailbox = MemoryMailbox {
+        relay: &mut pair.relay,
+        owner: pair.a.device,
+    };
+    pair.a
+        .engine
+        .announce_pending(&mut mailbox, Some(route), &mut PublishBudget::unbounded())
+        .unwrap()
+}
+
+/// Provisional acceptance (sync-and-peers.md): a relay-accepted
+/// announcement is retryable, never retired. A delivered pair under
+/// the live route resends on backoff — not every pass — with the
+/// delay doubling per resend; a route change (endpoint id or relay
+/// set) repairs immediately instead of waiting; and the pacing is
+/// volatile, so a restart clears it.
+#[test]
+fn delivered_announcement_retries_on_backoff_not_every_pass() {
+    let (mut pair, controls, _) = scenario();
+    assert_eq!(drain_side(&mut pair.relay, &mut pair.a).accepted, 7);
+    assert_eq!(drain_side(&mut pair.relay, &mut pair.b).accepted, 6);
+    let mut objects = MemoryObjectStore::default();
+    let tree = local_tree(&mut objects);
+    let authored = pair.a.engine.author_snapshot(&objects, tree).unwrap();
+
+    // Discharge under route A: both recipients relay-accept, so the
+    // pairs leave pending with the first retry a base delay out.
+    let route_a = live_route(0xA1);
+    let sent = {
+        let mut mailbox = MemoryMailbox {
+            relay: &mut pair.relay,
+            owner: pair.a.device,
+        };
+        pair.a
+            .engine
+            .announce_snapshot(&authored, &mut mailbox, Some(route_a.as_slice()))
+            .unwrap()
+    };
+    assert_eq!(sent, 2);
+    assert!(pair.a.engine.pending_announcements().unwrap().is_empty());
+
+    // Same route: eleven drains stay silent — delivered but
+    // unevidenced, and the first retry waits the base delay (12
+    // drains), not the next pass.
+    for _ in 0..11 {
+        assert_eq!(
+            drain_a(&mut pair, &route_a),
+            0,
+            "a delivered pair waits out its backoff"
+        );
+    }
+    // Twelfth drain: due — both pairs resend, and the resend climbs
+    // the backoff instead of resetting it.
+    assert_eq!(
+        drain_a(&mut pair, &route_a),
+        2,
+        "the backoff expiry resends"
+    );
+    // Attempts climbed: the next retry waits twice as long.
+    for _ in 0..23 {
+        assert_eq!(
+            drain_a(&mut pair, &route_a),
+            0,
+            "a resent pair backs off exponentially"
+        );
+    }
+    assert_eq!(
+        drain_a(&mut pair, &route_a),
+        2,
+        "the doubled backoff expires"
+    );
+    // A relay-set change with the same endpoint id repairs
+    // immediately instead of waiting out the backoff — and quenches
+    // under the recorded set.
+    let route_a2 = relayed_route(0xA1, "https://relay.example");
+    assert_ne!(route_a, route_a2, "the relay set is the only change");
+    assert_eq!(
+        crate::transport::endpoint_id(&route_a),
+        crate::transport::endpoint_id(&route_a2),
+        "the endpoint id is unchanged"
+    );
+    assert_eq!(
+        drain_a(&mut pair, &route_a2),
+        2,
+        "a relay change re-addresses at once"
+    );
+    assert_eq!(
+        drain_a(&mut pair, &route_a2),
+        0,
+        "the repair quenches under the recorded relay set"
+    );
+    // Restart clears pacing: the volatile map drops with the
+    // process, so no backoff survives it.
+    restart(&mut pair.a, &controls);
+    assert!(
+        pair.a.engine.announce_backoff.is_empty(),
+        "backoff is volatile, never durable"
+    );
 }
 
 /// One chain link with distinct bytes: sequential authoring parents

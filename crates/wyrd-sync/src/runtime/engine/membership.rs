@@ -83,6 +83,8 @@ impl Engine {
             fetch_budget_cooled: BTreeSet::new(),
             fetch_transport_seen: BTreeSet::new(),
             refusal_warned: HashSet::new(),
+            announce_run: 0,
+            announce_backoff: BTreeMap::new(),
             #[cfg(test)]
             crash_stage: None,
             #[cfg(test)]

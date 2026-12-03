@@ -183,6 +183,21 @@ impl RuntimeState {
             .insert((snapshot, recipient), endpoint);
     }
 
+    /// Record the relay set one discharged announcement was sent
+    /// against, in the same batch as its endpoint record. Last write
+    /// wins on replay, like the endpoint record it shadows — a pair
+    /// redelivered under a new relay set records the new set, which
+    /// is what quenches the repair after one resend.
+    pub fn record_announcement_delivered_relays(
+        &mut self,
+        snapshot: SnapshotId,
+        recipient: DeviceId,
+        relays: Vec<u8>,
+    ) {
+        self.announcement_delivered_relays
+            .insert((snapshot, recipient), relays);
+    }
+
     /// Every obligation the send path may discharge under one route,
     /// in `(snapshot, recipient)` order: still-pending pairs plus
     /// discharged pairs for redelivery-scope members whose recorded
@@ -208,9 +223,18 @@ impl RuntimeState {
     /// dialing the dead provider. Unknown recorded routes (chains
     /// predating the record) always count as changed. Transitions and
     /// capabilities are untouched — only announcements carry a route.
+    ///
+    /// `live_relays` is the live route's canonical relay set
+    /// (`transport::relay_set_bytes`), or `None` when the live route
+    /// carries no relay information. A discharged pair whose recorded
+    /// relay set differs re-opens even when the endpoint id matches;
+    /// an absent record (pre-record chain or route-less send) counts
+    /// as changed. Relay order and direct addresses never qualify —
+    /// only set membership.
     pub fn announce_eligible_for(
         &self,
         route: Option<[u8; 32]>,
+        live_relays: Option<&[u8]>,
         scope: &BTreeSet<SnapshotId>,
     ) -> Vec<(SnapshotId, DeviceId)> {
         let mut eligible: Vec<(SnapshotId, DeviceId)> = self
@@ -225,8 +249,7 @@ impl RuntimeState {
                 .iter()
                 .copied()
                 .filter(|pair| {
-                    scope.contains(&pair.0)
-                        && self.announcement_delivered_route.get(pair) != Some(&live)
+                    scope.contains(&pair.0) && self.route_changed_for(pair, Some(live), live_relays)
                 })
                 .collect();
             eligible.append(&mut stale);
@@ -257,6 +280,39 @@ impl RuntimeState {
             eligible.sort();
         }
         eligible
+    }
+
+    /// Relay-set staleness for one discharged pair: a recorded set
+    /// differing from the live one re-opens redelivery; an absent
+    /// record (pre-record chain or route-less send) counts as
+    /// changed, so the next routed send records the set and quenches.
+    /// `None` live relays means no relay information — only the
+    /// endpoint-id comparison applies.
+    fn relays_changed(&self, pair: &(SnapshotId, DeviceId), live: Option<&[u8]>) -> bool {
+        let Some(live_relays) = live else {
+            return false;
+        };
+        match self.announcement_delivered_relays.get(pair) {
+            Some(recorded) => recorded != live_relays,
+            None => true,
+        }
+    }
+
+    /// Whether one discharged pair's recorded route differs from the
+    /// live route — endpoint id or relay set. Unknown records count
+    /// as changed. `None` live route never counts: the withdrawal
+    /// path owns that eligibility, not this comparison.
+    pub fn route_changed_for(
+        &self,
+        pair: &(SnapshotId, DeviceId),
+        route: Option<[u8; 32]>,
+        live_relays: Option<&[u8]>,
+    ) -> bool {
+        let Some(live) = route else {
+            return false;
+        };
+        self.announcement_delivered_route.get(pair) != Some(&live)
+            || self.relays_changed(pair, live_relays)
     }
 
     /// Own-authored in-scope snapshots with a queued recipient whose

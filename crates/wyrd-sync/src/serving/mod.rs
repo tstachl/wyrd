@@ -14,6 +14,7 @@
 //! rehydration is "rebuild from durable state", never "rehydrate bytes".
 
 mod endpoint;
+mod identity;
 mod mirror;
 mod source;
 mod vault;
@@ -38,3 +39,7 @@ pub(crate) use mirror::{drain_mirror, mirror_channel, MirrorItem};
 #[cfg(test)]
 #[path = "tests_serving.rs"]
 mod tests;
+// Endpoint-secret lifecycle pins beside the serving tests.
+#[cfg(test)]
+#[path = "tests_identity.rs"]
+mod tests_identity;

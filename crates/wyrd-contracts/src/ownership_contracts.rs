@@ -460,6 +460,7 @@ const TEST_FILE_PINS: &[&str] = &[
     "crates/wyrd-sync/src/runtime/tests_reconcile.rs",
     "crates/wyrd-sync/src/runtime/tests_records.rs",
     "crates/wyrd-sync/src/runtime/tests_support.rs",
+    "crates/wyrd-sync/src/serving/tests_identity.rs",
     "crates/wyrd-sync/src/serving/tests_serving.rs",
     "crates/wyrd-view/src/view/tests_chunks.rs",
     "crates/wyrd-view/src/view/tests_entry_identity.rs",

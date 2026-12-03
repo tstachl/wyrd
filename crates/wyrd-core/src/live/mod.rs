@@ -186,6 +186,13 @@ pub struct LiveNode<V: NamespaceView> {
     /// endpoint is flushed; `None` sends routeless announcements, as
     /// the loopback contracts do.
     pub(super) node_addr: Option<Vec<u8>>,
+    /// Live-route reader for the publish pass: when the composer
+    /// installs one, every pass re-reads the serving endpoint's
+    /// current address before announcing, so a relay flap mid-run
+    /// surfaces as a route change instead of silently aging the
+    /// installed bytes. The composer owns the endpoint lifecycle;
+    /// this is a read-only view, never ownership.
+    pub(super) route_provider: Option<Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync>>,
     /// Serving-mirror readiness gate for announcement discharge,
     /// installed by the composer alongside the route. `None` discharges
     /// ungated (tests, mirror-less compositions).
@@ -512,6 +519,7 @@ where
                 max_mutation_wait: config.max_mutation_wait,
                 waker,
                 node_addr: None,
+                route_provider: None,
                 serving_barrier: None,
                 serving_flush_budget: config.serving_flush_budget,
                 fetch_pass_budget: config.fetch_pass_budget,
@@ -713,6 +721,28 @@ where
     /// first send.
     pub fn set_node_addr(&mut self, node_addr: Option<Vec<u8>>) {
         self.node_addr = node_addr;
+    }
+
+    /// Install the live-route reader (see the field): the composer
+    /// passes its serving endpoint's current-address view, and every
+    /// publish pass re-reads it before announcing.
+    pub fn set_route_provider(&mut self, provider: Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync>) {
+        self.route_provider = Some(provider);
+    }
+
+    /// Re-read the serving endpoint's current address through the
+    /// installed provider, if any. A changed address updates the
+    /// stored route so the publish pass below announces — and the
+    /// redelivery eligibility re-addresses — under the live route.
+    /// A provider that yields nothing keeps the installed bytes: an
+    /// unreadable endpoint must not withdraw the route by accident.
+    fn refresh_live_route(&mut self) {
+        let current = self.route_provider.as_ref().and_then(|read| read());
+        if let Some(current) = current {
+            if self.node_addr.as_deref() != Some(current.as_slice()) {
+                self.node_addr = Some(current);
+            }
+        }
     }
 
     /// The retrieval route announcements currently discharge with:

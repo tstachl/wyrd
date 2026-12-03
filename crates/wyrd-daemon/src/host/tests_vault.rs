@@ -56,6 +56,11 @@ impl ServeSurface for StubSurface {
         self.addr.clone()
     }
 
+    fn route_provider(&self) -> Arc<dyn Fn() -> Option<Vec<u8>> + Send + Sync> {
+        let addr = self.addr.clone();
+        Arc::new(move || Some(addr.clone()))
+    }
+
     fn serving_barrier(&self) -> Arc<dyn ServingBarrier> {
         Arc::clone(&self.barrier)
     }

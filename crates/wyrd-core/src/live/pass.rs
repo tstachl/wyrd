@@ -184,6 +184,10 @@ where
         // The route is copied out first: selecting it reads the role
         // file through `self` while the discharge below needs the
         // engine mutably, and a route is a hundred bytes per pass.
+        // The live route refreshes first: a relay flap since
+        // installation must announce under the current address,
+        // not the stale installed bytes.
+        self.refresh_live_route();
         let route = self.announce_route().map(|bytes| bytes.to_vec());
         sent += match self
             .engine
