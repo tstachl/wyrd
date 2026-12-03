@@ -60,11 +60,16 @@
 
   // Polite status announcements: what each press did. The block
   // answers "Nothing to clear" where there is nothing to clear.
+  // Entry ages render at open (and on every re-render): a
+  // long-open sheet goes stale until the store changes. Accepted
+  // for v0.4 — the stamp beside each row is the observation time,
+  // never a live age claim.
   let announcement = $state<string | null>(null);
 
   function openEntry(entry: NotificationEntry): void {
+    const wasRead = entry.read;
     onMarkRead(entry.id);
-    announcement = entry.read ? `Opened: ${entry.title}.` : `Marked read and opened: ${entry.title}.`;
+    announcement = wasRead ? `Opened: ${entry.title}.` : `Marked read and opened: ${entry.title}.`;
     onNavigate(entry.view, entry.driveDir);
   }
 

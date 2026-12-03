@@ -54,6 +54,7 @@ function notify(entry: Omit<NotificationEntry, "id" | "observedAtMs" | "read">):
     const id = `n${nextId++}`;
     entries.unshift({ ...entry, id, observedAtMs: Date.now(), read: false });
     clearedCount = null;
+    clearedBatch = [];
     prune();
     return id;
 }

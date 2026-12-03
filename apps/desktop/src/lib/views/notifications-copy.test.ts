@@ -81,5 +81,7 @@ test("toasts carry the same strings as the center entries", () => {
 test("entries navigate to the owning surface", () => {
   expect(sheet).toContain("View in Status");
   expect(sheet).toContain("onNavigate(entry.view, entry.driveDir)");
+  expect(sheet).toContain("const wasRead = entry.read");
+  expect(sheet).toContain("ages render at open");
   expect(app).toContain("navigateNotification");
 });
