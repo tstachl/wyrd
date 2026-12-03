@@ -2105,7 +2105,10 @@ fn member_read_argv_renders_the_view_as_the_verb() {
 /// a last-owner refusal (exit 2) is an expected failure with the
 /// terminal text carried opaquely; a non-member refusal (exit 0,
 /// authors nothing) completes the same way a non-owner leave
-/// does — the re-observed membership decides, never the text.
+/// does. The caller pairs every path with a membership
+/// re-observation — asserted nowhere here (that pairing needs a
+/// live Tauri app state; see the issue thread deferral) — which
+/// is what decides the display, never this text.
 #[test]
 fn run_remove_distinguishes_terminal_from_empty_refusals() {
     let dir = std::env::temp_dir().join(format!(
