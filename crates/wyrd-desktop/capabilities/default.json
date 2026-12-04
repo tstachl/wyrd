@@ -1,9 +1,10 @@
 {
   "identifier": "default",
-  "description": "Least-privilege baseline for the Wyrd desktop shell: the frontend invokes the registered custom commands only, uses the native file picker for credential and invitation paths (runtime provisioning), and drives the borderless macOS header through the window drag region. No other Tauri core or plugin API access.",
+  "description": "Least-privilege baseline for the Wyrd desktop shell: the frontend invokes the registered custom commands only, uses the native file picker for credential and invitation paths (runtime provisioning, including the sealed-invitation save destination), and drives the borderless macOS header through the window drag region. No other Tauri core or plugin API access.",
   "windows": ["main"],
   "permissions": [
     "dialog:allow-open",
+    "dialog:allow-save",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

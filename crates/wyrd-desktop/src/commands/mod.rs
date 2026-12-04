@@ -31,6 +31,7 @@
 
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Runtime};
+use wyrd_owner_client::wire::WireRoster;
 use wyrd_owner_client::{
     WireAttr, WireDiagnosticLevel, WireDirEntry, WireFreshness, WireLiveness, WireMutationKind,
     WireMutationOutcome, WireNode, WireParentToken, WirePolicyStatus, WireSyncStatus,
@@ -206,6 +207,49 @@ pub async fn observe<R: Runtime>(
     drive_dir: String,
 ) -> Result<WireSyncStatus, BackendError> {
     exchange(app, "observe", drive_dir, move |backend| backend.observe()).await
+}
+
+/// The membership projection with the invitation ledger joined
+/// in: the viewing device, its explicit permissions, and one row
+/// per tip member. Read-only; the ledger writes ride their own ops.
+#[tauri::command]
+pub async fn roster<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+) -> Result<WireRoster, BackendError> {
+    exchange(app, "roster", drive_dir, move |backend| backend.roster()).await
+}
+
+/// Record an invitation in this app's local ledger: the invited
+/// device, where the invitation file went, and the optional display
+/// label from the pairing material. Answers with the server-stamped
+/// write time as `(device, written_at)`.
+#[tauri::command]
+pub async fn record_invitation<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    device: String,
+    out_path: String,
+    label: Option<String>,
+) -> Result<(String, u64), BackendError> {
+    exchange(app, "record_invitation", drive_dir, move |backend| {
+        backend.record_invitation(&device, &out_path, label)
+    })
+    .await
+}
+
+/// Forget one invitation: delete its ledger entry. Absence is still
+/// a success (`false`), never a refusal.
+#[tauri::command]
+pub async fn dismiss_invitation<R: Runtime>(
+    app: AppHandle<R>,
+    drive_dir: String,
+    device: String,
+) -> Result<bool, BackendError> {
+    exchange(app, "dismiss_invitation", drive_dir, move |backend| {
+        backend.dismiss_invitation(&device)
+    })
+    .await
 }
 
 /// Transport health plus the last pass report, pinned to the pass
@@ -716,6 +760,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         readdir,
         read,
         observe,
+        roster,
+        record_invitation,
+        dismiss_invitation,
         liveness,
         freshness,
         capture_parent,
@@ -768,6 +815,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wyrd_owner_client::wire::{
+        WireRoster, WireRosterEntry, WireRosterRole, WireRosterStatus, WireRosterViewer,
+    };
     use wyrd_owner_client::{
         WireError, WireErrorCode, WireFileIdentity, WireFreshnessState, WireKind, WirePolicyRow,
         WirePolicyStatus, WirePresence, WireRetentionPolicy,
@@ -923,6 +973,95 @@ mod tests {
             serde_json::to_value(&refusal).unwrap(),
             serde_json::json!({"code": "NotFound", "message": "no such path"})
         );
+    }
+
+    /// The roster shapes serialize verbatim for the Devices tab.
+    /// The frontend mirrors in `apps/desktop/src/lib/ipc/results.ts`
+    /// must read exactly this. Roles and roster status are bare
+    /// strings, never tagged objects; `invited_at`/`label` absent
+    /// from an uninvited row arrive as `null`, never dropped; the
+    /// record answer is a `(device, written_at)` tuple array; the
+    /// dismiss answer is a bare boolean. The JSON below is copied
+    /// into `results.test.ts` verbatim.
+    #[test]
+    fn roster_shapes_serialize_verbatim() {
+        let roster = WireRoster {
+            observed_at: 1_700_000_000,
+            status: WireRosterStatus::Known,
+            viewer: WireRosterViewer {
+                device_id: "a".repeat(64),
+                can_invite: true,
+                can_remove: true,
+                can_transfer: true,
+                can_delete: true,
+            },
+            entries: vec![
+                WireRosterEntry {
+                    device_id: "a".repeat(64),
+                    role: WireRosterRole::Owner,
+                    invited_from_here: false,
+                    invited_at: None,
+                    label: Some("alpha".to_string()),
+                },
+                WireRosterEntry {
+                    device_id: "b".repeat(64),
+                    role: WireRosterRole::Member,
+                    invited_from_here: true,
+                    invited_at: Some(1_700_000_001),
+                    label: None,
+                },
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&roster).unwrap(),
+            serde_json::json!({
+                "observed_at": 1700000000,
+                "status": "Known",
+                "viewer": {
+                    "device_id": "a".repeat(64),
+                    "can_invite": true,
+                    "can_remove": true,
+                    "can_transfer": true,
+                    "can_delete": true,
+                },
+                "entries": [
+                    {
+                        "device_id": "a".repeat(64),
+                        "role": "Owner",
+                        "invited_from_here": false,
+                        "invited_at": null,
+                        "label": "alpha",
+                    },
+                    {
+                        "device_id": "b".repeat(64),
+                        "role": "Member",
+                        "invited_from_here": true,
+                        "invited_at": 1700000001,
+                        "label": null,
+                    },
+                ],
+            })
+        );
+        // `Unknown` is the default so a reader from before this
+        // operation parses an older answer without inventing a claim.
+        assert_eq!(
+            serde_json::to_value(WireRosterStatus::Unknown).unwrap(),
+            serde_json::json!("Unknown")
+        );
+        // The record answer is the ledger entry as stored: the tuple
+        // rides as an array, never an object.
+        let recorded = ("b".repeat(64), 1_700_000_001u64);
+        assert_eq!(
+            serde_json::to_value(&recorded).unwrap(),
+            serde_json::json!(["b".repeat(64), 1700000001])
+        );
+        // The dismiss answer is a bare boolean: absence is still a
+        // success (`false`), never a refusal.
+        assert_eq!(
+            serde_json::to_value(false).unwrap(),
+            serde_json::json!(false)
+        );
+        assert_eq!(serde_json::to_value(true).unwrap(), serde_json::json!(true));
     }
 
     /// The diagnostics shapes serialize verbatim for the shell. The

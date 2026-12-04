@@ -8,19 +8,22 @@
 //
 // Run: `bun run test` from `apps/desktop/`.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import UnlockView from "./UnlockView.svelte";
 
-beforeEach(async () => {
+beforeAll(async () => {
   await GlobalRegistrator.register();
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
 });
 
 afterEach(async () => {
   cleanup();
-  await GlobalRegistrator.unregister();
 });
 
 function props(overrides: Record<string, unknown> = {}) {
@@ -30,8 +33,10 @@ function props(overrides: Record<string, unknown> = {}) {
     detail: "no owner serves and no service definition exists",
     pending: false,
     identityReady: true,
+    credentialReference: null,
     unlockError: null,
     onUnlock: async (_passphrase: string, _useStore: boolean) => {},
+    onRefreshCredentials: () => {},
     ...overrides,
   };
 }
@@ -73,6 +78,8 @@ test("the file fallback stays disabled where the identity gate never resolved", 
   // file fallback, where the gate still blocks the form.
   await fireEvent.click(getByRole("button", { name: "Credential files (operator)" }));
   await tick();
+  await fireEvent.click(getByRole("button", { name: "Credential files (operator)" }));
+  await tick();
   const entry = getByLabelText("Drive passphrase") as HTMLInputElement;
   await fireEvent.input(entry, { target: { value: "hunter2-hunter2" } });
   await tick();
@@ -109,4 +116,41 @@ test("a refused unlock renders its outcome on the card", async () => {
     props: props({ unlockError: "wrong passphrase (exit 2)" }),
   });
   expect(getByText("wrong passphrase (exit 2)")).toBeDefined();
+});
+
+test("a known backend pins the mode with no choice to offer", async () => {
+  const seen: Array<{ passphrase: string; useStore: boolean }> = [];
+  const { getByLabelText, getByRole, queryByText } = render(UnlockView, {
+    props: props({
+      credentialReference: { backend: "os-store", account: "wyrd-drive-alpha" },
+      onUnlock: async (passphrase: string, useStore: boolean) =>
+        void seen.push({ passphrase, useStore }),
+    }),
+  });
+  await tick();
+  // The backend is fixed at creation: no chooser, store mode pinned.
+  expect(queryByText("Credential storage")).toBeNull();
+  const entry = getByLabelText("Drive passphrase") as HTMLInputElement;
+  await fireEvent.input(entry, { target: { value: "hunter2-hunter2" } });
+  await tick();
+  await fireEvent.click(getByRole("button", { name: "Unlock for this session" }));
+  await tick();
+  await tick();
+  expect(seen).toEqual([{ passphrase: "hunter2-hunter2", useStore: true }]);
+});
+
+test("an unobserved backend asks once, then never again", async () => {
+  let reads = 0;
+  const { getByRole } = render(UnlockView, {
+    props: props({
+      credentialReference: null,
+      onRefreshCredentials: () => void (reads += 1),
+    }),
+  });
+  await tick();
+  // Unknown backend: the chooser shows inline — unlocking cannot
+  // guess which backend the drive was created with.
+  expect(getByRole("button", { name: "OS credential store" })).toBeTruthy();
+  expect(getByRole("button", { name: "Credential files (operator)" })).toBeTruthy();
+  expect(reads).toBe(1);
 });

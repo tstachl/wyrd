@@ -1,11 +1,11 @@
 // Wording pins for the per-drive auto-start toggle
-// (`./UnavailableView.svelte`, `./SettingsView.svelte`). The toggle
-// records a login-start preference and never implies the owner
-// answered; the managed stop states keep their explicit Start.
-// Terminology is frozen: both surfaces use "Start drive service at
-// login" for a drive with a definition (desktop-lifecycle.md, R-D1).
-// The Settings card additionally describes the outcome; the label
-// itself may not drift.
+// (`./SettingsView.svelte`). The toggle records a login-start
+// preference and never implies the owner answered. Terminology is
+// frozen: "Start drive service at login" for a managed drive
+// (desktop-lifecycle.md, R-D1). The recovery card
+// (`./UnavailableView.svelte`) carries no toggle — starting a
+// stopped drive is a deliberate act there, and the preference lives
+// in exactly one place.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
@@ -14,10 +14,10 @@ import { expect, test } from "bun:test";
 const unavailable = await Bun.file(`${import.meta.dir}/UnavailableView.svelte`).text();
 const settings = await Bun.file(`${import.meta.dir}/SettingsView.svelte`).text();
 
-test("both toggle surfaces use the frozen label", () => {
-  for (const view of [unavailable, settings]) {
-    expect(view).toContain("Start drive service at login");
-  }
+test("only Settings carries the toggle, under the frozen label", () => {
+  expect(settings).toContain("Start drive service at login");
+  expect(unavailable).not.toContain("Start drive service at login");
+  expect(unavailable).not.toContain("onToggleEnablement");
 });
 
 test("the Settings card describes the outcome, not the mechanism", () => {
@@ -32,19 +32,8 @@ test("the Settings card describes the outcome, not the mechanism", () => {
 });
 
 test("the toggle never claims to start anything", () => {
-  for (const view of [unavailable, settings]) {
-    expect(view).not.toContain("will start the service");
-    expect(view).not.toContain("starts now");
-  }
-  expect(unavailable).toContain("a disabled drive stays stopped");
-  expect(unavailable).toContain("until started manually");
-});
-
-test("the unavailable toggle hides on definition-less and unanswered states", () => {
-  expect(unavailable).toContain(
-    '(serviceState.state === "stopped" || serviceState.state === "wedged") &&\n      onToggleEnablement !== undefined',
-  );
-  expect(unavailable).toContain("a session-posture drive has no unit to");
+  expect(settings).not.toContain("will start the service");
+  expect(settings).not.toContain("starts now");
 });
 
 test("the settings toggle renders only for managed drives", () => {

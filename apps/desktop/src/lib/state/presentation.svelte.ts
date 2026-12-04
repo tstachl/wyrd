@@ -44,6 +44,7 @@ import type {
   SocketResolution,
   WireFreshness,
   WireLiveness,
+  WireRoster,
   WireSyncStatus,
 } from "$lib/ipc/results.js";
 
@@ -54,7 +55,7 @@ export type OwnerAvailability = "unknown" | "available" | "unavailable";
  * it is not a selection. `provision` is the dedicated add-a-drive page,
  * not a drive-scoped view.
  */
-export type ShellView = "status" | "provision" | "lifecycle" | "settings";
+export type ShellView = "status" | "devices" | "provision" | "lifecycle" | "settings";
 
 /**
  * One view's last successful answer, stamped at observation. The
@@ -89,6 +90,8 @@ let availabilityByDrive = $state<Record<string, OwnerAvailability>>({});
 let lifecycleSnapshot = $state<Stamped<RegistryState> | null>(null);
 /** Per-drive status snapshots, keyed by absolute drive directory. */
 let statusSnapshots = $state<Record<string, Stamped<StatusSnapshot>>>({});
+/** Per-drive roster snapshots, keyed by absolute drive directory. */
+let rosterSnapshots = $state<Record<string, Stamped<WireRoster>>>({});
 /** Per-drive settings snapshots, keyed by absolute drive directory. */
 let settingsSnapshots = $state<Record<string, Stamped<DriveSettingsState>>>({});
 /** Per-drive credential references, observed through the CLI. Absent means not observed yet. */
@@ -143,6 +146,10 @@ export const presentation = {
   statusSnapshotFor(driveDir: string): Stamped<StatusSnapshot> | null {
     return statusSnapshots[driveDir] ?? null;
   },
+  /** This drive's last roster answer, stamped — null where this drive never answered this session. */
+  rosterSnapshotFor(driveDir: string): Stamped<WireRoster> | null {
+    return rosterSnapshots[driveDir] ?? null;
+  },
   /** This drive's last settings answer, stamped — null where this drive never answered this session. */
   settingsSnapshotFor(driveDir: string): Stamped<DriveSettingsState> | null {
     return settingsSnapshots[driveDir] ?? null;
@@ -192,6 +199,9 @@ export const presentation = {
   },
   storeStatus(driveDir: string, data: StatusSnapshot): void {
     statusSnapshots[driveDir] = stamp(data);
+  },
+  storeRoster(driveDir: string, data: WireRoster): void {
+    rosterSnapshots[driveDir] = stamp(data);
   },
   storeSettings(driveDir: string, data: DriveSettingsState): void {
     settingsSnapshots[driveDir] = stamp(data);

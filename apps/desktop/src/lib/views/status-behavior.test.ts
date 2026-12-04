@@ -25,11 +25,13 @@ import {
   HEAD_B,
   liveness,
   observe,
+  rosterOwner,
+  statusPaused,
   statusSnapshot,
+  statusSyncing,
 } from "../../shots/fixtures.js";
 import type { Served, WirePolicyStatus } from "$lib/ipc/results.js";
 import type { IpcResult } from "$lib/ipc/types.js";
-import type { PolicyCounts } from "$lib/ipc/operations.js";
 
 beforeAll(async () => {
   await GlobalRegistrator.register();
@@ -47,14 +49,13 @@ function props(overrides: Record<string, unknown> = {}) {
   const ok = <T>(value: T): Promise<IpcResult<T>> => Promise.resolve({ ok: true, value });
   return {
     snapshot: { data: statusSnapshot(), observedAtMs: Date.now() },
+    roster: null,
     availability: "available" as const,
     pending: false,
     error: null,
     transportNotice: null,
     onRefresh: () => {},
-    onPolicyPin: () => ok<PolicyCounts>([1, 0, 1, 0]),
-    onPolicyUnpin: () => ok<PolicyCounts>([1, 1, 1, 0]),
-    onPolicyEvict: () => ok<PolicyCounts>([1, 1, 1, 0]),
+    onAddDevice: () => {},
     onPolicyStatus: () =>
       ok<Served<WirePolicyStatus>>([
         { files: [], conflicts: [], dirs: 0, symlinks_skipped: 0, complete: true },
@@ -74,18 +75,42 @@ test("no observation renders nothing from memory", async () => {
   await tick();
   expect(queryByText("No observation yet")).not.toBeNull();
   expect(document.body.textContent).toContain("Nothing is filled in from memory.");
-  expect(queryByText("Sync activity")).toBeNull();
+  expect(queryByText("Devices")).toBeNull();
 });
 
-test("the first-run card points at the share form, never a verdict", async () => {
+test("the first-run hero invites sharing, never a verdict", async () => {
   const first = observe({ known_members: 1, peers: [], live_heads: [] });
-  const { queryByText } = render(StatusView, {
+  const { queryByText, getByRole } = render(StatusView, {
     props: props({ snapshot: { data: statusSnapshot(first, "FreshEmpty"), observedAtMs: 1 } }),
   });
   await tick();
-  expect(queryByText("This is a new drive")).not.toBeNull();
+  expect(queryByText("Ready to share")).not.toBeNull();
   expect(queryByText("Divergence")).toBeNull();
-  expect(document.body.textContent).toContain("Share this drive");
+  expect(document.body.textContent).toContain("Only this device is a member");
+  expect(getByRole("button", { name: "Add device" })).toBeTruthy();
+});
+
+test("a paused loop reads Paused in the hero and the tile, never Up to date", async () => {
+  const { getByRole } = render(StatusView, {
+    props: props({ snapshot: { data: statusPaused, observedAtMs: 1 } }),
+  });
+  await tick();
+  expect(document.body.textContent).toContain("Paused");
+  expect(document.body.textContent).not.toContain("Up to date");
+  // The primary action lives in the hero, not the card below it.
+  expect(getByRole("button", { name: "Resume sync" })).toBeTruthy();
+  // The hero names the state once — no attention echo.
+  expect(document.body.textContent).not.toContain("Synchronization is paused.");
+});
+
+test("waiting work reads Syncing in the hero and the tile", async () => {
+  render(StatusView, {
+    props: props({ snapshot: { data: statusSyncing, observedAtMs: 1 } }),
+  });
+  await tick();
+  expect(document.body.textContent).toContain("Syncing");
+  expect(document.body.textContent).not.toContain("Waiting");
+  expect(document.body.textContent).not.toContain("Up to date");
 });
 
 test("two eligible heads name each authoring branch", async () => {
@@ -105,14 +130,20 @@ test("two eligible heads name each authoring branch", async () => {
     ],
   });
   render(StatusView, {
-    props: props({ snapshot: { data: statusSnapshot(diverged), observedAtMs: 1 } }),
+    props: props({
+      snapshot: { data: statusSnapshot(diverged), observedAtMs: 1 },
+      roster: { data: rosterOwner(), observedAtMs: 1 },
+    }),
   });
   await tick();
   expect(document.body.textContent).toContain("Diverged");
-  // Each branch names the device that authored it (first 8 hex of the snapshot id).
-  expect(document.body.textContent).toContain("cccccccc");
-  expect(document.body.textContent).toContain("dddddddd");
-  expect(document.body.textContent).toContain("This drive has diverged: more than one eligible head.");
+  // Each branch names the device that authored it (labels from the roster),
+  // marking this device's own branch.
+  expect(document.body.textContent).toContain("Field laptop");
+  expect(document.body.textContent).toContain("Device bbbbbbbb");
+  expect(document.body.textContent).toContain("epoch 3");
+  expect(document.body.textContent).toContain("— this device");
+  expect(document.body.textContent).toContain("This drive has more than one branch");
 });
 
 test("pending heads make no claim either way", async () => {
@@ -123,17 +154,17 @@ test("pending heads make no claim either way", async () => {
     props: props({ snapshot: { data: statusSnapshot(incomplete), observedAtMs: 1 } }),
   });
   await tick();
-  expect(document.body.textContent).toContain("Incomplete — no claim");
+  expect(document.body.textContent).toContain("Incomplete");
   expect(document.body.textContent).not.toContain("No divergence observed");
 });
 
-test("a complete single-head picture claims no divergence, never convergence", async () => {
+test("a complete single-head picture shows no divergence card, never convergence", async () => {
   const { queryByText } = render(StatusView, { props: props() });
   await tick();
-  // The divergence badge is the verdict: it names what was observed,
-  // never "converged" (the convergence counter lives in the
-  // technical disclosure as a count, not a verdict).
-  expect(queryByText("No divergence observed")).not.toBeNull();
+  // No divergence card at all where there is nothing to decide —
+  // and never a "converged" verdict (the convergence counter lives
+  // in the technical disclosure as a count, not a verdict).
+  expect(queryByText("Divergence")).toBeNull();
   expect(queryByText("Diverged")).toBeNull();
   expect(queryByText("Incomplete — no claim")).toBeNull();
 });

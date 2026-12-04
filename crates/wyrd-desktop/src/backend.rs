@@ -29,6 +29,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use wyrd_owner_client::wire::WireRoster;
 use wyrd_owner_client::{
     ClientError, OwnerClient, WireAttr, WireDiagnosticLevel, WireDirEntry, WireError,
     WireFreshness, WireLiveness, WireMutationKind, WireMutationOutcome, WireNode, WireParentToken,
@@ -216,6 +217,35 @@ impl DesktopBackend {
     /// socket is not a durable fact.
     pub fn liveness(&self) -> Result<WireLiveness, BackendError> {
         self.with_client(|client| client.liveness())
+    }
+
+    /// The membership projection with the invitation ledger joined
+    /// in: the viewing device, its explicit permissions, and one row
+    /// per tip member. Read-only; the ledger writes ride their own
+    /// ops. `Unobserved` (no pass completed yet) arrives as
+    /// `Refused`, explicitly, never as a known-but-empty roster.
+    pub fn roster(&self) -> Result<WireRoster, BackendError> {
+        self.with_client(|client| client.roster())
+    }
+
+    /// Record an invitation in this app's local ledger: the invited
+    /// device, where the invitation file went, and the optional
+    /// display label from the pairing material. Answers with the
+    /// server-stamped write time. CLI invites never call this, so
+    /// they never appear on the roster.
+    pub fn record_invitation(
+        &self,
+        device: &str,
+        out_path: &str,
+        label: Option<String>,
+    ) -> Result<(String, u64), BackendError> {
+        self.with_client(|client| client.record_invitation(device, out_path, label))
+    }
+
+    /// Forget one invitation: delete its ledger entry. Absence is
+    /// still a success (`false`), never a refusal.
+    pub fn dismiss_invitation(&self, device: &str) -> Result<bool, BackendError> {
+        self.with_client(|client| client.dismiss_invitation(device))
     }
 
     /// The projection freshness judgment: fresh empty, fresh

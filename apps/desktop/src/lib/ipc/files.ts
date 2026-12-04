@@ -47,3 +47,18 @@ export async function pickExistingFile(title: string): Promise<string | null> {
     return null;
   }
 }
+
+/** Pick a save destination, or `null` where the user cancels or the native picker is unavailable. */
+export async function pickSaveFile(title: string): Promise<string | null> {
+  try {
+    const dialog = await import("@tauri-apps/plugin-dialog");
+    const picked: unknown = await dialog.save({ title });
+    if (typeof picked === "string") return picked;
+    if (typeof picked === "object" && picked !== null && "path" in picked && typeof picked.path === "string") {
+      return picked.path;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

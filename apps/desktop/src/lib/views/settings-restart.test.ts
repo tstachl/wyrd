@@ -44,7 +44,7 @@ test("restart verdict never claims application", () => {
 });
 
 test("session path never asks the shell to hold the passphrase", () => {
-  expect(view).toContain("then unlock with the passphrase to start it again with the saved values");
+  expect(view).toContain("then unlock with the passphrase to start it again");
   expect(view).not.toContain("remember");
 });
 

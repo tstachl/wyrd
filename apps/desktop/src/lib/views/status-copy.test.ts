@@ -1,9 +1,9 @@
 // Wording pins for the frozen status terminology
 // (`docs/design/product-terminology.md`, R-D2 and R-D6) and for the
-// redesigned three-layer Status screen. Plain fact labels live in the
-// view; the summary, attention and first-run sentences are pure
-// helpers in `format.ts`, so both sources pin here. Retired names and
-// the UTC clock wording pin absent.
+// redesigned Status screen. The hero headline plus the three tiles
+// sit above the cards; the summary, attention and first-run
+// sentences are pure helpers in `format.ts`, so both sources pin
+// here. Retired names and the UTC clock wording pin absent.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
@@ -16,10 +16,51 @@ const observed = await Bun.file(`${import.meta.dir}/ObservedNote.svelte`).text()
 // reintroduction with different line breaks cannot evade them.
 const flat = view.replace(/\s+/g, " ");
 
+test("the hero names one per-state headline with age and refresh beside it", () => {
+  for (const headline of [
+    "Ready to share",
+    "Up to date",
+    "Paused",
+    "Diverged",
+    "Catching up",
+    "Syncing",
+    "Stale copy",
+    "Needs attention",
+  ]) {
+    expect(formatSrc).toContain(headline);
+  }
+  expect(view).toContain("{hero.headline}");
+  expect(view).toContain("{hero.body}");
+  expect(view).toContain("Add device");
+  expect(view).toContain("onAddDevice");
+  // The hero shows the shell's observation age, never the UTC
+  // publication clock; publication age lives only in the Drive data
+  // rows below (pinned in the Drive-data test).
+  expect(view).toContain("formatObservedAge(snapshot.observedAtMs, nowMs)");
+  // The hero stacks on narrow windows instead of clipping.
+  expect(view).toContain("min-[540px]:flex-row");
+  expect(view).toContain("min-w-0");
+});
+
+test("the tiles state three separate facts, never one verdict", () => {
+  for (const label of ["Devices", "Connection", "Sync"]) {
+    expect(view).toContain(`{tile.label}`);
+    expect(formatSrc).toContain(`label: "${label}"`);
+  }
+  expect(formatSrc).toContain("This device only");
+  expect(formatSrc).toContain("relays connected");
+  expect(formatSrc).toContain("Nothing waiting");
+  // Tiles stack on narrow windows instead of clipping.
+  expect(view).toContain("min-[560px]:grid-cols-3");
+  expect(view).not.toContain("Converged</span>");
+  expect(view).not.toContain("AvailabilityBadge");
+});
+
 test("status cards carry the frozen dimension names", () => {
-  for (const title of ["Sync activity", "Drive activity", "Drive data"]) {
+  for (const title of ["Drive activity", "Drive data", "Divergence", "Kept on this device"]) {
     expect(view).toContain(title);
   }
+  expect(view).not.toContain("Sync activity");
   expect(view).not.toContain("Durable observation");
   expect(flat).not.toMatch(/>\s*Liveness\s*</);
   expect(flat).not.toMatch(/>\s*Freshness\s*</);
@@ -56,26 +97,46 @@ test("load-bearing clauses pin verbatim, not just labels", () => {
 });
 
 test("technical detail lives behind a disclosure", () => {
-  expect(view).toContain("Show technical detail");
-  expect(view).toContain("Hide technical detail");
-  // The mechanism counters moved out of the primary cards.
+  expect(view).toContain("Technical detail");
+  expect(view).toContain("12 values for support and debugging");
+  expect(view).toContain('"Show"');
+  expect(view).toContain('"Hide"');
+  // The mechanism counters moved out of the primary cards into
+  // Sync, History and Local groups with no slash-tuples left.
   for (const label of [
     'label="Durability"',
     'label="Converged"',
     'label="Passes"',
-    'label="Revision / generation"',
+    'label="Revision"',
+    'label="Generation"',
     'label="Relay stream"',
   ]) {
     const at = view.indexOf(label);
     expect(at).toBeGreaterThan(view.indexOf("<Collapsible.Content>"));
   }
+  expect(view).not.toContain("Revision / generation");
+  expect(view).not.toContain("{status.freshness.revision} / {status.freshness.generation}");
+  expect(view).not.toContain("{status.observe.queue.outbox} / {status.observe.queue.carries}");
+  expect(view).not.toContain("{status.observe.materialization.pinned} / {status.observe.materialization.cached}");
 });
 
-test("the summary is a sentence of separate facts", () => {
-  expect(view).toContain("{summary}");
+test("narrow windows reflow: every multi-column grid names its base track", () => {
+  // Regression pin for the ~740 px clip: a `grid` with only a
+  // breakpoint track falls back to an implicit max-content column
+  // below the breakpoint and props the page wider than the window.
+  // No md:/lg: breakpoint grid remains; the tiles grid names its
+  // base through the min-[560px] track.
+  expect(view).not.toContain("md:grid-cols-2");
+  expect(view).not.toContain("lg:grid-cols");
+  expect(view).toContain("min-[540px]:flex-row");
+  expect(view).toContain("min-[560px]:grid-cols-3");
+});
+
+test("the hero replaces the glance sentence; tiles replace the sync-activity card", () => {
+  expect(view).not.toContain("{summary}");
   expect(formatSrc).toContain("not shared with another device yet");
   expect(formatSrc).toContain("relays connected");
-  // No verdict badge in the glance layer.
+  // No verdict badge anywhere.
   expect(view).not.toContain("Converged</span>");
   expect(view).not.toContain("AvailabilityBadge");
 });
@@ -87,9 +148,10 @@ test("attention renders only for observed problems", () => {
   expect(formatSrc).toContain("The served data is stale:");
 });
 
-test("a new drive gets a first-run state, not a grid of zeros", () => {
-  expect(view).toContain("{#if firstRun}");
-  expect(view).toContain("This is a new drive");
+test("a new drive gets the Ready-to-share hero, not a grid of zeros", () => {
+  expect(view).toContain("{#if !firstRun}");
+  expect(formatSrc).toContain("Ready to share");
+  expect(formatSrc).toContain("Only this device is a member, so there is nothing to sync yet.");
   expect(formatSrc).toContain("facts.knownMembers === 1 && facts.peers === 0 && facts.freshEmpty");
 });
 
@@ -131,21 +193,23 @@ test("the empty state keeps the original visual rhythm", () => {
 });
 
 test("divergence renders as observed state, never a health verdict", () => {
-  // The card exists with its dimension name and the three states.
+  // The card exists with its dimension name and renders only where
+  // there is something to decide — never an empty verdict.
   expect(view).toContain("Divergence");
-  expect(view).toContain("No divergence observed");
-  expect(view).toContain("Incomplete — no claim");
+  expect(view).toContain('divergence.kind !== "none-observed"');
+  expect(view).not.toContain("No divergence observed");
+  expect(view).not.toContain("One branch at most");
+  expect(view).toContain("Incomplete</Badge>");
   expect(view).toContain("Diverged</Badge>");
-  // No convergence claim: the glance layer already refuses a green
-  // verdict, and the divergence card must not smuggle one back.
+  // No convergence claim anywhere on the page.
   expect(flat).not.toMatch(/>\s*Converged\s*</);
-  // Branch rows name facts in the core's shape, never @N numbering.
-  expect(view).toContain("{branch.label}");
-  expect(view).not.toContain("@N");
+  // Branch rows name the roster label and epoch, never raw hashes.
+  expect(view).toContain("rosterLabelFor(branch.author");
+  expect(view).toContain("epoch ${branch.epoch}");
   // What-differs is explicitly not compared here; the incomplete
   // picture makes no claim.
-  expect(view).toContain("not compared in this view");
-  expect(view).toContain("No divergence claim is made");
+  expect(view).toContain("comparing them is not part of this view");
+  expect(view).toContain("the rest is still unknown");
   // A diverged count without rows names the gap instead of an
   // empty list.
   expect(view).toContain("Branches not observed");
@@ -155,29 +219,27 @@ test("divergence renders as observed state, never a health verdict", () => {
   expect(view).toContain("observe.convergence.pending_heads");
 });
 
-test("device storage is one bounded path, never a policy manager", () => {
+test("device storage is a read-only list, never a policy manager", () => {
   expect(view).toContain("Kept on this device");
   expect(view).toContain("One path at a time.");
-  expect(view).toContain("terminal answer, never a");
-  // The three operations keep, release, and release-remote-only —
-  // never delete, never remote removal.
-  expect(view).toContain("Keep here");
-  expect(view).toContain("Stop keeping");
-  expect(view).toContain("Release copy…");
-  expect(view).toContain("Release this device's copy");
-  expect(view).toContain("never deletes drive data");
-  // Eviction is a deliberate two-step with its meaning attached.
-  expect(view).toContain("evictArmed");
-  expect(view).toContain("Releasing frees this device's bytes only.");
+  expect(view).toContain("Read-only");
+  // No mutation buttons anywhere: keeping and releasing live in
+  // the file manager, not on this page.
+  expect(view).not.toContain("Keep here");
+  expect(view).not.toContain("Stop keeping");
+  expect(view).not.toContain("Release copy");
+  expect(view).not.toContain("runPolicyOp");
+  expect(view).not.toContain("evictArmed");
+  expect(view).not.toContain("policyOutcome");
+  // The read-only check path stays: path input plus Check.
+  expect(view).toContain('id="storage-path"');
+  expect(view).toContain("Check");
   // Incomplete walks read as partial, with the narrowing pointer.
   expect(view).toContain("Prefix, not the whole");
   expect(view).toContain("narrow the path");
   // Rows cap at eight with an overflow line, never an unbounded list.
   expect(view).toContain("read.files.slice(0, 8)");
   expect(view).toContain("narrow the path to see them");
-  // Outcomes render terminal answers: counts plus the fresh re-read.
-  expect(view).toContain("policyOutcome = describePolicyCounts(op, result.value)");
-  expect(view).toContain("{policyOutcome}");
   expect(view).toContain("{policyError}");
 });
 
@@ -189,7 +251,7 @@ test("the pass-loop switch is one control, never a sync manager", () => {
   expect(view).toContain("runSwitchOp");
   expect(view).toContain("onRefresh();");
   // Pausing defers work only — never deletion, never remote removal.
-  expect(view).toContain("defers network work and obligation discharge");
+  expect(view).toContain("defers network work from the next pass");
   expect(view).toContain("never removes anything remotely");
   // Outcomes name the read-back switch; errors keep the taxonomy.
   expect(view).toContain("Synchronization is now paused");

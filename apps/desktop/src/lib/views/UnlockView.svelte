@@ -9,12 +9,13 @@ success or failure. Never persisted here, never logged. -->
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
+  import * as InputGroup from "$lib/components/ui/input-group/index.js";
   import { Spinner } from "$lib/components/ui/spinner/index.js";
   import { storeAccountFor } from "./format.js";
   import CredentialStorageToggle from "./credential-storage-toggle.svelte";
   import LockKeyholeIcon from "@lucide/svelte/icons/lock-keyhole";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
-  import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import type { CredentialReference } from "$lib/ipc/results.js";
 
   interface Props {
     driveLabel: string;
@@ -25,18 +26,45 @@ success or failure. Never persisted here, never logged. -->
     pending: boolean;
     /** False where the start-up gate never verified credential paths — file unlock cannot run. Store unlock needs only the drive name. */
     identityReady: boolean;
+    /** This drive's credential backend as observed from its deployment
+     * config. The backend is fixed at creation, so a known backend
+     * leaves no choice to offer. Null until observed. */
+    credentialReference: CredentialReference | null;
     /** The last unlock attempt's refused outcome, or null where it completed. */
     unlockError: string | null;
     onUnlock: (passphrase: string, useStore: boolean) => Promise<void>;
+    /** Read the deployment config; the view calls it once per drive while the backend is unobserved. */
+    onRefreshCredentials: () => void;
   }
 
-  let { driveLabel, driveName, detail, pending, identityReady, unlockError, onUnlock }: Props = $props();
+  let { driveLabel, driveName, detail, pending, identityReady, credentialReference, unlockError, onUnlock, onRefreshCredentials }: Props = $props();
 
   let passphrase = $state("");
   let showPassphrase = $state(false);
   let working = $state(false);
   let localError: string | null = $state(null);
   let useStore = $state(true);
+
+  // The backend is fixed at creation: a known backend pins the
+  // mode, and only an unobserved backend asks. Read once per drive;
+  // a refused read renders its outcome and stays put.
+  const knownBackend = $derived(
+    credentialReference?.backend === "os-store"
+      ? "store"
+      : credentialReference?.backend === "file"
+        ? "file"
+        : null,
+  );
+  let credAttemptedFor: string | null = $state(null);
+  $effect(() => {
+    if (knownBackend !== null) {
+      useStore = knownBackend === "store";
+    }
+    if (credentialReference === null && credAttemptedFor !== driveLabel) {
+      credAttemptedFor = driveLabel;
+      onRefreshCredentials();
+    }
+  });
 
   const busy = $derived(pending || working);
   const storeAccount = $derived(driveName === null ? null : storeAccountFor(driveName));
@@ -79,21 +107,25 @@ success or failure. Never persisted here, never logged. -->
     </Card.Title>
     <Card.Description>
       <span class="font-mono text-xs">{driveLabel}</span> — this drive isn't running. Unlock it
-      with its passphrase for this session, or use the recovery below.
+      with its passphrase for this session.
     </Card.Description>
   </Card.Header>
   <Card.Content class="flex flex-col gap-4">
     {#if detail !== null}
-      <Alert.Root>
-        <KeyRoundIcon />
-        <Alert.Description class="text-foreground/80">{detail}</Alert.Description>
-      </Alert.Root>
+      <details class="text-left text-xs">
+        <summary class="cursor-pointer text-muted-foreground underline-offset-4 hover:underline">
+          Details
+        </summary>
+        <p class="mt-1 break-words text-muted-foreground">{detail}</p>
+      </details>
     {/if}
     <!-- Toggle extracted to a child component: sibling interactive
       templates inline here break the happy-dom re-registration the
       mounted tests rely on (second mount crashes traversing the
       cloned template). -->
-    <CredentialStorageToggle useStore={useStore} onSelect={(next) => (useStore = next)} />
+    {#if knownBackend === null}
+      <CredentialStorageToggle useStore={useStore} onSelect={(next) => (useStore = next)} />
+    {/if}
     {#if useStore}
       <p class="text-xs leading-relaxed text-muted-foreground">
         Loads this drive's identity from its store item — one item per drive,
@@ -107,27 +139,33 @@ success or failure. Never persisted here, never logged. -->
     {/if}
     <Field.Field>
       <Field.Label for="unlock-passphrase">Drive passphrase</Field.Label>
-      <Input
-        id="unlock-passphrase"
-        type={showPassphrase ? "text" : "password"}
-        bind:value={passphrase}
-        disabled={busy}
-        autocomplete="current-password"
-        placeholder="Enter the drive passphrase"
-        onkeydown={(event) => {
-          if (event.key === "Enter") void submit();
-        }}
-      />
+      <InputGroup.Root>
+        <InputGroup.Input
+          id="unlock-passphrase"
+          type={showPassphrase ? "text" : "password"}
+          bind:value={passphrase}
+          disabled={busy}
+          autocomplete="current-password"
+          placeholder="Enter the drive passphrase"
+          onkeydown={(event) => {
+            if (event.key === "Enter") void submit();
+          }}
+        />
+        <InputGroup.Addon align="inline-end">
+          <InputGroup.Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onclick={() => (showPassphrase = !showPassphrase)}
+          >
+            {showPassphrase ? "Hide" : "Show"}
+          </InputGroup.Button>
+        </InputGroup.Addon>
+      </InputGroup.Root>
       <Field.Description>
         Typed only — never stored. Rebooting this device or locking the drive locks it
-        again. Quitting the app leaves the drive running. <button
-          type="button"
-          class="underline underline-offset-2"
-          disabled={busy}
-          onclick={() => (showPassphrase = !showPassphrase)}
-        >
-          {showPassphrase ? "Hide" : "Show"}
-        </button>
+        again. Quitting the app leaves the drive running.
       </Field.Description>
     </Field.Field>
     {#if localError !== null}
@@ -142,9 +180,11 @@ success or failure. Never persisted here, never logged. -->
         <Alert.Description>{unlockError}</Alert.Description>
       </Alert.Root>
     {/if}
-    {#if useStore ? storeAccount === null : !identityReady}
+    {#if !working && !canSubmit}
       <p class="text-xs leading-relaxed text-muted-foreground">
-        {#if useStore}
+        {#if passphrase === ""}
+          Enter the drive passphrase above.
+        {:else if useStore && storeAccount === null}
           Unlock needs this drive's registry name to derive its store item.
         {:else}
           Unlock needs this device's verified identity — finish the identity check first.

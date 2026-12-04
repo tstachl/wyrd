@@ -9,7 +9,7 @@
 
 export type NotificationKind = "result-ok" | "result-failed" | "attention";
 
-export type NotificationView = "status" | "settings" | "drives";
+export type NotificationView = "status" | "devices" | "settings" | "drives";
 
 export interface NotificationEntry {
     /** Opaque identity for read/clear bookkeeping, never an address. */

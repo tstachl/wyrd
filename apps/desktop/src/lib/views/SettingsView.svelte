@@ -1,12 +1,20 @@
-<!-- Settings: this drive's limits as a form, one field per limit.
-Absent keys leave Wyrd's default in place, and the shell does not know
-that value — so a field renders "Using Wyrd's default", never a
-filled-in number. The form is the primary surface for every state;
-the settings-file JSON sits behind an Advanced disclosure with no
-suggested values. Edits commit one sparse update (set-list plus
-clear-list for this drive only) through the installed CLI and the
-shared transaction; the saved limits take effect at the drive's next
-start, never live.
+<!-- Settings in four slim sections: General (read-only rows),
+Storage & sync (the storage limit up front, the other four limits
+collapsed under More limits), Export a copy (one row over the
+hybrid picker-plus-entry form), and a Remove this drive danger row.
+Membership lives on the Devices tab — no share or member forms
+here. App-wide diagnostics live behind the Unavailable overlay's
+Troubleshoot disclosure instead of a drive-page card.
+
+The single storage field and the four grouped fields share one
+bound snippet; absent keys leave Wyrd's default in place, and the
+shell does not know that value — so a field renders "Using Wyrd's
+default", never a filled-in number. The settings-file JSON sits
+behind an Edit settings file toggle with no suggested values. Edits
+commit one sparse update (set-list plus clear-list for this drive
+only) through the installed CLI and the shared transaction; the
+saved limits take effect at the drive's next start, never live. The
+Save/Cancel bar renders only once something has changed.
 
 One removal action ends this device's membership. Its confirmation
 offers two choices: keep local data (the `member leave` path) or take
@@ -25,9 +33,9 @@ after the choice and resumes it on a refusal. -->
   import * as Card from "$lib/components/ui/card/index.js";
   import * as Alert from "$lib/components/ui/alert/index.js";
   import * as Field from "$lib/components/ui/field/index.js";
-  import * as ToggleGroup from "$lib/components/ui/toggle-group/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
+  import * as RadioGroup from "$lib/components/ui/radio-group/index.js";
   import * as Empty from "$lib/components/ui/empty/index.js";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Checkbox } from "$lib/components/ui/checkbox/index.js";
@@ -37,12 +45,10 @@ after the choice and resumes it on a refusal. -->
   import CopyButton from "$lib/components/copy-button.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import CredentialStorageToggle from "./credential-storage-toggle.svelte";
-  import DiagnosticsCard from "./DiagnosticsCard.svelte";
   import type { Stamped } from "$lib/state/presentation.svelte.js";
-  import type { IpcResult } from "$lib/ipc/types.js";
-  import type { CredentialReference, Diagnostics, DiagnosticsExport, DriveSettingsState, EnablementState, FinderIntegration, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SocketResolution, SparseUpdateArgs, WireDiagnosticLevel, WireSoleOwnerState } from "$lib/ipc/results.js";
-  import type { ProvisionDeleteArgs, ProvisionInviteArgs, ProvisionLeaveArgs, ProvisionMemberReadArgs, ProvisionReissueArgs, ProvisionRemoveArgs, ProvisionRotateArgs, ProvisionSetOwnerArgs, DriveExportArgs, MemberReadView, PairingExportArgs } from "$lib/ipc/operations.js";
-  import { buildDeleteArgs, buildDriveExportArgs, buildInviteArgs, buildLeaveArgs, buildMemberReadArgs, buildPairingExportArgs, buildReissueArgs, buildRemoveArgs, buildRotateArgs, buildSetOwnerArgs, isPairingHex, type CredentialMode } from "$lib/ipc/provisioning-args.js";
+  import type { CredentialReference, DriveSettingsState, EnablementState, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SparseUpdateArgs, WireSoleOwnerState } from "$lib/ipc/results.js";
+  import type { ProvisionDeleteArgs, ProvisionLeaveArgs, DriveExportArgs } from "$lib/ipc/operations.js";
+  import { buildDeleteArgs, buildDriveExportArgs, buildLeaveArgs, type CredentialMode } from "$lib/ipc/provisioning-args.js";
   import {
     credentialModeFor,
     describeProvisionResult,
@@ -53,6 +59,8 @@ after the choice and resumes it on a refusal. -->
     restartKindFor,
     SETTING_BOUNDS,
     storeAccountFor,
+    validateBoundInput,
+    type SettingBound,
   } from "./format.js";
   import {
     buildSparseDraft,
@@ -62,6 +70,7 @@ after the choice and resumes it on a refusal. -->
   } from "./settings-draft.js";
   import { pickExistingDirectory } from "$lib/ipc/files.js";
   import ObservedNote from "./ObservedNote.svelte";
+  import { previewOpenAll } from "../preview-open.js";
   import FileQuestionIcon from "@lucide/svelte/icons/file-question";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
@@ -85,7 +94,7 @@ after the choice and resumes it on a refusal. -->
     credentialReference: CredentialReference | null;
     pending: boolean;
     transportNotice: string | null;
-    /** The pair the identity gate verified; paths only, never contents. */
+    /** The pair the verified identity check produced; paths only, never contents. */
     identityFile: string | null;
     passphraseFile: string | null;
     onRefresh: () => void;
@@ -98,39 +107,11 @@ after the choice and resumes it on a refusal. -->
     /** End membership and remove local data — the dialog's other choice. Same null-on-advance contract. */
     onDelete: (args: ProvisionDeleteArgs) => Promise<ProvisionReport | null>;
     /**
-     * Admit one device and seal its invitation — the Share card's
-     * invite form. Resolves the report (with the post-run membership
-     * observation), or null where navigation took over; a transport
-     * throw is not an outcome. Reports render inline.
-     */
-    onInvite: (args: ProvisionInviteArgs) => Promise<ProvisionReport | null>;
-    /** Reseal one admitted device's invitation — the Share card's reissue form. Same report contract. */
-    onReissue: (args: ProvisionReissueArgs) => Promise<ProvisionReport | null>;
-    /** Write this device's public pairing material — the Share card's export form. Same report contract. */
-    onPairingExport: (args: PairingExportArgs) => Promise<ProvisionReport | null>;
-    /**
      * Materialize this drive's namespace to a plain tree — the
-     * Export card's form. The output needs no wyrd software to
+     * Export row's form. The output needs no wyrd software to
      * read afterward. Same report contract; reports render inline.
      */
     onDriveExport: (args: DriveExportArgs) => Promise<ProvisionReport | null>;
-    /**
-     * Remove one device from the membership — the Members card's
-     * remove form. `acknowledged` is true only where the person
-     * checked the terminal consequence in the dialog. Same report
-     * contract; reports render inline.
-     */
-    onRemove: (args: ProvisionRemoveArgs) => Promise<ProvisionReport | null>;
-    /** Turn over the epoch secret — the Members card's rotate form. Same report contract. */
-    onRotate: (args: ProvisionRotateArgs) => Promise<ProvisionReport | null>;
-    /** Hand ownership to a member — the Members card's handover form. Same report contract. */
-    onSetOwner: (args: ProvisionSetOwnerArgs) => Promise<ProvisionReport | null>;
-    /**
-     * Read one offline membership projection — the Members card's
-     * roster readout. Authors nothing; the report renders verbatim
-     * and is never parsed.
-     */
-    onMemberRead: (args: ProvisionMemberReadArgs) => Promise<ProvisionReport | null>;
     /** Apply one sparse update; the report carries the outcome plus the post-run observation. */
     onApply: (update: SparseUpdateArgs) => Promise<SettingsWriteReport>;
     /**
@@ -168,21 +149,9 @@ after the choice and resumes it on a refusal. -->
     onToggleEnablement?: (enable: boolean) => Promise<string | null>;
     /** Re-read the registry and return to the drive list. */
     onRefreshDrives: () => void;
-    /** The persisted app-wide diagnostics level, stamped at the last read. */
-    diagnosticsSnapshot: Stamped<Diagnostics> | null;
-    /** This build's Finder capability. Null until first observed. */
-    finderIntegration: FinderIntegration | null;
-    /** Latest structured socket resolution. Null until first observed. */
-    socketResolution: SocketResolution | null;
-    /** Re-read the persisted level; null when the read failed. */
-    onRefreshDiagnostics: () => Promise<Diagnostics | null>;
-    /** Set the app-wide level on this drive's owner and read it back. */
-    onDiagnosticsSet: (level: WireDiagnosticLevel) => Promise<IpcResult<WireDiagnosticLevel>>;
-    /** Explicitly collect a temporary local diagnostics bundle. */
-    onExport: () => Promise<DiagnosticsExport>;
   }
 
-  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onInvite, onReissue, onPairingExport, onDriveExport, onRemove, onRotate, onSetOwner, onMemberRead, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, diagnosticsSnapshot, finderIntegration, socketResolution, onRefreshDiagnostics, onDiagnosticsSet, onExport }: Props = $props();
+  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onDriveExport, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null }: Props = $props();
 
   const restartKind = $derived(restartKindFor(session));
 
@@ -244,7 +213,7 @@ after the choice and resumes it on a refusal. -->
   // reason. The two dialog choices stay alternatives, not a sequence
   // (see the module comment).
   let confirmRemoval = $state(false);
-  let confirmDelete = $state(false);
+  let removeChoice: "keep" | "delete" = $state("keep");
   let deleteConfirmName = $state("");
   let removalWorking = $state(false);
   let removalReport = $state<ProvisionReport | null>(null);
@@ -279,6 +248,15 @@ after the choice and resumes it on a refusal. -->
   );
   const credentialsReady = $derived(
     credentialMode === "store" ? storeAccount !== null : fileCredentialsReady,
+  );
+
+  /** What the credential backend is still missing, in plain words. */
+  const credentialBlocker = $derived(
+    !credentialsReady
+      ? credentialMode === "store" && storeAccount === null
+        ? "this drive's registry name"
+        : "this device's verified identity"
+      : null,
   );
 
   // Draft: one pending sparse update for this drive. `inputs` holds
@@ -320,6 +298,24 @@ after the choice and resumes it on a refusal. -->
       fieldErrors = next;
     }
   }
+
+  /** Leaving a field validates it at once, so a bad value errors
+   * under the field instead of waiting for Save — and Save stays
+   * disabled while any visible error stands. */
+  function validateField(key: string): void {
+    const text = inputs[key];
+    if (text === undefined || text === "") return;
+    const error = validateBoundInput(key, text);
+    const next = { ...fieldErrors };
+    if (error === null) {
+      delete next[key];
+    } else {
+      next[key] = error;
+    }
+    fieldErrors = next;
+  }
+
+  const invalid = $derived(Object.keys(fieldErrors).length > 0);
 
   /** Per-field reset: empty text always, plus a clear only for a key that was set. */
   function resetBound(key: string): void {
@@ -402,36 +398,10 @@ after the choice and resumes it on a refusal. -->
   let toggling = $state(false);
   let toggleReport = $state<{ ok: boolean; detail?: string } | null>(null);
 
-  // Share-card state lives beside `busy`: the sharing forms
-  // join the same per-drive busy discipline as removal.
-  let inviteDevice = $state("");
-  let inviteKey = $state("");
-  let inviteOut = $state("");
-  let inviteReader = $state(false);
-  let reissueDevice = $state("");
-  let reissueOut = $state("");
-  let pairingOut = $state("");
-  let shareWorking = $state(false);
-  let shareError = $state<string | null>(null);
-  let shareReport = $state<ProvisionReport | null>(null);
-
-  // Members-card state joins the same per-drive busy discipline.
-  // The roster readout renders the report verbatim (never parsed);
-  // the authoring forms confirm through dialogs before anything
-  // runs, and the last-owner acknowledgement gates the remove.
-  let memberView = $state<MemberReadView>("list");
-  let memberReport = $state<ProvisionReport | null>(null);
-  let memberWorking = $state(false);
-  let memberError = $state<string | null>(null);
-  let removeDevice = $state("");
-  let removeAck = $state(false);
-  let confirmRemoveMember = $state(false);
-  let confirmRotate = $state(false);
-  let setOwnerDevice = $state("");
-  let setOwnerAck = $state(false);
-  let confirmSetOwner = $state(false);
-
-  // Export-card state joins the same per-drive busy discipline.
+  // Export-row state joins the same per-drive busy discipline.
+  // Closed by default: the product shows one Export… button, and
+  // the preview opens it explicitly per shot instead of ?open=1.
+  let showExportForm = $state(false);
   let exportOut = $state("");
   let exportWorking = $state(false);
   let exportError = $state<string | null>(null);
@@ -439,27 +409,23 @@ after the choice and resumes it on a refusal. -->
 
   // Provisioning reports are per-drive: a refusal from one drive
   // never greets another. driveDir is this view's identity; a change
-  // discards the four provisioning report/error pairs the previous
-  // drive left behind. The Export card joins the removal/share/member
-  // reports here for the same reason — its outcome is just as
-  // drive-keyed. (Save/restart/toggle reports and the form drafts are
-  // intentionally left alone: the issue's scope is the provisioning
-  // reports.)
+  // discards the removal and export report/error pairs the previous
+  // drive left behind, plus the pending limits draft — a draft edits
+  // one drive's file section only, so carrying it across drives
+  // would write one drive's numbers onto another. (Restart/toggle
+  // reports are intentionally left alone.)
   let lastDriveDir: string | null = $state(null);
   $effect(() => {
     if (driveDir === lastDriveDir) return;
     lastDriveDir = driveDir;
     removalReport = null;
     removalError = null;
-    shareReport = null;
-    shareError = null;
-    memberReport = null;
-    memberError = null;
     exportReport = null;
     exportError = null;
+    resetDraft();
   });
 
-  const busy = $derived(pending || removalWorking || shareWorking || memberWorking || exportWorking || saving || restarting || toggling);
+  const busy = $derived(pending || removalWorking || exportWorking || saving || restarting || toggling);
 
   async function toggleEnablement(enable: boolean): Promise<void> {
     if (onToggleEnablement === undefined) return;
@@ -517,12 +483,9 @@ after the choice and resumes it on a refusal. -->
     }
   }
 
-  // One sharing surface: three small forms over the same credential
-  // reference the removal uses. Invite admits a device and seals its
-  // invitation; reissue reseals an existing admission; pairing export
-  // writes this device's public material for the owner. Reports
-  // render inline with their post-run membership observation — only
-  // that decides what changed, a transport throw is not an outcome.
+  // The export and removal commands share one credential
+  // reference: the observed backend (or the removal dialog's
+  // choice where it is unobserved).
   function shareCredentialInput() {
     return {
       driveDir,
@@ -533,77 +496,8 @@ after the choice and resumes it on a refusal. -->
     };
   }
 
-  async function invite(): Promise<void> {
-    if (!credentialsReady || shareWorking) return;
-    if (!isPairingHex(inviteDevice.trim()) || !isPairingHex(inviteKey.trim()) || inviteOut.trim() === "") return;
-    shareWorking = true;
-    shareError = null;
-    shareReport = null;
-    try {
-      shareReport = await onInvite(
-        buildInviteArgs({
-          ...shareCredentialInput(),
-          device: inviteDevice,
-          encryptionKey: inviteKey,
-          out: inviteOut.trim(),
-          reader: inviteReader,
-        }),
-      );
-    } catch (failure: unknown) {
-      shareError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      shareWorking = false;
-    }
-  }
-
-  async function reissue(): Promise<void> {
-    if (!credentialsReady || shareWorking) return;
-    if (!isPairingHex(reissueDevice.trim()) || reissueOut.trim() === "") return;
-    shareWorking = true;
-    shareError = null;
-    shareReport = null;
-    try {
-      shareReport = await onReissue(
-        buildReissueArgs({
-          ...shareCredentialInput(),
-          device: reissueDevice,
-          out: reissueOut.trim(),
-        }),
-      );
-    } catch (failure: unknown) {
-      shareError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      shareWorking = false;
-    }
-  }
-
-  async function exportPairing(): Promise<void> {
-    if (!credentialsReady || shareWorking) return;
-    if (pairingOut.trim() === "") return;
-    shareWorking = true;
-    shareError = null;
-    shareReport = null;
-    try {
-      shareReport = await onPairingExport(
-        buildPairingExportArgs({ ...shareCredentialInput(), out: pairingOut.trim() }),
-      );
-    } catch (failure: unknown) {
-      shareError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      shareWorking = false;
-    }
-  }
-
-  const inviteValid = $derived(
-    isPairingHex(inviteDevice.trim()) && isPairingHex(inviteKey.trim()) && inviteOut.trim() !== "",
-  );
-  const reissueValid = $derived(
-    isPairingHex(reissueDevice.trim()) && reissueOut.trim() !== "",
-  );
-  const pairingValid = $derived(pairingOut.trim() !== "");
-
   // One export surface: a destination plus the same credential
-  // reference the sharing forms use. The destination must not
+  // reference the removal uses. The destination must not
   // exist or must be empty — a populated tree refuses before any
   // process spawns, so no run ever merges into another tree. The
   // native directory picker claims an existing empty folder where
@@ -634,131 +528,72 @@ after the choice and resumes it on a refusal. -->
     }
   }
 
-  // One members surface: a read-only roster readout plus the three
-  // owner-gated mutations the desktop forwards (remove, rotate,
-  // set-owner). Reads author nothing and render verbatim; every
-  // mutation runs through its confirmation dialog, and the remove
-  // and handover carry the acknowledgement the CLI's `--yes`
-  // boundary (remove) and the handover consequence (set-owner)
-  // require. Reports render inline with the post-run membership
-  // observation — only that decides what changed.
-  async function readMembers(): Promise<void> {
-    if (!credentialsReady || memberWorking) return;
-    memberWorking = true;
-    memberError = null;
-    memberReport = null;
-    try {
-      memberReport = await onMemberRead(
-        buildMemberReadArgs({ ...shareCredentialInput(), view: memberView }),
-      );
-    } catch (failure: unknown) {
-      memberError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      memberWorking = false;
-    }
-  }
+  const storageBound: SettingBound = SETTING_BOUNDS[0]!;
+  const groupedBounds: { heading: string; bounds: SettingBound[] }[] = [
+    { heading: "Sync", bounds: SETTING_BOUNDS.filter((bound) => bound.group === "sync") },
+    { heading: "Responsiveness", bounds: SETTING_BOUNDS.filter((bound) => bound.group === "responsiveness") },
+  ];
+  const moreBounds: SettingBound[] = SETTING_BOUNDS.filter((bound) => bound.group !== "storage");
+  const moreConfigured = $derived(moreBounds.filter((bound) => configuredValue(bound.key) !== null));
 
-  async function removeMember(): Promise<void> {
-    if (!credentialsReady || memberWorking) return;
-    if (!isPairingHex(removeDevice.trim()) || !removeAck) return;
-    confirmRemoveMember = false;
-    memberWorking = true;
-    memberError = null;
-    memberReport = null;
-    try {
-      memberReport = await onRemove(
-        buildRemoveArgs({
-          ...shareCredentialInput(),
-          device: removeDevice,
-          acknowledged: true,
-        }),
-      );
-    } catch (failure: unknown) {
-      memberError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      memberWorking = false;
-    }
-  }
+  /** The credential-storage row for General: read-only text, never a control. */
+  const credentialLabel = $derived(
+    credentialReference === null
+      ? "Not observed yet"
+      : credentialReference.backend === "os-store"
+        ? "OS credential store"
+        : credentialReference.backend === "file"
+          ? "Credential files"
+          : `Unknown — ${credentialReference.reason}`,
+  );
 
-  async function rotateEpoch(): Promise<void> {
-    if (!credentialsReady || memberWorking) return;
-    confirmRotate = false;
-    memberWorking = true;
-    memberError = null;
-    memberReport = null;
-    try {
-      memberReport = await onRotate(buildRotateArgs(shareCredentialInput()));
-    } catch (failure: unknown) {
-      memberError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      memberWorking = false;
-    }
-  }
+  /** One collapsed section open at a time: more limits, export form, or settings JSON. */
+  let moreLimitsOpen = $state(previewOpenAll);
+  let showSettingsFile = $state(previewOpenAll);
 
-  async function handOver(): Promise<void> {
-    if (!credentialsReady || memberWorking) return;
-    if (!isPairingHex(setOwnerDevice.trim()) || !setOwnerAck) return;
-    confirmSetOwner = false;
-    memberWorking = true;
-    memberError = null;
-    memberReport = null;
-    try {
-      memberReport = await onSetOwner(
-        buildSetOwnerArgs({ ...shareCredentialInput(), device: setOwnerDevice }),
-      );
-    } catch (failure: unknown) {
-      memberError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      memberWorking = false;
-    }
-  }
+  /** Collapsed, the More-limits row summarizes the covered limits and
+   * their state; open, the rows below show their own state, so only
+   * the names remain. */
+  const moreSubtitle = $derived(
+    moreLimitsOpen
+      ? moreBounds.map((bound) => bound.short).join(", ")
+      : moreConfigured.length === 0
+        ? `${moreBounds.map((bound) => bound.short).join(", ")} · all using Wyrd's defaults`
+        : `${moreBounds.map((bound) => bound.short).join(", ")} · ${moreConfigured.length} of ${moreBounds.length} changed from Wyrd's defaults`,
+  );
 
-  const removeValid = $derived(isPairingHex(removeDevice.trim()));
-  const setOwnerValid = $derived(isPairingHex(setOwnerDevice.trim()));
-
-  // The toggle group clears a single selection when the active item
-  // is clicked again. Pin its value to the readout view so a second
-  // click re-affirms the choice instead of leaving nothing picked.
-  // svelte-ignore state_referenced_locally
-  let selectedMemberView = $state<MemberReadView | "">(memberView);
+  // Read on open: landing on an unread page with a Refresh button
+  // is a dead end. Once per drive; a refusal renders its outcome
+  // and stays put instead of retrying.
+  let readAttemptedFor: string | null = $state(null);
   $effect(() => {
-    selectedMemberView = memberView;
-  });
-
-  function onMemberViewChange(next: string): void {
-    if (next === "list" || next === "log" || next === "status") {
-      memberView = next;
-      selectedMemberView = next;
-    } else {
-      // Second click on the active item: the group cleared itself.
-      // Re-affirm the choice.
-      selectedMemberView = memberView;
+    if (snapshot === null && !pending && readAttemptedFor !== driveDir) {
+      readAttemptedFor = driveDir;
+      onRefresh();
     }
-  }
+  });
 </script>
-
-{#snippet credentialsHint()}
-  <p>
-    The pair this device's identity gate verified. Only the paths are passed to the CLI; the
-    files' contents never enter the shell.
-  </p>
-{/snippet}
 
 <PageHeader
   title="Settings"
   size="section"
-  description="These settings let you change the limits for this drive. Any setting you leave unchanged uses Wyrd's default. The app cannot see that default value, so it does not show a number."
+  description="This drive's details, limits, files, and removal. Unchanged fields use Wyrd's default, which the app cannot see."
 >
   {#snippet actions()}
-    <Button variant="outline" size="sm" disabled={pending} onclick={onRefresh}>
-      {#if pending}
-        <Spinner data-icon="inline-start" />
-        Reading…
-      {:else}
-        <RefreshCwIcon data-icon="inline-start" />
-        Refresh
+    <span class="flex items-center gap-3">
+      {#if snapshot !== null && settings !== null}
+        <ObservedNote observedAtMs={snapshot.observedAtMs} />
       {/if}
-    </Button>
+      <Button variant="outline" size="sm" disabled={pending} onclick={onRefresh}>
+        {#if pending}
+          <Spinner data-icon="inline-start" />
+          Reading…
+        {:else}
+          <RefreshCwIcon data-icon="inline-start" />
+          Refresh
+        {/if}
+      </Button>
+    </span>
   {/snippet}
 </PageHeader>
 
@@ -768,60 +603,116 @@ after the choice and resumes it on a refusal. -->
   </Alert.Root>
 {/if}
 
-<!-- App-wide, so it sits above the per-drive cards. The card shows
-     the persisted level only; the toggle targets this drive's owner. -->
-<DiagnosticsCard
-  snapshot={diagnosticsSnapshot}
-  {finderIntegration}
-  {socketResolution}
-  {driveDir}
-  {pending}
-  onRefresh={onRefreshDiagnostics}
-  onSet={onDiagnosticsSet}
-  {onExport}
-/>
+<!-- General: read-only rows. Drive name and location are not
+     settable through IPC, and credential storage stays read-only
+     until an IPC op exists to change it — the choice lives inside
+     the removal dialog below. -->
+<Card.Root class="mt-6">
+  <Card.Header>
+    <Card.Title>General</Card.Title>
+  </Card.Header>
+  <Card.Content>
+    <dl>
+      <DetailRow label="Name">
+        <span>{driveName ?? "Unknown"}</span>
+      </DetailRow>
+      <DetailRow label="Location">
+        <span class="inline-flex min-w-0 items-center gap-1.5">
+          <span class="break-all font-mono text-xs">{driveDir}</span>
+          <CopyButton text={driveDir} label="drive location" />
+        </span>
+      </DetailRow>
+      <DetailRow label="Credential storage" hint={credentialStorageHint} hintLabel="About credential storage">
+        <span>{credentialLabel}</span>
+      </DetailRow>
+    </dl>
+  </Card.Content>
+</Card.Root>
+
+{#snippet credentialStorageHint()}
+  {#if credentialReference === null}
+    <p>
+      Choose one inside the removal dialog below if you remove this drive.
+    </p>
+  {:else if credentialReference.backend === "os-store"}
+    <p>
+      Wyrd keeps one credential entry for this drive, named from its drive name. No secret is
+      shown here.
+    </p>
+  {:else if credentialReference.backend === "file"}
+    <p>
+      This drive uses the credential files its configuration names; only the paths pass to the
+      CLI. The files' contents never enter the shell.
+    </p>
+    <p class="mt-1 font-mono text-xs break-all">{effectiveIdentityFile ?? "Unknown"}</p>
+    <p class="font-mono text-xs break-all">{effectivePassphraseFile ?? "Unknown"}</p>
+  {:else}
+    <p>
+      This drive's credential backend could not be observed: {credentialReference.reason}. Choose
+      one inside the removal dialog below if you remove this drive.
+    </p>
+  {/if}
+{/snippet}
 
 {#if session === null && onToggleEnablement !== undefined && serviceState !== null && serviceState.state !== "notinstalled" && serviceState.state !== "unsupported"}
   {@const toggleChecked = enablement !== null && enablement.enablement === "enabled"}
   {@const toggleUnknown = enablement === null || enablement.enablement === "unknown"}
+  <!-- Managed drives only: a session-posture drive has no unit to
+       enable. Kept as its own slim row — the mock's four sections do
+       not cover it, but no other surface offers it while the drive
+       is up. -->
   <Card.Root class="mt-6">
-    <Card.Header>
-      <Card.Title class="text-sm">Start at login</Card.Title>
-      <Card.Description>
-        Start this drive automatically when you log in. Turning this off doesn't delete anything.
-      </Card.Description>
-    </Card.Header>
-    <Card.Content class="flex flex-col gap-3">
-      <Field.Group>
-        <Field.Field orientation="horizontal">
-          <Checkbox
-            id="settings-auto-start-toggle"
-            checked={toggleChecked}
-            indeterminate={toggleUnknown}
-            disabled={busy}
-            onCheckedChange={(next) => {
-              if (typeof next === "boolean") void toggleEnablement(next);
-            }}
-          />
-          <Field.Label for="settings-auto-start-toggle" class="font-normal">
-            Start drive service at login
-          </Field.Label>
-        </Field.Field>
-      </Field.Group>
-      {#if toggleReport !== null}
-        {#if toggleReport.ok}
-          <p class="text-xs text-muted-foreground">
-            Saved — this takes effect after the next check.
-          </p>
-        {:else}
-          <Alert.Root variant="destructive">
-            <p>{toggleReport.detail}</p>
-          </Alert.Root>
+    <Card.Content class="flex items-center justify-between gap-6">
+      <div class="min-w-0">
+        <p class="text-sm font-medium">Start at login</p>
+        <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+          Start this drive automatically when you log in. Turning this off doesn't delete anything.
+        </p>
+        {#if toggleReport !== null}
+          {#if toggleReport.ok}
+            <p class="mt-1 text-xs text-muted-foreground">
+              Saved — this takes effect after the next check.
+            </p>
+          {:else}
+            <Alert.Root variant="destructive" class="mt-2">
+              <p>{toggleReport.detail}</p>
+            </Alert.Root>
+          {/if}
         {/if}
-      {/if}
+      </div>
+      <Checkbox
+        id="settings-auto-start-toggle"
+        aria-label="Start drive service at login"
+        checked={toggleChecked}
+        indeterminate={toggleUnknown}
+        disabled={busy}
+        onCheckedChange={(next) => {
+          if (typeof next === "boolean") void toggleEnablement(next);
+        }}
+      />
     </Card.Content>
   </Card.Root>
 {/if}
+
+{#snippet restartAfterSave()}
+  <div class="mt-3 flex flex-wrap items-center gap-2">
+    <Button variant="outline" size="sm" disabled={busy} onclick={() => (confirmRestart = true)}>
+      {#if restarting}
+        <Spinner data-icon="inline-start" />
+        Restarting…
+      {:else}
+        Restart service
+      {/if}
+    </Button>
+  </div>
+  {#if restartReport !== null}
+    {#if restartReport.ok}
+      <p class="mt-2">Service restarted and the drive is answering — the saved values apply from this start.</p>
+    {:else}
+      <p class="mt-2">Saved, but the restart failed: {restartReport.detail} — the saved values wait for the next start.</p>
+    {/if}
+  {/if}
+{/snippet}
 
 {#snippet saveAlerts()}
 {#if saveReport !== null && saveReport.result.result === "applied"}
@@ -830,31 +721,17 @@ after the choice and resumes it on a refusal. -->
       <Alert.Title>Limits saved — restart to apply</Alert.Title>
       <Alert.Description>
         <p>The drive service keeps its startup values until it restarts. Restarting briefly interrupts availability.</p>
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" disabled={busy} onclick={() => (confirmRestart = true)}>
-            {#if restarting}
-              <Spinner data-icon="inline-start" />
-              Restarting…
-            {:else}
-              Restart service
-            {/if}
-          </Button>
-        </div>
-        {#if restartReport !== null}
-          {#if restartReport.ok}
-            <p class="mt-2">Service restarted and the drive is answering — the saved values apply from this start.</p>
-          {:else}
-            <p class="mt-2">Saved, but the restart failed: {restartReport.detail} — the saved values wait for the next start.</p>
-          {/if}
-        {/if}
+        {@render restartAfterSave()}
       </Alert.Description>
     {:else if restartKind === "session"}
       <Alert.Title>Limits saved — lock and unlock to apply</Alert.Title>
       <Alert.Description>
-        <p>The drive keeps its startup values until it restarts. Use Lock in the header to end this session, then unlock with the passphrase to start it again with the saved values.</p>
+        <p>The drive keeps its startup values until it restarts. Use Lock in the header to end this session, then unlock with the passphrase to start it again — or restart the service now.</p>
+        {@render restartAfterSave()}
       </Alert.Description>
     {:else}
-      <p>Limits saved. They apply the next time the drive starts — the current values stay in effect until then.</p>
+      <p>Limits saved. They apply the next time the drive starts — the current values stay in effect until then, or restart the service now.</p>
+      {@render restartAfterSave()}
     {/if}
   </Alert.Root>
 {/if}
@@ -899,25 +776,87 @@ after the choice and resumes it on a refusal. -->
 {/if}
 {/snippet}
 
+{#snippet boundField(bound: SettingBound)}
+  {@const hasError = fieldErrors[bound.key] !== undefined}
+  {@const current = configuredValue(bound.key)}
+  {#snippet boundHint()}
+    <p>{bound.description}</p>
+  {/snippet}
+  <DetailRow
+    label={bound.label}
+    description={bound.summary}
+    hint={boundHint}
+    hintLabel={`About ${bound.label.toLowerCase()}`}
+  >
+    {#if cleared.includes(bound.key)}
+      <span class="inline-flex items-center justify-end gap-2">
+        <Badge variant="outline" class="text-muted-foreground">Using Wyrd's default</Badge>
+        <Button variant="ghost" size="sm" disabled={busy} onclick={() => toggleClear(bound.key)}>
+          Change
+        </Button>
+      </span>
+    {:else}
+      <Field.Field data-invalid={hasError || undefined}>
+        <span class="flex flex-col items-end gap-1.5">
+          <span class="inline-flex items-center justify-end gap-1.5">
+            <Input
+              class="w-52 font-mono tabular-nums"
+              inputmode={bound.inputScale === 1 ? "numeric" : "decimal"}
+              autocomplete="off"
+              spellcheck={false}
+              disabled={busy}
+              placeholder="Using Wyrd's default"
+              value={inputs[bound.key] ?? formatBoundValue(bound, current)}
+              oninput={(event) => setInput(bound.key, event.currentTarget.value)}
+              onblur={() => validateField(bound.key)}
+              aria-label={bound.label}
+              aria-invalid={hasError || undefined}
+            />
+            <span class="w-14 shrink-0 text-left text-xs text-muted-foreground">{bound.inputUnit}</span>
+          </span>
+          {#if current !== null || (inputs[bound.key] ?? "") !== ""}
+            <Button variant="ghost" size="sm" disabled={busy} onclick={() => resetBound(bound.key)}>
+              Use Wyrd's default
+            </Button>
+          {/if}
+        </span>
+        {#if fieldErrors[bound.key]}
+          <Field.Error>{fieldErrors[bound.key]}</Field.Error>
+        {/if}
+      </Field.Field>
+    {/if}
+  </DetailRow>
+{/snippet}
+
 {#if snapshot === null || settings === null}
   <Empty.Root class="mt-6 border border-dashed border-border bg-card/50 px-6 py-14">
     <Empty.Header>
       <Empty.Media variant="icon" class="size-10"><FileQuestionIcon class="size-5" /></Empty.Media>
-      <Empty.Title>No settings read yet</Empty.Title>
-      <Empty.Description>
-        Refresh to read this drive's limits. Nothing is filled in from memory.
-      </Empty.Description>
+      {#if readAttemptedFor === null || pending}
+        <Empty.Title>Reading settings…</Empty.Title>
+        <Empty.Description>
+          This drive's limits will appear here.
+        </Empty.Description>
+      {:else}
+        <Empty.Title>Couldn't read settings</Empty.Title>
+        <Empty.Description>
+          The drive didn't answer.
+        </Empty.Description>
+      {/if}
     </Empty.Header>
+    {#if readAttemptedFor !== null && !pending}
+      <Empty.Content class="flex justify-center">
+        <Button size="sm" variant="outline" onclick={onRefresh}>Try again</Button>
+      </Empty.Content>
+    {/if}
   </Empty.Root>
-  <div class="mt-3">
-    <ObservedNote observedAtMs={null} />
-  </div>
-{:else if settings.state !== "unreadable"}
+{:else}
+  {#if settings.state !== "unreadable"}
   {@render saveAlerts()}
   <Card.Root class="mt-6">
     <Card.Header>
       <Card.Title class="flex items-center gap-1.5">
-        Limits for this drive
+        Storage & sync
         <InfoHint label="About these limits">
           <p>
             Set each limit here, or return it to Wyrd's default. Every change is checked before
@@ -927,57 +866,47 @@ after the choice and resumes it on a refusal. -->
         </InfoHint>
       </Card.Title>
       <Card.Description>
-        Changes take effect the next time this drive starts — they don't change a running drive.
+        Limits for this drive. Anything you leave unchanged uses Wyrd's default.
       </Card.Description>
     </Card.Header>
-    <Card.Content>
+    <Card.Content class="flex flex-col">
       <dl>
-        {#each SETTING_BOUNDS as bound (bound.key)}
-          {@const hasError = fieldErrors[bound.key] !== undefined}
-          {@const current = configuredValue(bound.key)}
-          <DetailRow label={bound.label} description={bound.description}>
-            {#if cleared.includes(bound.key)}
-              <span class="inline-flex items-center justify-end gap-2">
-                <Badge variant="outline" class="text-muted-foreground">Using Wyrd's default</Badge>
-                <Button variant="ghost" size="sm" disabled={busy} onclick={() => toggleClear(bound.key)}>
-                  Change
-                </Button>
-              </span>
-            {:else}
-              <Field.Field data-invalid={hasError || undefined}>
-                <span class="inline-flex items-center justify-end gap-1.5">
-                  <Input
-                    class="w-32 font-mono tabular-nums"
-                    inputmode={bound.inputScale === 1 ? "numeric" : "decimal"}
-                    autocomplete="off"
-                    spellcheck={false}
-                    disabled={busy}
-                    placeholder="Using Wyrd's default"
-                    value={inputs[bound.key] ?? formatBoundValue(bound, current)}
-                    oninput={(event) => setInput(bound.key, event.currentTarget.value)}
-                    aria-label={bound.label}
-                    aria-invalid={hasError || undefined}
-                  />
-                  <span class="shrink-0 text-xs text-muted-foreground">{bound.inputUnit}</span>
-                  {#if current !== null || (inputs[bound.key] ?? "") !== ""}
-                    <Button variant="ghost" size="sm" disabled={busy} onclick={() => resetBound(bound.key)}>
-                      Use Wyrd's default
-                    </Button>
-                  {/if}
-                </span>
-                {#if fieldErrors[bound.key]}
-                  <Field.Error>{fieldErrors[bound.key]}</Field.Error>
-                {/if}
-              </Field.Field>
-            {/if}
-          </DetailRow>
-        {/each}
+        {@render boundField(storageBound)}
+        <DetailRow label="More limits" description={moreSubtitle}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            aria-expanded={moreLimitsOpen}
+            onclick={() => (moreLimitsOpen = !moreLimitsOpen)}
+          >
+            {moreLimitsOpen ? "Hide" : "Show"}
+          </Button>
+        </DetailRow>
       </dl>
-      <details class="mt-4 rounded-lg border border-border/60 px-3 py-2">
-        <summary class="cursor-pointer text-sm text-muted-foreground">
-          Advanced: edit the settings file directly
-        </summary>
-        <div class="mt-3 flex flex-col gap-2">
+      {#if moreLimitsOpen}
+        {#each groupedBounds as group (group.heading)}
+          <h3 class="mt-4 text-sm font-medium">{group.heading}</h3>
+          <dl>
+            {#each group.bounds as bound (bound.key)}
+              {@render boundField(bound)}
+            {/each}
+          </dl>
+        {/each}
+      {/if}
+      <div class="mt-2 flex items-center justify-between gap-6 border-t border-border/60 py-2.5">
+        <p class="text-sm text-muted-foreground">Changes apply the next time the drive starts.</p>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={showSettingsFile}
+          onclick={() => (showSettingsFile = !showSettingsFile)}
+        >
+          {showSettingsFile ? "Hide settings file" : "Edit settings file"}
+        </Button>
+      </div>
+      {#if showSettingsFile}
+        <div class="flex flex-col gap-2 rounded-lg border border-border/60 px-3 py-2">
           {#if settingsPath !== null}
             <p class="text-xs leading-relaxed text-muted-foreground">
               Saved limits live at
@@ -992,396 +921,76 @@ after the choice and resumes it on a refusal. -->
             </p>
           {/if}
           <p class="text-xs leading-relaxed text-muted-foreground">
-            Storage is entered in GB, where 1 GB means 1,073,741,824 bytes; the file stores that
+            Storage is entered in GiB, where 1 GiB means 1,073,741,824 bytes; the file stores that
             byte count. Every key is optional — leave one out to use Wyrd's default.
           </p>
           <pre class="w-full overflow-auto rounded-lg border border-border bg-ink px-3 py-2 text-left text-xs break-words whitespace-pre-wrap text-bone">{advancedJson}</pre>
         </div>
-      </details>
+      {/if}
     </Card.Content>
-    <Card.Footer class="justify-end gap-2">
-      <Button variant="outline" size="sm" disabled={busy || !dirty} onclick={resetDraft}>
-        Cancel
-      </Button>
-      <Button size="sm" disabled={busy || !dirty} onclick={() => void save()}>
-        {#if saving}
-          <Spinner data-icon="inline-start" />
-          Saving…
-        {:else}
-          Save limits
-        {/if}
-      </Button>
-    </Card.Footer>
+    {#if dirty}
+      <!-- The bar renders only once something has changed: a clean
+           draft shows no disabled buttons. -->
+      <Card.Footer class="justify-end gap-2">
+        <Button variant="outline" size="sm" disabled={busy} onclick={resetDraft}>
+          Cancel
+        </Button>
+        <Button size="sm" disabled={busy || invalid} onclick={() => void save()}>
+          {#if saving}
+            <Spinner data-icon="inline-start" />
+            Saving…
+          {:else}
+            Save limits
+          {/if}
+        </Button>
+      </Card.Footer>
+    {/if}
   </Card.Root>
-{:else if settings.state === "unreadable"}
+{:else}
   <Alert.Root variant="destructive" class="mt-6">
     <p>
       Settings unreadable: {settings.reason} — showing nothing rather than defaults that were never
       configured.
     </p>
   </Alert.Root>
+  {/if}
 {/if}
 
-<div class="mt-4">
-  <ObservedNote observedAtMs={snapshot?.observedAtMs ?? null} />
-</div>
-
+<!-- Export a copy: one row, with the hybrid picker-plus-entry
+     form behind the button (native folder picker claims an existing
+     empty folder where the dialog capability answers; manual entry
+     stays the fallback for a fresh path). -->
 <Card.Root class="mt-6">
-  <Card.Header>
-    <Card.Title class="flex items-center gap-1.5">
-      Share this drive
-      <InfoHint label="About sharing">
-        <p>
-          Admit another device by creating its invitation here, then send the invitation file
-          to that device out-of-band. The other device joins from the file on its own Add-drive
-          page.
-        </p>
-      </InfoHint>
-    </Card.Title>
-    <Card.Description>
-      Invite a device, reissue a lost invitation, or write this device's pairing material for
-      the owner.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content class="flex flex-col gap-6">
-    <section aria-label="Invite a device">
-      <h3 class="text-sm font-medium">Invite a device</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Paste the new device's pairing material — two public lines, never secrets — choose
-        where to write the sealed invitation, and send that file to the other device.
+  <Card.Content class="flex items-center justify-between gap-6">
+    <div class="min-w-0">
+      <p class="flex items-center gap-1.5 text-sm font-medium">
+        Export a copy
+        <InfoHint label="About drive export">
+          <p>
+            Materialize the drive's namespace to a plain directory tree — files, directories,
+            symlinks, and the executable bit — that needs no wyrd software to read afterward.
+            Remote-only content fails the export closed instead of fetching.
+          </p>
+        </InfoHint>
       </p>
-      <Field.FieldGroup class="mt-3">
-        <Field.Field>
-          <Field.Label for="share-invite-device">Device</Field.Label>
-          <Input
-            id="share-invite-device"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="64 hex characters"
-            bind:value={inviteDevice}
-          />
-          <Field.Description>The pairing material's device line.</Field.Description>
-        </Field.Field>
-        <Field.Field>
-          <Field.Label for="share-invite-key">Encryption key</Field.Label>
-          <Input
-            id="share-invite-key"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="64 hex characters"
-            bind:value={inviteKey}
-          />
-          <Field.Description>The pairing material's encryption-key line.</Field.Description>
-        </Field.Field>
-        <Field.Field>
-          <Field.Label for="share-invite-out">Invitation file</Field.Label>
-          <Input
-            id="share-invite-out"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="/path/to/invite.sealed"
-            bind:value={inviteOut}
-          />
-          <Field.Description>
-            A new file — an existing path refuses rather than overwriting.
-          </Field.Description>
-        </Field.Field>
-        <Field.Field orientation="horizontal">
-          <Checkbox
-            id="share-invite-reader"
-            checked={inviteReader}
-            disabled={busy}
-            onCheckedChange={(next) => {
-              if (typeof next === "boolean") inviteReader = next;
-            }}
-          />
-          <Field.Label for="share-invite-reader" class="font-normal">
-            Admit as a reader instead of a full member
-          </Field.Label>
-        </Field.Field>
-      </Field.FieldGroup>
-      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !inviteValid} onclick={() => void invite()}>
-        {#if shareWorking}
-          <Spinner data-icon="inline-start" />
-          Creating…
-        {:else}
-          Create invitation
-        {/if}
-      </Button>
-    </section>
-
-    <section aria-label="Reissue an invitation">
-      <h3 class="text-sm font-medium">Reissue an invitation</h3>
       <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        An admission whose invitation never reached a file. Reseals the same admission — nothing
-        new is admitted.
+        Write a plain copy of this drive's files to a folder. Briefly pauses sync.
       </p>
-      <Field.FieldGroup class="mt-3">
-        <Field.Field>
-          <Field.Label for="share-reissue-device">Device</Field.Label>
-          <Input
-            id="share-reissue-device"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="64 hex characters"
-            bind:value={reissueDevice}
-          />
-        </Field.Field>
-        <Field.Field>
-          <Field.Label for="share-reissue-out">Invitation file</Field.Label>
-          <Input
-            id="share-reissue-out"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="/path/to/invite.sealed"
-            bind:value={reissueOut}
-          />
-          <Field.Description>
-            A new file — an existing path refuses rather than overwriting.
-          </Field.Description>
-        </Field.Field>
-      </Field.FieldGroup>
-      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !reissueValid} onclick={() => void reissue()}>
-        {#if shareWorking}
-          <Spinner data-icon="inline-start" />
-          Reissuing…
-        {:else}
-          Reissue invitation
-        {/if}
-      </Button>
-    </section>
-
-    <section aria-label="This device's pairing material">
-      <h3 class="text-sm font-medium">This device's pairing material</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Write this device's public pairing material — device plus encryption key, no secrets —
-        and send the file to the drive's owner, who admits it above. Safe to repeat: writing
-        again returns the same key.
-      </p>
-      <Field.FieldGroup class="mt-3">
-        <Field.Field>
-          <Field.Label for="share-pairing-out">Pairing file</Field.Label>
-          <Input
-            id="share-pairing-out"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="/path/to/pairing.txt"
-            bind:value={pairingOut}
-          />
-          <Field.Description>
-            A new file — an existing path refuses rather than overwriting.
-          </Field.Description>
-        </Field.Field>
-      </Field.FieldGroup>
-      <Button size="sm" class="mt-3" disabled={busy || !credentialsReady || !pairingValid} onclick={() => void exportPairing()}>
-        {#if shareWorking}
-          <Spinner data-icon="inline-start" />
-          Writing…
-        {:else}
-          Write pairing material
-        {/if}
-      </Button>
-    </section>
-
-    {#if shareError !== null}
-      <Alert.Root variant="destructive">
-        <p>{shareError}</p>
-      </Alert.Root>
-    {/if}
-    {#if shareReport !== null}
-      <div class="rounded-xl border border-border bg-card px-4 py-3 text-sm leading-relaxed">
-        <p>{describeProvisionResult(shareReport)}</p>
-        <p class="mt-1 text-muted-foreground">{membershipSummary(shareReport)}</p>
-      </div>
-    {/if}
+    </div>
+    <Button
+      variant="outline"
+      size="sm"
+      class="shrink-0"
+      aria-expanded={showExportForm}
+      disabled={busy}
+      onclick={() => (showExportForm = !showExportForm)}
+    >
+      {showExportForm ? "Hide" : "Export…"}
+    </Button>
   </Card.Content>
-</Card.Root>
-
-<Card.Root class="mt-6">
-  <Card.Header>
-    <Card.Title class="flex items-center gap-1.5">
-      Members
-      <InfoHint label="About membership">
-        <p>
-          Reads are offline projections of the drive's store, not live
-          answers. Mutations author one transition each; the post-run
-          membership observation decides what the display says.
-        </p>
-      </InfoHint>
-    </Card.Title>
-    <Card.Description>
-      See who shares this drive, remove a device, turn over the epoch secret, or hand ownership
-      to a member.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content class="flex flex-col gap-6">
-    <section aria-label="Membership roster">
-      <h3 class="text-sm font-medium">Roster</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Read the roster, the transition log, or the tip and freeze status. Reading opens the
-        drive's store directly and briefly restarts the session; it changes nothing.
-      </p>
-      <div class="mt-3 flex flex-wrap items-center gap-2">
-        <ToggleGroup.Root
-          type="single"
-          bind:value={selectedMemberView}
-          variant="outline"
-          aria-label="Which projection to read"
-          onValueChange={onMemberViewChange}
-        >
-          <ToggleGroup.Item value="list" aria-label="Read the roster">List</ToggleGroup.Item>
-          <ToggleGroup.Item value="log" aria-label="Read the transition log">Log</ToggleGroup.Item>
-          <ToggleGroup.Item value="status" aria-label="Read the tip and freeze status">Status</ToggleGroup.Item>
-        </ToggleGroup.Root>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || !credentialsReady}
-          onclick={() => void readMembers()}
-        >
-          {#if memberWorking}
-            <Spinner data-icon="inline-start" />
-            Reading…
-          {:else}
-            Read roster
-          {/if}
-        </Button>
-      </div>
-      {#if memberReport !== null}
-        <pre
-          class="mt-3 overflow-x-auto rounded-xl border border-border bg-card px-4 py-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap"
-        >{describeProvisionResult(memberReport)}
-{membershipSummary(memberReport)}</pre>
-      {/if}
-    </section>
-
-    <section aria-label="Remove a device">
-      <h3 class="text-sm font-medium">Remove a device</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        End one device's membership. A removed device keeps the copies it already obtained;
-        another device must admit it again for it to return.
-      </p>
-      <Field.FieldGroup class="mt-3">
-        <Field.Field>
-          <Field.Label for="members-remove-device">Device</Field.Label>
-          <Input
-            id="members-remove-device"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="64 hex characters"
-            bind:value={removeDevice}
-          />
-          <Field.Description>The device to remove — a public identity, never a secret.</Field.Description>
-        </Field.Field>
-      </Field.FieldGroup>
-      <Button
-        size="sm"
-        class="mt-3"
-        variant="outline"
-        disabled={busy || !credentialsReady || !removeValid}
-        onclick={() => {
-          removeAck = false;
-          confirmRemoveMember = true;
-        }}
-      >
-        Remove device…
-      </Button>
-    </section>
-
-    <section aria-label="Turn over the epoch secret">
-      <h3 class="text-sm font-medium">Turn over the epoch secret</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Force a fresh epoch secret. Membership is unchanged; devices fetch the new secret
-        through sync.
-      </p>
-      <Button
-        size="sm"
-        class="mt-3"
-        variant="outline"
-        disabled={busy || !credentialsReady}
-        onclick={() => (confirmRotate = true)}
-      >
-        Rotate epoch secret…
-      </Button>
-    </section>
-
-    <section aria-label="Hand ownership to a member">
-      <h3 class="text-sm font-medium">Hand ownership to a member</h3>
-      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Make another member the owner. This device signs the handover and keeps its membership
-        but no longer authorizes transitions.
-      </p>
-      <Field.FieldGroup class="mt-3">
-        <Field.Field>
-          <Field.Label for="members-set-owner-device">New owner</Field.Label>
-          <Input
-            id="members-set-owner-device"
-            class="font-mono"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            placeholder="64 hex characters"
-            bind:value={setOwnerDevice}
-          />
-          <Field.Description>The member receiving ownership — a public identity.</Field.Description>
-        </Field.Field>
-      </Field.FieldGroup>
-      <Button
-        size="sm"
-        class="mt-3"
-        variant="outline"
-        disabled={busy || !credentialsReady || !setOwnerValid}
-        onclick={() => {
-          setOwnerAck = false;
-          confirmSetOwner = true;
-        }}
-      >
-        Hand over…
-      </Button>
-    </section>
-
-    {#if memberError !== null}
-      <Alert.Root variant="destructive">
-        <p>{memberError}</p>
-      </Alert.Root>
-    {/if}
-  </Card.Content>
-</Card.Root>
-
-<Card.Root class="mt-6">
-  <Card.Header>
-    <Card.Title class="flex items-center gap-1.5">
-      Export this drive
-      <InfoHint label="About drive export">
-        <p>
-          Materialize the drive's namespace to a plain directory tree — files, directories,
-          symlinks, and the executable bit — that needs no wyrd software to read afterward.
-          Remote-only content fails the export closed instead of fetching.
-        </p>
-      </InfoHint>
-    </Card.Title>
-    <Card.Description>
-      Write a plain copy of this drive's files outside the app. Long-running: quitting waits
-      for it like every other drive operation.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content class="flex flex-col gap-4">
-    <section aria-label="Drive export destination">
-      <Field.FieldGroup class="mt-3">
+  {#if showExportForm}
+    <Card.Content class="flex flex-col gap-4 border-t border-border/60 pt-4">
+      <Field.FieldGroup>
         <Field.Field>
           <Field.Label for="export-out">Destination</Field.Label>
           <div class="flex items-center gap-2">
@@ -1405,144 +1014,64 @@ after the choice and resumes it on a refusal. -->
           </div>
           <Field.Description>
             A new folder, or an existing empty one — a populated destination refuses rather
-            than merging. Opening the drive's store briefly restarts the session.
+            than merging.
           </Field.Description>
         </Field.Field>
       </Field.FieldGroup>
-      <Button
-        size="sm"
-        class="mt-3"
-        disabled={busy || !credentialsReady || !exportValid}
-        onclick={() => void exportDrive()}
-      >
-        {#if exportWorking}
-          <Spinner data-icon="inline-start" />
-          Exporting…
-        {:else}
-          Export drive
-        {/if}
-      </Button>
-    </section>
-    {#if exportError !== null}
-      <Alert.Root variant="destructive">
-        <p>{exportError}</p>
-      </Alert.Root>
-    {/if}
-    {#if exportReport !== null}
-      <div class="rounded-xl border border-border bg-card px-4 py-3 text-sm leading-relaxed">
-        <p>{describeProvisionResult(exportReport)}</p>
-        <p class="mt-1 text-muted-foreground">{observedRegistrySummary(exportReport)}</p>
-        <p class="mt-1 text-muted-foreground">{membershipSummary(exportReport)}</p>
+      <div>
+        <Button
+          size="sm"
+          disabled={busy || !credentialsReady || !exportValid}
+          onclick={() => void exportDrive()}
+        >
+          {#if exportWorking}
+            <Spinner data-icon="inline-start" />
+            Exporting…
+          {:else}
+            Export drive
+          {/if}
+        </Button>
       </div>
-    {/if}
-  </Card.Content>
-</Card.Root>
-
-<Card.Root class="mt-6 ring-destructive/25">
-  <Card.Header>
-    <Card.Title class="flex items-center gap-2">
-      <CircleAlertIcon class="size-4 text-destructive" />
-      Remove this drive
-    </Card.Title>
-    <Card.Description>
-      End this device's membership. Choose whether to keep this drive's local data on the device.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content class="flex flex-col gap-4">
-    <!-- The backend is observed, not chosen. Show the selector only
-      when the observation is missing or explicitly unknown: a known
-      store account or configured file pair is pinned by the drive's
-      own deployment config. Toggle extracted to a child component:
-      sibling interactive templates inline here break the happy-dom
-      re-registration the mounted tests rely on. -->
-    {#if !backendKnown}
-      <CredentialStorageToggle
-        useStore={overrideMode === "store"}
-        onSelect={(next) => (overrideMode = next ? "store" : "file")}
-      />
-      {#if credentialReference?.backend === "unknown"}
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          This drive's credential backend could not be observed: {credentialReference.reason}. Choose one below.
-        </p>
-      {:else}
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          This drive's credential backend has not been observed yet. Choose one below.
+      {#if !exportWorking && (!credentialsReady || !exportValid)}
+        <p class="text-sm text-muted-foreground">
+          {!credentialsReady
+            ? `Export needs ${credentialBlocker ?? "this device's credential"}.`
+            : "Choose a destination folder above."}
         </p>
       {/if}
-    {/if}
-    {#if credentialMode === "store"}
-      <p class="text-xs leading-relaxed text-muted-foreground">
-        Wyrd keeps one credential entry for this drive, named from its drive name. No secret is
-        shown here.
-      </p>
-    {:else}
-      <p class="text-xs leading-relaxed text-muted-foreground">
-        {#if backendKnown}
-          This drive uses the credential files its configuration names; only the paths pass to the CLI.
-        {:else}
-          Operator deployment: use the credential paths below.
-        {/if}
-      </p>
-    {/if}
-    {#if credentialMode === "file"}
-      <dl>
-        <DetailRow label="Identity file" hint={credentialsHint} hintLabel="About the credential paths">
-          <span class="inline-flex min-w-0 items-center gap-1.5">
-            {#if effectiveIdentityFile === null}
-              <span class="text-muted-foreground">Unknown</span>
-            {:else}
-              <span class="truncate font-mono text-xs">{effectiveIdentityFile}</span>
-            {/if}
-          </span>
-        </DetailRow>
-        <DetailRow label="Passphrase file" hint={credentialsHint} hintLabel="About the credential paths">
-          <span class="inline-flex min-w-0 items-center gap-1.5">
-            {#if effectivePassphraseFile === null}
-              <span class="text-muted-foreground">Unknown</span>
-            {:else}
-              <span class="truncate font-mono text-xs">{effectivePassphraseFile}</span>
-            {/if}
-          </span>
-        </DetailRow>
-      </dl>
-    {/if}
+      {#if exportError !== null}
+        <Alert.Root variant="destructive">
+          <p>{exportError}</p>
+        </Alert.Root>
+      {/if}
+      {#if exportReport !== null}
+        <div class="rounded-xl border border-border bg-card px-4 py-3 text-sm leading-relaxed">
+          <p>{describeProvisionResult(exportReport)}</p>
+          <p class="mt-1 text-muted-foreground">{observedRegistrySummary(exportReport)}</p>
+          <p class="mt-1 text-muted-foreground">{membershipSummary(exportReport)}</p>
+        </div>
+      {/if}
+    </Card.Content>
+  {/if}
+</Card.Root>
 
-    {#if removalReport !== null}
-      <Alert.Root>
-        <CircleAlertIcon />
-        <Alert.Title>Removal report</Alert.Title>
-        <Alert.Description class="flex flex-col gap-1 text-foreground/80">
-          <p>{describeProvisionResult(removalReport)}</p>
-          <p>{observedRegistrySummary(removalReport)}</p>
-          <p>{membershipSummary(removalReport)}</p>
-        </Alert.Description>
-      </Alert.Root>
-    {/if}
-    {#if removalError !== null}
-      <Alert.Root variant="destructive">
-        <CircleAlertIcon />
-        <Alert.Title>Removal failed</Alert.Title>
-        <Alert.Description>{removalError}</Alert.Description>
-      </Alert.Root>
-    {/if}
-
-    {#if removalReport === null && !credentialsReady}
-      <p class="text-sm text-destructive">
-        {#if credentialMode === "store"}
-          This drive has no name to find its credentials with, so removal is disabled.
-        {:else}
-          This device's verified identity pair is unavailable, so removal is disabled. Fix the
-          identity gate first.
-        {/if}
+<!-- The danger row: one consequence line and the dialog trigger.
+     The credential choice lives inside the dialog, shown only where
+     the backend is unobserved — a known store account or file pair
+     is pinned by the drive's own deployment config. -->
+<Card.Root class="mt-6 border-destructive/30 bg-destructive/5">
+  <Card.Content class="flex items-center justify-between gap-6">
+    <div class="min-w-0">
+      <p class="text-sm font-medium text-destructive">Remove this drive</p>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Ends this device's membership. You choose whether to keep local data.
       </p>
-    {/if}
-  </Card.Content>
-  <Card.Footer class="justify-end">
+    </div>
     {#if removalReport !== null}
-      <!-- A confirmed removal already navigated away; this card keeps
+      <!-- A confirmed removal already navigated away; the row keeps
         the report only for a refusal or uncertain outcome, with a
-        prominent way back that never discards the text above. -->
-      <Button variant="outline" size="sm" disabled={busy} onclick={onRefreshDrives}>
+        prominent way back that never discards the text. -->
+      <Button variant="outline" size="sm" class="shrink-0" disabled={busy} onclick={onRefreshDrives}>
         <RefreshCwIcon data-icon="inline-start" />
         Back to drives
       </Button>
@@ -1550,19 +1079,54 @@ after the choice and resumes it on a refusal. -->
       <Button
         variant="destructive"
         size="sm"
+        class="shrink-0"
         disabled={busy || !credentialsReady}
-        onclick={() => (confirmRemoval = true)}
+        onclick={() => {
+          removeChoice = "keep";
+          deleteConfirmName = "";
+          confirmRemoval = true;
+        }}
       >
         {#if removalWorking}
           <Spinner data-icon="inline-start" />
           Removing…
         {:else}
-          <CircleAlertIcon data-icon="inline-start" />
-          Remove this drive…
+          Remove drive…
         {/if}
       </Button>
     {/if}
-  </Card.Footer>
+  </Card.Content>
+  {#if removalReport !== null || removalError !== null || (removalReport === null && !credentialsReady)}
+    <Card.Content class="flex flex-col gap-4 border-t border-destructive/20">
+      {#if removalReport !== null}
+        <Alert.Root>
+          <CircleAlertIcon />
+          <Alert.Title>Removal report</Alert.Title>
+          <Alert.Description class="flex flex-col gap-1 text-foreground/80">
+            <p>{describeProvisionResult(removalReport)}</p>
+            <p>{observedRegistrySummary(removalReport)}</p>
+            <p>{membershipSummary(removalReport)}</p>
+          </Alert.Description>
+        </Alert.Root>
+      {/if}
+      {#if removalError !== null}
+        <Alert.Root variant="destructive">
+          <CircleAlertIcon />
+          <Alert.Title>Removal failed</Alert.Title>
+          <Alert.Description>{removalError}</Alert.Description>
+        </Alert.Root>
+      {/if}
+      {#if removalReport === null && !credentialsReady}
+        <p class="text-sm text-destructive">
+          {#if credentialMode === "store"}
+            This drive has no name to find its credentials with, so removal is disabled.
+          {:else}
+            This device's verified identity pair is unavailable, so removal is disabled.
+          {/if}
+        </p>
+      {/if}
+    </Card.Content>
+  {/if}
 </Card.Root>
 
 <AlertDialog.Root bind:open={confirmRemoval}>
@@ -1570,55 +1134,88 @@ after the choice and resumes it on a refusal. -->
     <AlertDialog.Header>
       <AlertDialog.Title>Remove this drive?</AlertDialog.Title>
       <AlertDialog.Description>
-        Choose what happens to this drive's local data. Both choices end this device's membership.
+        Both choices end this device's membership going forward. Neither erases copies this
+        device already obtained, and neither changes any other member's copy.
       </AlertDialog.Description>
     </AlertDialog.Header>
-    <!-- Two alternatives, not a sequence: each authors this device's
-      removal. The three lines keep the strong consequence copy; the
-      shared fine print below holds the conditional and terminal facts. -->
-    <div class="grid gap-3 py-2 sm:grid-cols-2">
-      <button
-        type="button"
-        disabled={busy}
-        class="flex flex-col rounded-xl border p-3 text-left hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
-        onclick={() => {
-          confirmRemoval = false;
-          void remove(true);
-        }}
-      >
-        <span class="text-base font-medium">Keep local data</span>
-        <span class="mt-2 flex flex-col gap-1 text-sm leading-relaxed text-foreground/90">
-          <span><strong class="text-foreground">On this device.</strong> This drive's files and settings stay here.</span>
-          <span><strong class="text-foreground">For other devices.</strong> No other member's copy changes.</span>
-          <span><strong class="text-foreground">Can it be undone.</strong> Not here: removing this drive ends this device's membership going forward. It does not erase copies this device already obtained. Another device must admit this one again.</span>
-        </span>
-      </button>
-      <button
-        type="button"
-        disabled={busy || driveName === null}
-        class="flex flex-col rounded-xl border border-destructive/40 p-3 text-left hover:border-destructive focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
-        onclick={() => {
-          confirmRemoval = false;
-          deleteConfirmName = "";
-          confirmDelete = true;
-        }}
-      >
-        <span class="text-base font-medium text-destructive">Remove local data too</span>
-        <span class="mt-2 flex flex-col gap-1 text-sm leading-relaxed text-foreground/90">
-          <span><strong class="text-foreground">On this device.</strong> This takes the drive's local data off the device — the directory, registry entry, service definition, credential item and group socket and label. The removed files' blocks stay recoverable from this device until overwritten, like any removed file.</span>
-          <span><strong class="text-foreground">For other devices.</strong> No other member's copy changes.</span>
-          <span><strong class="text-foreground">Can it be undone.</strong> Not here: removing this drive ends this device's membership going forward. It does not erase copies this device already obtained. Local data removed here is not restored by the drive.</span>
-        </span>
-      </button>
-    </div>
-    {#if driveName === null}
-      <p class="mt-1 text-sm text-destructive">
-        This drive has no name to confirm, so removing its local data is unavailable.
-      </p>
+    <!-- The backend is observed, not chosen. Where the
+      observation is missing or explicitly unknown the dialog takes
+      the choice — a known store account or file pair is pinned by
+      the drive's own deployment config. Toggle extracted to a child
+      component: sibling interactive templates inline here break the
+      happy-dom re-registration the mounted tests rely on. -->
+    {#if !backendKnown}
+      <div class="py-2">
+        <CredentialStorageToggle
+          useStore={overrideMode === "store"}
+          onSelect={(next) => (overrideMode = next ? "store" : "file")}
+        />
+        {#if credentialReference?.backend === "unknown"}
+          <p class="mt-1 text-xs leading-relaxed text-foreground/80">
+            This drive's credential backend could not be observed: {credentialReference.reason}. Choose one.
+          </p>
+        {:else}
+          <p class="mt-1 text-xs leading-relaxed text-foreground/80">
+            This drive's credential backend has not been observed yet. Choose one.
+          </p>
+        {/if}
+      </div>
+    {/if}
+    <!-- One choice, one line each: the shared sentence above carries
+      the common consequences, so the options stay scannable. -->
+    <RadioGroup.Root
+      value={removeChoice}
+      onValueChange={(value) => (removeChoice = value === "delete" ? "delete" : "keep")}
+      disabled={busy}
+    >
+      <Field.Label for="remove-keep">
+        <Field.Field orientation="horizontal">
+          <Field.Content>
+            <Field.Title>Keep local data</Field.Title>
+            <Field.Description>This drive's files and settings stay here.</Field.Description>
+          </Field.Content>
+          <RadioGroup.Item value="keep" id="remove-keep" disabled={busy} />
+        </Field.Field>
+      </Field.Label>
+      <Field.Label for="remove-delete">
+        <Field.Field orientation="horizontal">
+          <Field.Content>
+            <Field.Title>Remove local data too</Field.Title>
+            <Field.Description>
+              Takes the directory, registry entry, service definition, credential item and
+              group socket and label off this device.
+            </Field.Description>
+          </Field.Content>
+          <RadioGroup.Item value="delete" id="remove-delete" disabled={busy || driveName === null} />
+        </Field.Field>
+      </Field.Label>
+    </RadioGroup.Root>
+    {#if removeChoice === "delete"}
+      <div class="py-2">
+        {#if driveName === null}
+          <p class="text-sm text-destructive">
+            This drive has no name to confirm, so removing its local data is unavailable.
+          </p>
+        {:else}
+          <Field.Label for="remove-confirm-name">
+            Type <span class="font-mono">{driveName}</span> to confirm
+          </Field.Label>
+          <Input
+            id="remove-confirm-name"
+            class="mt-1"
+            bind:value={deleteConfirmName}
+            disabled={busy}
+            autocomplete="off"
+            spellcheck={false}
+            aria-label="Drive name to confirm"
+          />
+        {/if}
+      </div>
     {/if}
     <p class="mt-1 text-xs leading-relaxed text-foreground/80">
-      Note that the drive's service is stopped for this action and restarted if the removal is
-      refused. A non-owner or a frozen drive is refused before anything is removed.
+      The removed files' blocks stay recoverable from this device until overwritten, like any
+      removed file. The drive's service is stopped for this action and restarted if the removal
+      is refused. A non-owner or a frozen drive is refused before anything is removed.
     </p>
     {#if soleOwner === "Sole"}
       <Alert.Root variant="destructive" class="mt-3">
@@ -1641,42 +1238,18 @@ after the choice and resumes it on a refusal. -->
     {/if}
     <AlertDialog.Footer>
       <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
-
-<AlertDialog.Root bind:open={confirmDelete}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Type the drive name to confirm</AlertDialog.Title>
-      <AlertDialog.Description>
-        This removes this drive's local data from this device and cannot be undone here. Type
-        <span class="font-mono">{driveName ?? "this drive"}</span> to confirm.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <div class="py-2">
-      <Input
-        id="remove-confirm-name"
-        bind:value={deleteConfirmName}
-        disabled={busy}
-        autocomplete="off"
-        spellcheck={false}
-        aria-label="Drive name to confirm"
-      />
-    </div>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
       <AlertDialog.Action
         variant="destructive"
-        disabled={busy || driveName === null || deleteConfirmName !== driveName}
+        disabled={busy || (removeChoice === "delete" &&
+          (driveName === null || deleteConfirmName !== driveName))}
         onclick={() => {
           // bits-ui's Action does not close the root; close it so
           // the report lands in the card, not behind a modal.
-          confirmDelete = false;
-          void remove(false);
+          confirmRemoval = false;
+          void remove(removeChoice === "keep");
         }}
       >
-        Remove local data
+        Remove drive
       </AlertDialog.Action>
     </AlertDialog.Footer>
   </AlertDialog.Content>
@@ -1716,122 +1289,6 @@ after the choice and resumes it on a refusal. -->
         }}
       >
         Restart service
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
-
-<AlertDialog.Root bind:open={confirmRemoveMember}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Remove this device from the drive?</AlertDialog.Title>
-      <AlertDialog.Description>
-        This ends the device's membership going forward. It does not erase copies the device
-        already obtained; another device must admit it again for it to return.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <p class="font-mono text-xs break-all">{removeDevice.trim()}</p>
-    <Alert.Root variant="destructive" class="mt-3">
-      <Alert.Title>Terminal where it applies</Alert.Title>
-      <Alert.Description>
-        If the removed device is the drive's only owner, the owner set becomes empty and no
-        future membership or ownership change can be authorized — hand over ownership first if
-        the drive should remain manageable.
-      </Alert.Description>
-    </Alert.Root>
-    <Field.Field orientation="horizontal" class="mt-3">
-      <Checkbox
-        id="members-remove-ack"
-        checked={removeAck}
-        disabled={busy}
-        onCheckedChange={(next) => {
-          if (typeof next === "boolean") removeAck = next;
-        }}
-      />
-      <Field.Label for="members-remove-ack" class="font-normal">
-        I understand this ends the device's membership and cannot be undone here
-      </Field.Label>
-    </Field.Field>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        variant="destructive"
-        disabled={busy || !removeValid || !removeAck}
-        onclick={() => {
-          // bits-ui's Action does not close the root; close it so
-          // the report lands in the card, not behind a modal.
-          confirmRemoveMember = false;
-          void removeMember();
-        }}
-      >
-        Remove device
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
-
-<AlertDialog.Root bind:open={confirmRotate}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Turn over the epoch secret?</AlertDialog.Title>
-      <AlertDialog.Description>
-        Members keep their membership; only the epoch secret turns over. Devices fetch the new
-        secret through sync.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        disabled={busy}
-        onclick={() => {
-          // bits-ui's Action does not close the root; close it so
-          // the report lands in the card, not behind a modal.
-          confirmRotate = false;
-          void rotateEpoch();
-        }}
-      >
-        Rotate epoch secret
-      </AlertDialog.Action>
-    </AlertDialog.Footer>
-  </AlertDialog.Content>
-</AlertDialog.Root>
-
-<AlertDialog.Root bind:open={confirmSetOwner}>
-  <AlertDialog.Content>
-    <AlertDialog.Header>
-      <AlertDialog.Title>Hand ownership to this device?</AlertDialog.Title>
-      <AlertDialog.Description>
-        Authority comes from the current owner set: this device signs the handover, and the
-        named device authorizes future transitions. This device keeps its membership but no
-        longer authorizes.
-      </AlertDialog.Description>
-    </AlertDialog.Header>
-    <p class="font-mono text-xs break-all">{setOwnerDevice.trim()}</p>
-    <Field.Field orientation="horizontal" class="mt-3">
-      <Checkbox
-        id="members-set-owner-ack"
-        checked={setOwnerAck}
-        disabled={busy}
-        onCheckedChange={(next) => {
-          if (typeof next === "boolean") setOwnerAck = next;
-        }}
-      />
-      <Field.Label for="members-set-owner-ack" class="font-normal">
-        I understand ownership moves to the named device
-      </Field.Label>
-    </Field.Field>
-    <AlertDialog.Footer>
-      <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <AlertDialog.Action
-        disabled={busy || !setOwnerValid || !setOwnerAck}
-        onclick={() => {
-          // bits-ui's Action does not close the root; close it so
-          // the report lands in the card, not behind a modal.
-          confirmSetOwner = false;
-          void handOver();
-        }}
-      >
-        Hand over
       </AlertDialog.Action>
     </AlertDialog.Footer>
   </AlertDialog.Content>

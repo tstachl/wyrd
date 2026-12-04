@@ -1,8 +1,10 @@
 // Behavioral pins for the unavailable state (`UnavailableView.svelte`).
-// Recovery offers only the matching move: Start for installed-but-stopped
-// (or wedged) services, Reinstall for missing definitions, Retry always.
-// The toggle rides beside Start/Reinstall only; a refused recovery
-// reports its outcome on this screen instead of failing silently.
+// Recovery offers only the matching move: Start (primary) for
+// installed-but-stopped (or wedged) services, Reinstall for missing
+// definitions, Retry always. Raw cause strings sit under Details;
+// a refused recovery reports its outcome on the screen instead of
+// failing silently. The login-start toggle lives in Settings, never
+// on this recovery card.
 //
 // One document per file: the view nests false `{#if}` branches and
 // nested-`{#if}` buttons inside `Empty` slots, and Svelte's cached
@@ -20,7 +22,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import UnavailableView from "./UnavailableView.svelte";
-import type { EnablementState, ServiceState } from "$lib/ipc/results.js";
+import type { ServiceState } from "$lib/ipc/results.js";
 
 beforeAll(async () => {
   await GlobalRegistrator.register();
@@ -87,20 +89,21 @@ test("start stays hidden where the caller offers no starter", async () => {
   expect(queryByRole("button", { name: "Start service" })).toBeNull();
 });
 
-test("a missing definition offers Reinstall gated on the identity check", async () => {
-  const seen: boolean[] = [];
-  const { getByRole } = render(UnavailableView, {
+test("a missing definition offers an unlock path where reinstall is gated", async () => {
+  const unlocked: number[] = [];
+  const { getByRole, queryByRole } = render(UnavailableView, {
     props: props({
       serviceState: notinstalled,
       canReinstall: false,
-      onReinstall: (useStore: boolean) => void seen.push(useStore),
+      onReinstall: () => {},
+      onUnlock: () => void unlocked.push(1),
     }),
   });
-  expect((getByRole("button", { name: "Reinstall service" }) as HTMLButtonElement).disabled).toBe(
-    true,
-  );
-  expect(document.body.textContent).toContain("finish the identity check first");
-  expect(seen).toEqual([]);
+  // No dead-end disabled button: the unlock path replaces it.
+  expect(queryByRole("button", { name: "Reinstall service" })).toBeNull();
+  expect(document.body.textContent).toContain("unlock first");
+  await fireEvent.click(getByRole("button", { name: "Unlock to reinstall" }));
+  expect(unlocked).toEqual([1]);
 });
 
 test("reinstall runs against the store item by default", async () => {
@@ -146,34 +149,10 @@ test("refused recovery and owner detail render on the screen", async () => {
   expect(document.body.textContent).toContain("the service is installed but stopped");
 });
 
-test("the login-start toggle follows the recorded preference, never a guess", async () => {
-  const seen: boolean[] = [];
-  const enabled: EnablementState = { enablement: "enabled", detail: "login start recorded" };
-  const { getByRole } = render(UnavailableView, {
-    props: props({
-      serviceState: stopped,
-      enablement: enabled,
-      onToggleEnablement: (next: boolean) => void seen.push(next),
-    }),
+test("no login-start toggle rides this card; it lives in Settings", async () => {
+  const { queryByRole } = render(UnavailableView, {
+    props: props({ serviceState: stopped }),
   });
-  const toggle = getByRole("checkbox", { name: "Start drive service at login" });
-  // bits-ui renders the checkbox as a button with aria-checked, not a native input.
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-  await fireEvent.click(toggle);
-  expect(seen).toEqual([false]);
-});
-
-test("an unknown preference keeps the switch indeterminate, never unchecked", async () => {
-  const unknown: EnablementState = { enablement: "unknown", detail: "the manager did not answer" };
-  const { getByRole } = render(UnavailableView, {
-    props: props({
-      serviceState: stopped,
-      enablement: unknown,
-      onToggleEnablement: () => {},
-    }),
-  });
-  // Unknown keeps the switch indeterminate: unchecked is a decision,
-  // never the display of an unknown.
-  expect(getByRole("checkbox", { name: "Start drive service at login" })).toBeDefined();
-  expect(document.body.textContent).toContain("the manager did not answer");
+  expect(queryByRole("checkbox", { name: "Start drive service at login" })).toBeNull();
+  expect(document.body.textContent).not.toContain("Start drive service at login");
 });

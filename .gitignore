@@ -19,6 +19,10 @@ dist/
 # host-served mock states, never the app bundle, never in CI)
 apps/desktop/dist-shots/
 
+# Host-side preview captures (`bun run shots:capture`; review
+# evidence, never asserted, never committed when TMPDIR is used)
+apps/desktop/dist-shots-captures/
+
 # Nix build out-links (`nix build` result symlinks)
 result*
 # ...but not the frontend's result-shape mirrors (matched by `result*`)

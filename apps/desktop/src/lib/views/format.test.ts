@@ -9,10 +9,14 @@ import {
   availabilityLabel,
   baseDirFromIdentity,
   boundLabel,
+  connectionTile,
   createBlockersFor,
   credentialModeFor,
   describePolicyCounts,
   describeProvisionResult,
+  devicesTile,
+  deviceDisplayName,
+  deviceRoleLabel,
   divergenceAttention,
   divergenceBranchLabel,
   divergenceVerdict,
@@ -27,20 +31,27 @@ import {
   formatPublicationAge,
   formatRetentionLine,
   freshnessLabel,
+  invitedLine,
   isFirstRun,
   joinBlockersFor,
   membershipSummary,
+  neutralizeBidi,
   nextDriveDir,
   normalizeDriveName,
   observedRegistrySummary,
   parseBoundInput,
+  parsePairingMaterial,
+  plural,
   policyRefusalNote,
   provisionNotice,
+  rosterLabelFor,
   shouldAdvanceAfterProvision,
   shouldRereadAfterProvision,
   shouldAdvanceAfterRemoval,
   standingNotices,
   restartKindFor,
+  statusHero,
+  syncTile,
   sessionLabel,
   settingsSurviveLock,
   SETTING_BOUNDS,
@@ -97,14 +108,15 @@ test("publication ages are relative, local and unknown at zero", () => {
   expect(formatPublicationAge(undefined, now)).toBe("not yet updated on this device");
   expect(formatPublicationAge(0, now)).toBe("not yet updated on this device");
   expect(formatPublicationAge(Number.NaN, now)).toBe("not yet updated on this device");
-  expect(formatPublicationAge(at, now)).toBe("Updated just now");
-  expect(formatPublicationAge(at - 12, now)).toBe("Updated 12 seconds ago");
-  expect(formatPublicationAge(at - 90, now)).toBe("Updated 1 minute ago");
-  expect(formatPublicationAge(at - 3 * 60, now)).toBe("Updated 3 minutes ago");
-  expect(formatPublicationAge(at - 2 * 3_600, now)).toBe("Updated 2 hours ago");
-  expect(formatPublicationAge(at - 26 * 3_600, now)).toBe("Updated 1 day ago");
+  // No "Updated" prefix: the row label already says "last updated".
+  expect(formatPublicationAge(at, now)).toBe("just now");
+  expect(formatPublicationAge(at - 12, now)).toBe("12 seconds ago");
+  expect(formatPublicationAge(at - 90, now)).toBe("1 minute ago");
+  expect(formatPublicationAge(at - 3 * 60, now)).toBe("3 minutes ago");
+  expect(formatPublicationAge(at - 2 * 3_600, now)).toBe("2 hours ago");
+  expect(formatPublicationAge(at - 26 * 3_600, now)).toBe("1 day ago");
   // A future publication is clamped, never a negative age.
-  expect(formatPublicationAge(at + 5, now)).toBe("Updated just now");
+  expect(formatPublicationAge(at + 5, now)).toBe("just now");
 });
 
 test("retention lines name drive data, a limit or no limit, never a disk figure", () => {
@@ -112,13 +124,33 @@ test("retention lines name drive data, a limit or no limit, never a disk figure"
   expect(formatRetentionLine(null)).toBe("Not yet observed");
   expect(
     formatRetentionLine({ retained_bytes: 2 * 1024 ** 3, ceiling: 5 * 1024 ** 3 }),
-  ).toBe("Using 2 GB of 5 GB");
+  ).toBe("Using 2 GiB of 5 GiB");
   expect(formatRetentionLine({ retained_bytes: 1024 ** 3, ceiling: null })).toBe(
-    "Using 1 GB · no limit set",
+    "Using 1 GiB · no limit set",
   );
   expect(formatByteSize(1536)).toBe("1.5 KB");
-  expect(formatByteSize(2 * 1024 ** 3)).toBe("2 GB");
+  expect(formatByteSize(2 * 1024 ** 3)).toBe("2 GiB");
   expect(formatByteSize(Number.NaN)).toBe("unknown");
+});
+
+test("bidi controls cannot reorder display names, plurals stay grammatical", () => {
+  const hostile = "\u202Ereversed\u202C label";
+  expect(neutralizeBidi(hostile)).toBe("reversed label");
+  expect(neutralizeBidi("bbbbbbbb")).toBe("bbbbbbbb");
+  expect(
+    deviceDisplayName({
+      device_id: "f".repeat(64),
+      role: "Member",
+      invited_from_here: false,
+      invited_at: null,
+      label: hostile,
+    }),
+  ).toBe(
+    "reversed label",
+  );
+  expect(plural(0, "carry", "carries")).toBe("0 carries");
+  expect(plural(1, "carry", "carries")).toBe("1 carry");
+  expect(plural(2, "outbox", "outboxes")).toBe("2 outboxes");
 });
 
 const overviewFacts: OverviewDriveFacts = {
@@ -530,7 +562,7 @@ test("post-run observation names the registry and the membership tip", () => {
   );
   expect(
     membershipSummary(report({ result: "completed", detail: "" }, { epoch: 3, known_members: 2 })),
-  ).toBe("Membership: 2 member(s), epoch 3.");
+  ).toBe("Membership: 2 members, epoch 3.");
 });
 
 test("missing dev CLI names the build that provides it", () => {
@@ -542,7 +574,7 @@ test("missing dev CLI names the build that provides it", () => {
   );
 });
 
-test("bound inputs validate per key, naming the key", () => {
+test("bound inputs validate per key, naming the field", () => {
   expect(SETTING_BOUNDS.map((bound) => bound.key)).toEqual([
     "retained_bytes_quota",
     "max_admit_per_pass",
@@ -571,19 +603,19 @@ test("bound inputs validate per key, naming the key", () => {
   expect(validateBoundInput("max_admit_per_pass", "64")).toBeNull();
   expect(validateBoundInput("retained_bytes_quota", "0")).toBeNull();
   expect(validateBoundInput("open_timeout_secs", " 30 ")).toBeNull();
-  expect(validateBoundInput("max_admit_per_pass", "0")).toContain("max_admit_per_pass");
-  expect(validateBoundInput("max_admit_per_pass", "1000001")).toContain("max_admit_per_pass");
-  expect(validateBoundInput("open_timeout_secs", "0")).toContain("open_timeout_secs");
-  expect(validateBoundInput("open_timeout_secs", "86401")).toContain("open_timeout_secs");
-  expect(validateBoundInput("open_timeout_secs", "1.5")).toContain("open_timeout_secs");
-  expect(validateBoundInput("open_timeout_secs", "-3")).toContain("open_timeout_secs");
-  expect(validateBoundInput("open_timeout_secs", "")).toContain("open_timeout_secs");
+  expect(validateBoundInput("max_admit_per_pass", "0")).toContain("Sync work limit");
+  expect(validateBoundInput("max_admit_per_pass", "1000001")).toContain("Sync work limit");
+  expect(validateBoundInput("open_timeout_secs", "0")).toContain("File open wait limit");
+  expect(validateBoundInput("open_timeout_secs", "86401")).toContain("File open wait limit");
+  expect(validateBoundInput("open_timeout_secs", "1.5")).toContain("File open wait limit");
+  expect(validateBoundInput("open_timeout_secs", "-3")).toContain("File open wait limit");
+  expect(validateBoundInput("open_timeout_secs", "")).toContain("File open wait limit");
   expect(validateBoundInput("admit_all", "1")).toContain("admit_all");
 });
 
 test("storage is entered and shown in GB, never as a raw byte count", () => {
   const storage = SETTING_BOUNDS[0]!;
-  expect([storage.inputUnit, storage.inputScale]).toEqual(["GB", 1073741824]);
+  expect([storage.inputUnit, storage.inputScale]).toEqual(["GiB", 1073741824]);
   expect(formatBoundValue(storage, null)).toBe("");
   expect(formatBoundValue(storage, 1073741824)).toBe("1");
   expect(formatBoundValue(storage, 1610612736)).toBe("1.5");
@@ -600,20 +632,45 @@ test("storage is entered and shown in GB, never as a raw byte count", () => {
   expect(parseBoundInput("retained_bytes_quota", "abc")).toHaveProperty("error");
 });
 
-test("the limits form mirrors the bounds table, never its own wording", async () => {
-  // One form now serves every observation state and iterates the
-  // table, so labels and descriptions cannot drift per row. This
-  // pins the iteration and that the table's descriptions render
-  // verbatim in `SettingsView.svelte`.
+test("the limits rows mirror the bounds table, never their own wording", async () => {
+  // One snippet renders every row and iterates nothing per state:
+  // the storage bound renders up front, the other four group under
+  // "More limits". The table's summaries render as the row lines
+  // and the table's descriptions sit behind the ⓘ hints, so the
+  // approved wording still lives once in `format.ts`.
   const view = await Bun.file(`${import.meta.dir}/SettingsView.svelte`).text();
   const source = await Bun.file(`${import.meta.dir}/format.ts`).text();
-  expect(view).toContain("{#each SETTING_BOUNDS as bound (bound.key)}");
-  expect(view).toContain("<DetailRow label={bound.label} description={bound.description}>");
-  // The form renders the table's fields, so the approved descriptions
-  // now live once in `format.ts` rather than duplicated in the view.
+  expect(view).toContain("{#snippet boundField(bound: SettingBound)}");
+  expect(view).toContain("{@render boundField(storageBound)}");
+  expect(view).toContain("groupedBounds");
+  expect(view).toContain("<DetailRow");
+  expect(view).toContain("label={bound.label}");
+  expect(view).toContain("description={bound.summary}");
+  expect(view).not.toContain("{#each SETTING_BOUNDS as bound (bound.key)}");
   for (const bound of SETTING_BOUNDS) {
     expect(source).toContain(bound.description);
+    expect(source).toContain(bound.summary);
   }
+});
+
+test("the bounds table partitions storage, sync, and responsiveness", () => {
+  expect(SETTING_BOUNDS.filter((bound) => bound.group === "storage").map((bound) => bound.key)).toEqual([
+    "retained_bytes_quota",
+  ]);
+  expect(SETTING_BOUNDS.filter((bound) => bound.group === "sync").map((bound) => bound.key)).toEqual([
+    "max_admit_per_pass",
+    "fetch_pass_budget_secs",
+  ]);
+  expect(
+    SETTING_BOUNDS.filter((bound) => bound.group === "responsiveness").map((bound) => bound.key),
+  ).toEqual(["max_mutation_wait_secs", "open_timeout_secs"]);
+  expect(SETTING_BOUNDS.map((bound) => bound.short)).toEqual([
+    "Storage",
+    "Sync work",
+    "Download time",
+    "File change wait",
+    "File open wait",
+  ]);
 });
 
 test("divergence verdict needs a complete head picture, never a bare count", () => {
@@ -652,7 +709,10 @@ test("divergence verdict needs a complete head picture, never a bare count", () 
   expect(divergenceBranchLabel(7, "aa", "0123456789abcdef")).toBe("epoch 7 author aa snapshot 01234567");
 });
 
-test("divergence attention fires only for observed divergence", () => {
+test("divergence carries no attention banner of its own", () => {
+  // The hero names Diverged with the next step and the card carries
+  // the branch detail — a banner would stack the same sentence a
+  // third time down the page.
   const heads = [{ id: "a1b2c3d4e5f6", epoch: 3, author: "deadbeef" }];
   expect(divergenceAttention({ eligible: 1, liveHeads: heads, pendingHeads: 0, unfetchableHeads: 0 })).toEqual([]);
   expect(divergenceAttention({ eligible: 0, liveHeads: [], pendingHeads: 1, unfetchableHeads: 0 })).toEqual([]);
@@ -663,9 +723,7 @@ test("divergence attention fires only for observed divergence", () => {
       pendingHeads: 0,
       unfetchableHeads: 0,
     }),
-  ).toEqual([
-    "This drive has diverged: more than one eligible head. Each branch below names its author.",
-  ]);
+  ).toEqual([]);
 });
 
 test("policy outcomes name kept and released counts, never predictions", () => {
@@ -800,4 +858,174 @@ test("standing notices name divergence and incompleteness, or nothing", () => {
   expect(
     standingNotices({ eligible: 1, liveHeads: [], pendingHeads: 0, unfetchableHeads: 0 }),
   ).toEqual([]);
+});
+
+test("device rows prefer the self-chosen label and fall back to a short id", () => {
+  expect(
+    deviceDisplayName({
+      device_id: "a".repeat(64),
+      role: "Owner",
+      invited_from_here: false,
+      invited_at: null,
+      label: "Field laptop",
+    }),
+  ).toBe("Field laptop");
+  expect(
+    deviceDisplayName({
+      device_id: "b".repeat(64),
+      role: "Member",
+      invited_from_here: true,
+      invited_at: 1700000001,
+      label: null,
+    }),
+  ).toBe(`Device ${"b".repeat(8)}`);
+  expect(
+    deviceDisplayName({
+      device_id: "c".repeat(64),
+      role: "Reader",
+      invited_from_here: false,
+      invited_at: null,
+      label: "  ",
+    }),
+  ).toBe(`Device ${"c".repeat(8)}`);
+});
+
+test("device roles read in the roster's own words", () => {
+  const base = {
+    device_id: "a".repeat(64),
+    invited_from_here: false,
+    invited_at: null,
+    label: null,
+  } as const;
+  expect(deviceRoleLabel({ ...base, role: "Owner" })).toBe("Owner");
+  expect(deviceRoleLabel({ ...base, role: "Member" })).toBe("Member");
+  expect(deviceRoleLabel({ ...base, role: "Reader" })).toBe("Reader");
+});
+
+test("the ledger chip reads Invited, never Pending", () => {
+  // A missing stamp still reads as invited: absence of the chip,
+  // not the word Pending, is the only other state. The chip beside
+  // this line already reads "Invited", so the line names the source
+  // instead of repeating the word.
+  expect(invitedLine(null)).toBe("Invited from here");
+  expect(invitedLine(0)).toBe("Invited from here");
+  expect(invitedLine(1700000001)).toContain("Invited from here");
+  expect(invitedLine(1700000001)).not.toContain("Pending");
+});
+
+test("pasted pairing material fills the invite fields", () => {
+  const full = parsePairingMaterial(
+    ["b".repeat(64), "c".repeat(64), "Field laptop"].join("\n"),
+  );
+  expect(full).toEqual({
+    device: "b".repeat(64),
+    encryptionKey: "c".repeat(64),
+    label: "Field laptop",
+  });
+  // Order is positional: first hex line is the device, second the key.
+  const swapped = parsePairingMaterial(`  ${"c".repeat(64)}  \n\n${"b".repeat(64)}\n`);
+  expect(swapped.device).toBe("c".repeat(64));
+  expect(swapped.encryptionKey).toBe("b".repeat(64));
+  expect(swapped.label).toBeNull();
+  // A 200-character line is not a label — labels cap at 64.
+  expect(parsePairingMaterial(`x${"y".repeat(200)}`).label).toBeNull();
+  expect(parsePairingMaterial("").device).toBeNull();
+});
+
+test("branch authors resolve to roster labels, else short ids", () => {
+  const roster = {
+    observed_at: 1,
+    status: "Known" as const,
+    viewer: {
+      device_id: "a".repeat(64),
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries: [
+      {
+        device_id: "a".repeat(64),
+        role: "Owner" as const,
+        invited_from_here: false,
+        invited_at: null,
+        label: "Field laptop",
+      },
+    ],
+  };
+  expect(rosterLabelFor("a".repeat(64), roster)).toBe("Field laptop");
+  expect(rosterLabelFor("b".repeat(64), roster)).toBe("Device bbbbbbbb");
+  expect(rosterLabelFor("b".repeat(64), null)).toBe("Device bbbbbbbb");
+});
+
+test("the status hero names one per-state headline with the sharing invitation first", () => {
+  const idle = {
+    firstRun: false,
+    diverged: false,
+    incomplete: false,
+    paused: false,
+    staleDetail: null,
+    waiting: 0,
+    attentionCount: 0,
+  };
+  expect(statusHero({ ...idle, firstRun: true })).toMatchObject({
+    headline: "Ready to share",
+    tone: "ok",
+    showAddDevice: true,
+  });
+  expect(statusHero({ ...idle, firstRun: true }).body).toContain(
+    "Only this device is a member, so there is nothing to sync yet.",
+  );
+  expect(statusHero({ ...idle, diverged: true }).headline).toBe("Diverged");
+  expect(statusHero({ ...idle, diverged: true }).body).toContain("Decide with the person using that device");
+  expect(statusHero({ ...idle, incomplete: true }).headline).toBe("Catching up");
+  expect(statusHero({ ...idle, paused: true }).body).toContain("Nothing moves until you resume it.");
+  expect(statusHero({ ...idle, incomplete: true }).tone).toBe("busy");
+  expect(statusHero({ ...idle, paused: true }).tone).toBe("paused");
+  expect(statusHero({ ...idle, waiting: 3 }).tone).toBe("busy");
+  expect(statusHero({ ...idle, paused: true }).showResumeSync).toBe(true);
+  expect(statusHero({ ...idle, waiting: 3 }).showResumeSync).toBe(false);
+  expect(statusHero({ ...idle, staleDetail: "relay quiet" }).headline).toBe("Stale copy");
+  expect(statusHero({ ...idle, waiting: 3 }).headline).toBe("Syncing");
+  expect(statusHero({ ...idle, attentionCount: 2 }).headline).toBe("Needs attention");
+  expect(statusHero(idle).headline).toBe("Up to date");
+  expect(statusHero(idle).showAddDevice).toBe(false);
+  // The worst input wins: an incomplete picture never reads "Up to
+  // date", and waiting work never outranks a problem.
+  expect(statusHero({ ...idle, incomplete: true, waiting: 3 }).headline).toBe("Catching up");
+  expect(statusHero({ ...idle, diverged: true, incomplete: true }).headline).toBe("Diverged");
+  expect(statusHero({ ...idle, attentionCount: 1, waiting: 3 }).headline).toBe(
+    "Needs attention",
+  );
+});
+
+test("the tiles state membership, connectivity and progress as separate facts", () => {
+  expect(devicesTile(1, 0)).toEqual({ label: "Devices", headline: "1", subline: "This device only" });
+  expect(devicesTile(3, 2).subline).toBe("2 other devices connected");
+  expect(devicesTile(3, 0).subline).toBe("2 other devices, none connected");
+  expect(connectionTile(0, 0).headline).toBe("No relays");
+  expect(connectionTile(5, 5)).toEqual({
+    label: "Connection",
+    headline: "5 of 5",
+    subline: "relays connected",
+  });
+  expect(
+    syncTile({ paused: false, stale: false, diverged: false, waiting: 0, converged: true }),
+  ).toEqual({
+    label: "Sync",
+    headline: "Up to date",
+    subline: "Nothing waiting",
+  });
+  expect(
+    syncTile({ paused: false, stale: false, diverged: false, waiting: 3, converged: true }).headline,
+  ).toBe("Syncing");
+  expect(
+    syncTile({ paused: true, stale: false, diverged: false, waiting: 0, converged: true }).headline,
+  ).toBe("Paused");
+  expect(
+    syncTile({ paused: false, stale: true, diverged: false, waiting: 0, converged: true }).headline,
+  ).toBe("Stale");
+  expect(
+    syncTile({ paused: false, stale: false, diverged: true, waiting: 0, converged: true }),
+  ).toEqual({ label: "Sync", headline: "Branches differ", subline: "Needs a decision" });
 });

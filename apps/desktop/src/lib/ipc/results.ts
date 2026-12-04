@@ -257,6 +257,44 @@ export interface WireParentToken {
   counter: number;
 }
 
+/** One member's role at the tip: exactly the log's sets, one role per device. Closed: no other string parses. */
+export type WireRosterRole = "Owner" | "Member" | "Reader";
+
+/** Whether the rows name the tip's members. `Unknown` is the default for mixed-version skew. */
+export type WireRosterStatus = "Unknown" | "Known";
+
+/** The viewing device: identity plus explicit permissions from owner-set membership. Never derived from a role string. */
+export interface WireRosterViewer {
+  device_id: string;
+  can_invite: boolean;
+  can_remove: boolean;
+  can_transfer: boolean;
+  can_delete: boolean;
+}
+
+/** One tip member with the local invitation state joined in. */
+export interface WireRosterEntry {
+  device_id: string;
+  role: WireRosterRole;
+  /** True exactly where this app recorded the invitation and the device is still a member. Renders "Invited", never "Pending". */
+  invited_from_here: boolean;
+  /** The ledger's server-stamped write time, absent unless invited from here. */
+  invited_at: number | null;
+  /** The self-chosen device name from the pairing material, absent when none was carried. Display-only. */
+  label: string | null;
+}
+
+/** The membership projection with the invitation ledger joined in. Rows sort by device id bytes. */
+export interface WireRoster {
+  observed_at: number;
+  status: WireRosterStatus;
+  viewer: WireRosterViewer;
+  entries: WireRosterEntry[];
+}
+
+/** The `record-invitation` answer: the ledger entry as stored. A tuple on the wire, an array here. */
+export type RecordedInvitation = [string, number];
+
 /** Retention policy on one path: keep everything local, or metadata only. */
 export type WireRetentionPolicy = "PINNED" | "REMOTE_ONLY";
 
