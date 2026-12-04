@@ -45,6 +45,7 @@ DRY_RUN=1
 CONFIRM=0
 REMOVE_DOMAINS=0
 DELETE_DATA=0
+KEYCHAIN_FAILED=0
 BACKUP=""
 APP=""
 GROUP=""
@@ -396,10 +397,12 @@ if [ "$DELETE_DATA" -eq 1 ]; then
         done
         # The loop stops at the first failure for any reason, so probe
         # once more: a remaining item means a deletion failed midway,
-        # not an empty store. Never report a partial deletion as success.
+        # not an empty store. Record it and fail at the end, after the
+        # remaining sections have had their say — one backend's
+        # failure must not suppress the rest of the uninstall report.
         if security find-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
             echo "warning: keychain items may remain under $KEYCHAIN_SERVICE after removing $removed; inspect and re-run." >&2
-            exit 1
+            KEYCHAIN_FAILED=1
         fi
         echo "removed $removed OS credential-store item(s) under $KEYCHAIN_SERVICE"
     fi
@@ -447,5 +450,9 @@ else
     fi
     if [ -n "$MOUNTS_LEFT" ]; then
         echo "warning: Finder mounts remain:$MOUNTS_LEFT (inspect before reinstall)"
+    fi
+    if [ "$KEYCHAIN_FAILED" -eq 1 ]; then
+        echo "error: keychain cleanup incomplete; re-run after inspecting the warning above." >&2
+        exit 1
     fi
 fi
