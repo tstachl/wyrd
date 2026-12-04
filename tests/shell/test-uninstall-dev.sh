@@ -73,6 +73,8 @@ match 'delete-generic-password -s "$KEYCHAIN_SERVICE"' "$UNINSTALL_CODE" \
   || die "keychain items must be deleted under --delete-data"
 match 'would remove keychain item' "$UNINSTALL_CODE" \
   || die "a dry run must list the keychain items it would remove"
+match 'keychain items may remain' "$UNINSTALL_CODE" \
+  || die "a partial keychain deletion must fail instead of reporting success"
 pass "keychain items are deleted with the data flag"
 
 match '--remove-domains' "$UNINSTALL_CODE" \

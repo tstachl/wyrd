@@ -363,6 +363,9 @@ fi
 # one match per `delete-generic-password` call and stops at the
 # first failure, so accounts the support directory no longer names
 # are still covered, and no other application's items are in scope.
+# Both bare `security` invocations resolve the default (login)
+# keychain, which is also the only place the keyring crate creates
+# items, so dry-run and confirm share a scope by construction.
 # (The dry run enumerates through `dump-keychain` because
 # `find-generic-password` returns only the first match.) Secret
 # Service entries on Linux belong to the Flatpak uninstall story,
@@ -391,6 +394,13 @@ if [ "$DELETE_DATA" -eq 1 ]; then
         while security delete-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; do
             removed=$((removed + 1))
         done
+        # The loop stops at the first failure for any reason, so probe
+        # once more: a remaining item means a deletion failed midway,
+        # not an empty store. Never report a partial deletion as success.
+        if security find-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
+            echo "warning: keychain items may remain under $KEYCHAIN_SERVICE after removing $removed; inspect and re-run." >&2
+            exit 1
+        fi
         echo "removed $removed OS credential-store item(s) under $KEYCHAIN_SERVICE"
     fi
 fi
