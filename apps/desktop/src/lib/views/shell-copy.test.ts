@@ -33,7 +33,10 @@ const credentialToggle = rendered(
   await Bun.file(`${dir}/credential-storage-toggle.svelte`).text(),
 );
 const onboarding = rendered(
-  await Bun.file(`${dir}/OnboardingView.svelte`).text(),
+  await Bun.file(`${dir}/DeviceIdentityStep.svelte`).text(),
+);
+const adopt = rendered(
+  await Bun.file(`${dir}/AdoptDriveView.svelte`).text(),
 );
 const settings = rendered(
   await Bun.file(`${dir}/SettingsView.svelte`).text(),
@@ -250,4 +253,14 @@ test("onboarding follows the approved key explanation", () => {
   );
   expect(onboarding).toContain("Identity key");
   expect(onboarding).not.toContain("establishes who this device is");
+});
+
+test("adoption names the discovered drive without drive actions", () => {
+  expect(adopt).toContain("Adopt a drive on this device");
+  expect(adopt).toContain("instead of creating a second one");
+  // The banner names provenance at runtime through the helper
+  // (pinned in `onboarding-gate.test.ts`); the view only wires it.
+  expect(adopt).toContain("{describeAdoptedDrive(externalDrive)}");
+  expect(adopt).not.toContain("Create a drive");
+  expect(adopt).not.toContain("Join with an invitation");
 });

@@ -1,26 +1,28 @@
 // Behavioral pin for the external-drive adoption entry
-// (`./OnboardingView.svelte`). A drive found outside the shell must
-// not invite a second identity: the create choice and the add-drive
-// actions are absent, the adoption branch is preselected, and the
-// chosen credential paths go through the existing verify/adopt
-// boundary rather than a new identity commit.
+// (`./AdoptDriveView.svelte`). A drive found outside the shell must
+// not invite a second identity: no generate affordance, no drive
+// actions — the chosen credential paths go through the existing
+// verify/adopt boundary and report ready, never a new commit.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
-import OnboardingView from "./OnboardingView.svelte";
+import AdoptDriveView from "./AdoptDriveView.svelte";
 import type { ExternalDriveView, OnboardingReport } from "$lib/ipc/results.js";
 
-beforeEach(async () => {
+beforeAll(async () => {
   await GlobalRegistrator.register();
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
 });
 
 afterEach(async () => {
   cleanup();
-  await GlobalRegistrator.unregister();
 });
 
 const DEFAULTS = {
@@ -52,27 +54,26 @@ async function settle(): Promise<void> {
   await tick();
 }
 
-test("an external drive preselects adoption and never offers a new identity", async () => {
+test("an external drive adopts without offering a new identity", async () => {
   const verified: Array<{ identityFile: string; passphraseFile: string }> = [];
-  const committed: unknown[] = [];
-  const { getByRole, getByLabelText, getByText, queryByText } = render(OnboardingView, {
+  const adopted: Array<{ identityFile: string; passphraseFile: string }> = [];
+  const ready: Array<{ identityFile: string; passphraseFile: string }> = [];
+  const { getByLabelText, getByRole, getByText, queryByText } = render(AdoptDriveView, {
     props: {
       defaults: DEFAULTS,
-      pending: false,
       externalDrive: EXTERNAL,
-      onNewPassphrase: async () => completed(),
-      onCommit: async (args) => {
-        committed.push(args);
-        return completed();
-      },
+      pending: false,
       onVerify: async (args) => {
         verified.push(args);
         return completed();
       },
-      onAdopt: async () => completed(),
-      onReveal: async (_path: string) => true,
-      onDone: () => {},
-      onQuit: () => {},
+      onAdopt: async (args) => {
+        adopted.push(args);
+        return completed();
+      },
+      onDone: (identityFile: string, passphraseFile: string) => {
+        ready.push({ identityFile, passphraseFile });
+      },
     },
   });
   await settle();
@@ -81,11 +82,11 @@ test("an external drive preselects adoption and never offers a new identity", as
   getByText(/Wyrd found/);
   getByText((text) => text.includes("live File Provider alias"));
   getByText((text) => text.includes("no new identity is generated"));
+  // No generation and no drive actions on the adoption entry.
   expect(queryByText("Create a new identity")).toBeNull();
+  expect(queryByText("Generate one for me")).toBeNull();
   expect(queryByText("Create a drive")).toBeNull();
   expect(queryByText("Join with an invitation")).toBeNull();
-  const restore = getByRole("radio", { name: /Restore from backup/ });
-  expect(restore.getAttribute("aria-checked")).toBe("true");
 
   await fireEvent.input(getByLabelText("Identity file"), {
     target: { value: "/outside/identity.bin" },
@@ -94,13 +95,18 @@ test("an external drive preselects adoption and never offers a new identity", as
     target: { value: "/outside/passphrase.txt" },
   });
   await settle();
-  await fireEvent.click(getByRole("button", { name: "Continue" }));
+  await fireEvent.click(getByRole("button", { name: "Verify and adopt" }));
   await settle();
 
-  // The existing verify/adopt boundary receives the chosen pair;
-  // nothing commits a fresh identity.
+  // The existing verify/adopt boundary receives the chosen pair and
+  // reports ready; nothing commits a fresh identity.
   expect(verified).toEqual([
     { identityFile: "/outside/identity.bin", passphraseFile: "/outside/passphrase.txt" },
   ]);
-  expect(committed).toEqual([]);
+  expect(adopted).toEqual([
+    { identityFile: "/outside/identity.bin", passphraseFile: "/outside/passphrase.txt" },
+  ]);
+  expect(ready).toEqual([
+    { identityFile: "/outside/identity.bin", passphraseFile: "/outside/passphrase.txt" },
+  ]);
 });

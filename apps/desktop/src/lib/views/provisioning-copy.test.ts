@@ -77,6 +77,17 @@ test("retired internal wording is gone from rendered copy", () => {
   }
 });
 
+test("the identity step renders above the decision when required", () => {
+  expect(view).toContain("identityStep !== null");
+  expect(view).toContain("<DeviceIdentityStep");
+  // The identity card is the first surface on a first run; the
+  // drive decision follows it.
+  const identity = view.indexOf("<DeviceIdentityStep");
+  const decision = view.indexOf("Create a new drive");
+  expect(identity).toBeGreaterThan(-1);
+  expect(identity).toBeLessThan(decision);
+});
+
 test("the primary action explains why it is unavailable", () => {
   expect(view).toContain("To create a drive: {createBlockers.join");
   expect(view).toContain("To join a drive: {joinBlockers.join");

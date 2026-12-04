@@ -35,25 +35,11 @@ export type IdentityPath = "create" | "restore";
 /** The drive decision: start a fresh drive or join one by invitation. */
 export type DrivePath = "create" | "join";
 
-/** One of the four onboarding combinations. */
-export interface OnboardingCombination {
-  identity: IdentityPath;
-  drive: DrivePath;
-}
-
-/** The four named combinations, each with its own verification below. */
-export const ONBOARDING_COMBINATIONS: OnboardingCombination[] = [
-  { identity: "create", drive: "create" },
-  { identity: "create", drive: "join" },
-  { identity: "restore", drive: "create" },
-  { identity: "restore", drive: "join" },
-];
-
 /**
  * Write-down proof for identity create: the re-typed copy must match
  * the effective passphrase before anything commits. The stored copy
  * is the backup, so a mismatch means the backup is wrong — never
- * commit it. Mirrors the Finish gate in `OnboardingView.svelte`.
+ * commit it. Mirrors the finish gate in `DeviceIdentityStep.svelte`.
  */
 export function writeDownProofOk(
   passphrase: string | null,
@@ -65,8 +51,8 @@ export function writeDownProofOk(
 /**
  * Restore-branch file gate: both existing files must be chosen
  * before the verify step runs. Nothing is written on this path —
- * verify-then-adopt only. Mirrors `goPassphrase` in
- * `OnboardingView.svelte`.
+ * verify-then-adopt only. Mirrors `verifyRestorePair` in
+ * `DeviceIdentityStep.svelte`.
  */
 export function restoreFilesChosen(
   identityFile: string,
@@ -138,37 +124,4 @@ export function isDriveDomainPending(
   drive: Pick<DriveView, "finder_domain"> | null | undefined,
 ): boolean {
   return drive?.finder_domain.state === "pending";
-}
-
-/** Where one onboarding combination stands. */
-export type CombinationStatus = "verified" | "pending" | "failed";
-
-/**
- * Status of one identity+drive combination from already-observed
- * facts. Pending first: a consent wait or an unenabled domain is
- * visible as pending rather than a settled state, and the existing
- * re-observation carries it to verified without operator refresh.
- * Verified only where the identity path completed and the drive
- * completion is observation-confirmed; everything else failed —
- * never a committed write implied by a refusal.
- */
-export function combinationStatus(
-  combination: OnboardingCombination,
-  identity: { verified: boolean },
-  drive: {
-    report: ProvisionReport;
-    driveDir: string;
-    view: Pick<DriveView, "finder_domain"> | null | undefined;
-  },
-): CombinationStatus {
-  if (isPendingProvisionReport(drive.report) || isDriveDomainPending(drive.view)) {
-    return "pending";
-  }
-  if (
-    identity.verified &&
-    driveAdvanceVerified(combination.drive, drive.report, drive.driveDir)
-  ) {
-    return "verified";
-  }
-  return "failed";
 }

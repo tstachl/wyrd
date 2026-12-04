@@ -34,13 +34,15 @@ where it is, never overwritten, and the consequence is stated plainly. -->
     detail: string;
     kind?: "credentials" | "versionmismatch";
     pending: boolean;
+    /** Embedded use (settings section): skip the page header, the host card names the section. */
+    bare?: boolean;
     onVerify: (args: { identityFile: string; passphraseFile: string }) => Promise<OnboardingReport>;
     onAdopt: (args: { identityFile: string; passphraseFile: string }) => Promise<OnboardingReport>;
     onAdopted: (identityFile: string, passphraseFile: string) => void;
     onCreateNew: () => void;
   }
 
-  let { defaults, detail, kind = "credentials", pending, onVerify, onAdopt, onAdopted, onCreateNew }: Props = $props();
+  let { defaults, detail, kind = "credentials", pending, bare = false, onVerify, onAdopt, onAdopted, onCreateNew }: Props = $props();
 
   let pickedIdentity = $state("");
   let pickedPassphrase = $state("");
@@ -102,19 +104,21 @@ where it is, never overwritten, and the consequence is stated plainly. -->
   }
 </script>
 
-{#if kind === "versionmismatch"}
-  <PageHeader
-    title="The app and its helper tool do not match"
-    description="The desktop and its paired wyrd helper do not match: either the helper could not be run, or it reported a different build. This says nothing about your identity files, and your drives are untouched — nothing was changed. Reinstall the matched pair, then verify again. In a development checkout that means building the CLI beside the desktop binary; the technical detail below names the exact failure."
-  />
-{:else}
-  <PageHeader
-    title="Fix this device's identity"
-    description="Wyrd cannot use this identity file: other users on this computer could access it, or it is damaged. Your drives are untouched — nothing was changed."
-  />
+{#if !bare}
+  {#if kind === "versionmismatch"}
+    <PageHeader
+      title="The app and its helper tool do not match"
+      description="The desktop and its paired wyrd helper do not match: either the helper could not be run, or it reported a different build. This says nothing about your identity files, and your drives are untouched — nothing was changed. Reinstall the matched pair, then verify again. In a development checkout that means building the CLI beside the desktop binary; the technical detail below names the exact failure."
+    />
+  {:else}
+    <PageHeader
+      title="Fix this device's identity"
+      description="Wyrd cannot use this identity file: other users on this computer could access it, or it is damaged. Your drives are untouched — nothing was changed."
+    />
+  {/if}
 {/if}
 
-<div class="mt-6 flex flex-col gap-4">
+<div class="{bare ? '' : 'mt-6 '}flex flex-col gap-4">
   <Card.Root>
     <Card.Header>
       {#if kind === "versionmismatch"}

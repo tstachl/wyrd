@@ -45,9 +45,10 @@ after the choice and resumes it on a refusal. -->
   import CopyButton from "$lib/components/copy-button.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import CredentialStorageToggle from "./credential-storage-toggle.svelte";
+  import RepairView from "./RepairView.svelte";
   import type { Stamped } from "$lib/state/presentation.svelte.js";
-  import type { CredentialReference, DriveSettingsState, EnablementState, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SparseUpdateArgs, WireSoleOwnerState } from "$lib/ipc/results.js";
-  import type { ProvisionDeleteArgs, ProvisionLeaveArgs, DriveExportArgs } from "$lib/ipc/operations.js";
+  import type { CredentialReference, DriveSettingsState, EnablementState, KeyDefaults, OnboardingReport, ProvisionReport, ServiceState, SessionState, SettingsWriteReport, SparseUpdateArgs, WireSoleOwnerState } from "$lib/ipc/results.js";
+  import type { OnboardingAdoptArgs, OnboardingVerifyArgs, ProvisionDeleteArgs, ProvisionLeaveArgs, DriveExportArgs } from "$lib/ipc/operations.js";
   import { buildDeleteArgs, buildDriveExportArgs, buildLeaveArgs, type CredentialMode } from "$lib/ipc/provisioning-args.js";
   import {
     credentialModeFor,
@@ -149,9 +150,23 @@ after the choice and resumes it on a refusal. -->
     onToggleEnablement?: (enable: boolean) => Promise<string | null>;
     /** Re-read the registry and return to the drive list. */
     onRefreshDrives: () => void;
+    /**
+     * Device identity repair (settings surface, not first run):
+     * the expected pair plus the last check detail, or nulls where
+     * the gate never produced them. Renders the repair screen
+     * below for post-setup breakage — changed permissions, moved
+     * files, re-pointing — while the first-run gate keeps its own
+     * entry path for a pair that never verified.
+     */
+    identityDefaults?: KeyDefaults | null;
+    identityDetail?: string;
+    onIdentityVerify?: (args: OnboardingVerifyArgs) => Promise<OnboardingReport>;
+    onIdentityAdopt?: (args: OnboardingAdoptArgs) => Promise<OnboardingReport>;
+    onIdentityAdopted?: (identityFile: string, passphraseFile: string) => void;
+    onIdentityCreateNew?: () => void;
   }
 
-  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onDriveExport, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null }: Props = $props();
+  let { driveDir, driveName, snapshot, credentialReference, pending, transportNotice, identityFile, passphraseFile, onRefresh, onLeave, onDelete, onDriveExport, onApply, session, onRestartService, serviceState = null, enablement = null, onToggleEnablement, onRefreshDrives, soleOwner = null, identityDefaults = null, identityDetail = "No check has reported a problem.", onIdentityVerify, onIdentityAdopt, onIdentityAdopted, onIdentityCreateNew }: Props = $props();
 
   const restartKind = $derived(restartKindFor(session));
 
@@ -653,6 +668,35 @@ after the choice and resumes it on a refusal. -->
     </p>
   {/if}
 {/snippet}
+
+<!-- Device identity: the repair screen for post-setup breakage
+     (changed permissions, moved files, re-pointing at a restored
+     pair, starting over). The first-run gate keeps its own entry
+     path for a pair that never verified; this section is the
+     settings-surface home the repair screen moved to. -->
+{#if identityDefaults !== null && onIdentityVerify !== undefined && onIdentityAdopt !== undefined && onIdentityAdopted !== undefined && onIdentityCreateNew !== undefined}
+  <Card.Root class="mt-6">
+    <Card.Header>
+      <Card.Title>Device identity</Card.Title>
+      <Card.Description>
+        The identity files this device uses. Verify, re-point, or start over without leaving settings.
+      </Card.Description>
+    </Card.Header>
+    <Card.Content>
+      <RepairView
+        defaults={identityDefaults}
+        kind="credentials"
+        detail={identityDetail}
+        pending={pending}
+        bare
+        onVerify={onIdentityVerify}
+        onAdopt={onIdentityAdopt}
+        onAdopted={onIdentityAdopted}
+        onCreateNew={onIdentityCreateNew}
+      />
+    </Card.Content>
+  </Card.Root>
+{/if}
 
 {#if session === null && onToggleEnablement !== undefined && serviceState !== null && serviceState.state !== "notinstalled" && serviceState.state !== "unsupported"}
   {@const toggleChecked = enablement !== null && enablement.enablement === "enabled"}
