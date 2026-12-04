@@ -53,7 +53,21 @@ the shadcn-svelte paths so further primitives arrive via its CLI.
   values in `src/lib/ipc/errors.test.ts` (`bun test`) are copied
   from the Rust taxonomy test; result-shape fixtures in
   `src/lib/ipc/results.test.ts` are copied from
-  `result_shapes_serialize_verbatim`.
+  `result_shapes_serialize_verbatim`. Behavior tests
+  (`*-behavior.test.ts`) mount the real components with exact-shape
+  payloads through `mockIPC` or injected callbacks — locked and
+  unavailable states, owner mutations up to the dialog boundary,
+  share-form validation, and the divergence/incomplete/first-run
+  status states. Mounted tests share one document per file (see
+  `unavailable-behavior.test.ts`): Svelte's cached templates do not
+  survive the per-test happy-dom document swap.
+- Local UI preview for states no fresh drive can show: `bun run
+  build:shots` emits `dist-shots/` (git-ignored, never the app
+  bundle), `bun run preview:shots` serves it on the host at
+  `:8123/shots.html`. Same components as the app, hand-written
+  fixture answers from `src/shots/fixtures.ts`, every section
+  labeled as preview. Human visual review only — never asserted
+  in CI, never served in Tart (the Safari-preview legs are gone).
 - Visual identity follows the C · Held mark, canonical in
   `apps/shared/brand/` (`held.svg`, `fonts/`, `tokens.json`: Ink
   `#121614`, Bone `#ECE7DA`, Amber `#E3A13B` + Smoke `#4A4F4B`).

@@ -15,6 +15,10 @@ target/
 # assembled into dist/ at release time; see .ngit/release.yaml)
 dist/
 
+# Local UI preview build (`bun run build:shots` in apps/desktop/;
+# host-served mock states, never the app bundle, never in CI)
+apps/desktop/dist-shots/
+
 # Nix build out-links (`nix build` result symlinks)
 result*
 # ...but not the frontend's result-shape mirrors (matched by `result*`)

@@ -62,19 +62,6 @@ page_down() {
   ssh_vm '/usr/bin/osascript -e '"'"'tell application "System Events" to key code 121'"'"'' >/dev/null 2>&1 || true
   sleep 1
 }
-safari_page_down() {
-  ssh_vm '/usr/bin/osascript -e '"'"'tell application "Safari" to activate'"'"'' >/dev/null 2>&1 || true
-  sleep 1
-  ssh_vm '/usr/bin/osascript -e '"'"'tell application "System Events" to key code 121'"'"'' >/dev/null 2>&1 || true
-  sleep 1
-}
-safari_load() {
-  # Fresh load per frame: each load resets the scroll to the top,
-  # and the page's own anchor handling positions content — no
-  # paging keys needed (the capture dialog eats them).
-  ssh_vm "/usr/bin/open -a Safari 'http://localhost:8123/shots.html$1'" >/dev/null 2>&1 || true
-  sleep 6
-}
 shot() {
   # File-first capture: streaming `screencapture -` over SSH yields
   # empty output on a headless clone, while a guest-side file plus
@@ -203,31 +190,11 @@ set +e
   page_down
   shot "07-settings-share-bottom.png"
 
-  # Mock-data preview of states a fresh drive cannot show (diverged
-  # branches, a populated storage table, the incomplete picture).
-  # Same Svelte components, hand-written fixture answers — labeled
-  # as preview in the page itself. Skipped where the host did not
-  # build the preview bundle.
-  ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-  if [[ -d "$ROOT/apps/desktop/dist-shots" ]]; then
-    scp_to "$ROOT/apps/desktop/dist-shots" "wyrd-shots-preview"
-    ssh_vm 'cd "$HOME/wyrd-shots-preview" && (nohup python3 -m http.server 8123 >/tmp/wyrd-shots-server.log 2>&1 &)' >/dev/null 2>&1 || true
-    sleep 2
-    if ssh_vm '/usr/bin/curl -sf http://localhost:8123/shots.html >/dev/null 2>&1'; then
-      echo "preview server up"
-      ssh_vm '/usr/bin/open -a Safari http://localhost:8123/shots.html' >/dev/null 2>&1 || true
-      sleep 6
-      shot "08-preview-diverged.png"
-      safari_load "#storage"
-      shot "09-preview-storage.png"
-      safari_load "#incomplete"
-      shot "10-preview-incomplete.png"
-    else
-      echo "preview server did not answer; skipping preview shots"
-    fi
-  else
-    echo "no preview dist at apps/desktop/dist-shots; skipping preview shots"
-  fi
+  # Mocked states (diverged branches, populated storage, incomplete
+  # picture) are pinned locally now: `bun run test` behavior tests in
+  # apps/desktop plus the host-served preview (`bun run
+  # build:shots` / `preview:shots`). No Tart leg boots to render
+  # mock data.
 
   echo "TOTAL_FAILURES=$FAILURES"
   exit "$FAILURES"
