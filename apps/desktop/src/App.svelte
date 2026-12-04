@@ -124,7 +124,7 @@
   import NotificationsSheet from "$lib/views/NotificationsSheet.svelte";
   import LifecycleView from "$lib/views/LifecycleView.svelte";
   import DevicesView from "$lib/views/DevicesView.svelte";
-  import OnboardingView from "$lib/views/OnboardingView.svelte";
+  import AdoptDriveView from "$lib/views/AdoptDriveView.svelte";
   import ProvisioningView from "$lib/views/ProvisioningView.svelte";
   import RepairView from "$lib/views/RepairView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
@@ -847,23 +847,13 @@
     }
   }
 
-  function onboardingDone(
-    identityFile: string,
-    passphraseFile: string,
-    mode: DrivePath,
-  ): void {
-    // The pair is already adopted (the commit and restore paths
-    // record it before reporting success); the gate resolves it on
-    // the next check. This only carries the session forward.
-    pendingProvisionMode = mode;
+  function identityReady(identityFile: string, passphraseFile: string): void {
+    // The pair is adopted (the commit and restore paths record it
+    // before reporting success); the gate resolves it on the next
+    // check. This only carries the session forward into the drive
+    // form's seeds — no navigation, the drive form stays mounted.
     onboardedIdentityFile = identityFile;
     onboardedPassphraseFile = passphraseFile;
-    gate = "done";
-    void refreshLifecycle().then(() => {
-      // Ready's Create/Join choice seeds the dedicated add page; the
-      // registry read above lands the drive list behind it.
-      openProvisioning(mode);
-    });
   }
 
   /**
@@ -884,7 +874,8 @@
   function repairCreateNew(): void {
     // Old files stay where they are (never overwritten, never
     // deleted): the fresh identity commits to `-new` siblings, shown
-    // as the intended locations until Finish commits and adopts them.
+    // as the intended locations until the identity step commits and
+    // adopts them.
     if (keyDefaults !== null) {
       keyDefaults = {
         identity_file: `${keyDefaults.identity_file}-new`,
@@ -897,13 +888,6 @@
     onboardingEpoch += 1;
     externalDrive = null;
     gate = "welcome";
-  }
-
-  function quitToStart(): void {
-    // Discard confirmed in the view: reset to a fresh flow. The app
-    // cannot function without an identity, so quitting mid-flow
-    // returns to the start rather than to an unverified Drives view.
-    onboardingEpoch += 1;
   }
 
   async function reveal(path: string): Promise<boolean> {
@@ -1006,6 +990,7 @@
     const report = await observeAfterCreate(await runProvision(call, notice), driveDir);
     if (!driveAdvanceVerified(path, report, driveDir)) return report;
     await refreshLifecycle();
+    if (gate === "welcome" || gate === "repair") gate = "done";
     allDrives();
     return null;
   }
@@ -1487,44 +1472,87 @@
       </div>
     {:else if gate === "welcome" && keyDefaults !== null}
       {#key onboardingEpoch}
-        <OnboardingView
-          defaults={keyDefaults}
-          pending={busy}
-          onNewPassphrase={() => runOnboarding(() => onboardingNewPassphrase())}
-          onCommit={(args: OnboardingCommitArgs) => runOnboarding(() => onboardingCommit(args))}
-          onVerify={(args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args))}
-          onAdopt={(args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args))}
-          onReveal={reveal}
-          onDone={(identityFile, passphraseFile, mode) => onboardingDone(identityFile, passphraseFile, mode)}
-          onQuit={quitToStart}
-        />
+      <ProvisioningView
+        pending={busy}
+        initialIdentityFile={onboardedIdentityFile}
+        initialPassphraseFile={onboardedPassphraseFile}
+        initialMode="create"
+        identityStep={{
+          defaults: keyDefaults,
+          verified:
+            onboardedIdentityFile !== null && onboardedPassphraseFile !== null
+              ? { identityFile: onboardedIdentityFile, passphraseFile: onboardedPassphraseFile }
+              : null,
+          fixMode: false,
+          onNewPassphrase: () => runOnboarding(() => onboardingNewPassphrase()),
+          onCommit: (args: OnboardingCommitArgs) => runOnboarding(() => onboardingCommit(args)),
+          onVerify: (args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args)),
+          onAdopt: (args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args)),
+          onReveal: reveal,
+          onIdentityReady: (identityFile, passphraseFile) => identityReady(identityFile, passphraseFile),
+          onCreateNew: repairCreateNew,
+        }}
+        onCreate={(args: ProvisionCreateArgs) => provisionAndAdvance(args.driveDir, "create", () => provisionCreate(args))}
+        onJoin={(args: ProvisionJoinArgs) => provisionAndAdvance(args.driveDir, "join", () => provisionJoin(args))}
+        onDone={() => void refreshLifecycle()}
+        onBack={null}
+      />
       {/key}
     {:else if gate === "adopt" && keyDefaults !== null && externalDrive !== null}
       {#key onboardingEpoch}
-        <OnboardingView
+        <AdoptDriveView
           defaults={keyDefaults}
-          pending={busy}
           externalDrive={externalDrive}
-          onNewPassphrase={() => runOnboarding(() => onboardingNewPassphrase())}
-          onCommit={(args: OnboardingCommitArgs) => runOnboarding(() => onboardingCommit(args))}
+          pending={busy}
           onVerify={(args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args))}
           onAdopt={(args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args))}
-          onReveal={reveal}
           onDone={(identityFile, passphraseFile) => adoptionDone(identityFile, passphraseFile)}
-          onQuit={quitToStart}
         />
       {/key}
     {:else if gate === "repair" && keyDefaults !== null}
-      <RepairView
-        defaults={keyDefaults}
-        kind={repairKind}
-        detail={repairDetail}
-        pending={busy}
-        onVerify={(args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args))}
-        onAdopt={(args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args))}
-        onAdopted={(identityFile, passphraseFile) => onboardingDone(identityFile, passphraseFile, "create")}
-        onCreateNew={repairCreateNew}
-      />
+      {#if repairKind === "versionmismatch"}
+        <RepairView
+          defaults={keyDefaults}
+          kind={repairKind}
+          detail={repairDetail}
+          pending={busy}
+          onVerify={(args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args))}
+          onAdopt={(args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args))}
+          onAdopted={(identityFile, passphraseFile) => identityReady(identityFile, passphraseFile)}
+          onCreateNew={repairCreateNew}
+        />
+      {:else}
+        <!-- Half-present or unreadable pair at first run: the
+          identity step handles it inline (adopt-a-pair or
+          create-new); the full repair screen lives on the device
+          settings surface for post-setup breakage. Keyed like the
+          entry branches: a create-new retarget remounts with
+          empty secrets, never the previous pair's leftovers. -->
+        {#key onboardingEpoch}
+        <ProvisioningView
+          pending={busy}
+          initialIdentityFile={onboardedIdentityFile}
+          initialPassphraseFile={onboardedPassphraseFile}
+          initialMode="create"
+          identityStep={{
+            defaults: keyDefaults,
+            verified: null,
+            fixMode: true,
+            onNewPassphrase: () => runOnboarding(() => onboardingNewPassphrase()),
+            onCommit: (args: OnboardingCommitArgs) => runOnboarding(() => onboardingCommit(args)),
+            onVerify: (args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args)),
+            onAdopt: (args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args)),
+            onReveal: reveal,
+            onIdentityReady: (identityFile, passphraseFile) => identityReady(identityFile, passphraseFile),
+            onCreateNew: repairCreateNew,
+          }}
+          onCreate={(args: ProvisionCreateArgs) => provisionAndAdvance(args.driveDir, "create", () => provisionCreate(args))}
+          onJoin={(args: ProvisionJoinArgs) => provisionAndAdvance(args.driveDir, "join", () => provisionJoin(args))}
+          onDone={() => void refreshLifecycle()}
+          onBack={null}
+        />
+        {/key}
+      {/if}
     {:else if gate === "unknown"}
       <Card.Root class="mx-auto mt-10 max-w-xl">
         <Card.Header>
@@ -1551,6 +1579,7 @@
         initialIdentityFile={onboardedIdentityFile}
         initialPassphraseFile={onboardedPassphraseFile}
         initialMode={pendingProvisionMode}
+        identityStep={null}
         onCreate={(args: ProvisionCreateArgs) => provisionAndAdvance(args.driveDir, "create", () => provisionCreate(args))}
         onJoin={(args: ProvisionJoinArgs) => provisionAndAdvance(args.driveDir, "join", () => provisionJoin(args))}
         onDone={() => void refreshLifecycle()}
@@ -1792,6 +1821,12 @@
                 toggleEnablementFromSettings(selectedDriveDir, enable)
               }
               onRefreshDrives={allDrives}
+              identityDefaults={keyDefaults}
+              identityDetail={repairDetail !== "" ? repairDetail : "No check has reported a problem."}
+              onIdentityVerify={(args: OnboardingVerifyArgs) => runOnboarding(() => onboardingVerify(args))}
+              onIdentityAdopt={(args: OnboardingAdoptArgs) => runOnboarding(() => onboardingAdopt(args))}
+              onIdentityAdopted={(identityFile, passphraseFile) => identityReady(identityFile, passphraseFile)}
+              onIdentityCreateNew={repairCreateNew}
             />
           {/if}
         </Tabs.Content>

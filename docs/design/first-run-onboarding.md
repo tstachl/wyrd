@@ -1,25 +1,37 @@
-# First-run identity onboarding (v0.4)
+# First-run identity ensure (v0.4)
 
-Status: normative for the v0.4 onboarding implementation. Frozen
+Status: normative for the v0.4 first-run implementation. Frozen
 from `planning/v0.4/first-run-identity-onboarding-DRAFT.md` v5
 (local working draft, not tracked); this file is the canonical
 home the implementation and its fixtures cite.
 
 ## Decisions
 
-- Onboarding persists the device identity + passphrase files on
-  this device (0600, owner-only, never overwrite) in both drive
-  postures — the device gate and the file-backed unlock's
-  `--identity-file` need them. Managed drives provision into the
-  OS credential store by default (`wyrd bootstrap --credential-
-  backend os-store`): the store item exists, so the service
-  manager starts and restarts the owner within the login session
-  without interaction and the device remembers — with no
-  passphrase file on disk for the manager to read. The owner
-  is intended to be bounded by the login session (see
-  `docs/contracts/desktop-lifecycle.md`): logout stops it subject
-  to OS teardown, and the next login makes an enabled drive
+- The device identity is ensured inline in the first drive
+  create (or join), never as a standalone wizard. Where no verified
+  identity exists, the Add drive page opens with the identity step
+  above the drive decision: create (generate or choose a passphrase,
+  write-down proof, recovery acknowledgement, atomic commit) or
+  restore (pick files, verify, adopt) — the same backend boundary
+  and the same gates the wizard carried, minus the stages. The
+  drive actions stay blocked until the step verifies; the verified
+  identity then seeds the first drive. Quitting the step discards
+  back to the start: nothing commits before the explicit finish.
+- The identity step persists the device identity + passphrase
+  files on this device (0600, owner-only, never overwrite). Managed
+  drives provision into the OS credential store by default: the
+  store item exists, so the service manager starts and restarts the
+  owner within the login session without interaction and the device
+  remembers — with no passphrase file on disk for the manager to
+  read. The owner is intended to be bounded by the login session
+  (see `docs/contracts/desktop-lifecycle.md`): logout stops it
+  subject to OS teardown, and the next login makes an enabled drive
   eligible to start again.
+- The credential-store choice is surfaced in the identity step
+  with the OS credential store preselected: new drives unlock at
+  login with no passphrase file on disk, seeded from the verified
+  identity. Credential files stay for operator deployments. The
+  backend contract (seeding rule, either/or invariant) is unchanged.
   The file-backed posture stays supported for
   operator-provisioned deployments (the drive passphrase file
   exists and the service definition names it). The per-session
@@ -40,8 +52,8 @@ home the implementation and its fixtures cite.
   `docs/contracts/credential-loading.md`).
 - Terminology is always "this device's identity", never "your
   identity". Entry is named "Restore from backup" (never Import,
-  never a Recommended nudge). Stage name is Passphrase; the
-  relaunch verb keeps Unlock. Generation is preselected.
+  never a Recommended nudge). The passphrase section keeps its
+  name; the relaunch verb keeps Unlock. Generation is preselected.
 - T14 halves, DeviceId display, raw nsec/hex, and QR codes never
   appear in this flow. "Removed" is the word; "retired" never
   appears.
@@ -72,35 +84,43 @@ same-user attackers:
 - On another device: the backed-up identity files plus the
   passphrase restore the identity.
 
-## Flow (three stages, not screens)
+## Flow (identity ensure, then the drive)
+
+There is no standalone wizard. The first drive create (or join)
+carries an identity step above the drive decision; the drive
+actions stay blocked until it verifies:
 
 ```
-Identity -> Passphrase -> Recovery -> Ready
-    \- Restore branch -> Passphrase (verify) -> Recovery (abbreviated) -> Ready
+Add drive
+ \- Device identity (first run only): create or restore, then verify
+     \- Create: passphrase (generate or choose) -> write-down proof ->
+        recovery acknowledgement -> atomic commit
+     \- Restore: pick files -> verify -> adopt
+ \- Create a drive / Join with an invitation (unchanged once verified)
 ```
 
-Back always allowed; Continue/Finish validate on press with
-helper text (never greyed-out silence). Quitting mid-flow raises
-a discard prompt: the identity is not saved yet and anything
-generated dies with the session. Progress shows the three
-conceptual stages only.
+Back always allowed; the drive actions validate on press with
+helper text (never greyed-out silence). Discarding the identity
+step resets it: the identity is not saved yet and anything
+generated dies with the session. No progress stages — one card,
+sections unlocking in order.
 
 ### Identity
 
-"Welcome to Wyrd" — "This device needs its own identity to join
-drives." Choices: "Create a new identity for this device." /
-"Restore from backup". Before it, the mental model: the
-identity's two parts (identity key: generated randomly, cannot
-be recreated from the passphrase; unlock passphrase: protects
-access, does not replace or recover the key), "You need both",
-and the on-device / on-another-device split above.
+"This device needs its own identity to join drives." Choices:
+"Create a new identity for this device." / "Restore from backup".
+Before it, the mental model: the identity's two parts (identity
+key: generated randomly, cannot be recreated from the passphrase;
+unlock passphrase: protects access, does not replace or recover
+the key), "You need both", and the on-device / on-another-device
+split above.
 
 Generation happens in the CLI, never in the UI or the desktop
-backend: the passphrase is minted for display at the Passphrase
-stage (`identity new-passphrase`) and held in memory; the identity
-scalar is minted in-process by `identity commit` at Finish and
-never leaves the CLI. Nothing is written before Finish. No public
-identifier, no copy button.
+backend: the passphrase is minted for display in the passphrase
+section (`identity new-passphrase`) and held in memory; the
+identity scalar is minted in-process by `identity commit` at the
+step's finish and never leaves the CLI. Nothing is written before
+the finish. No public identifier, no copy button.
 
 ### Restore
 
@@ -149,23 +169,22 @@ else needs both backups.
 
 One acknowledgement checkbox covering both the stored-passphrase
 confirmation and the comprehension statement, plus a confirm entry:
-the recovery stage asks the person to re-type the passphrase from
-their stored copy, and Finish refuses where it does not match the
-effective passphrase ("That does not match the passphrase — check
-your stored copy and re-type it."). The confirm proves the stored
-copy is right before anything commits — a mismatch means the backup
-is wrong, never the commit. Finish validates on press.
+the recovery section asks the person to re-type the passphrase from
+their stored copy, and the step's finish refuses where it does not
+match the effective passphrase ("That does not match the passphrase
+— check your stored copy and re-type it."). The confirm proves the
+stored copy is right before anything commits — a mismatch means the
+backup is wrong, never the commit. The finish validates on press.
 
-### Ready
+### Verified
 
-"This device is ready" — "Your device has its own Wyrd
-identity." Next: Create a drive / Join with an invitation (the
-Join target must read acceptably for a genuinely new invitee).
-"Identity files — Stored on this device" with the actual
-post-commit path and Show in Finder. Created-vs-backed-up stays
-explicit: showing the folder claims no backup. No
-recovery/backup status beyond the confirm-entry match — backup is
-acknowledged and matched, never independently verified.
+The step collapses to a summary once the pair verifies:
+"Identity files — Stored on this device" with the actual paths
+and Show in Finder. Created-vs-backed-up stays explicit: showing
+the folder claims no backup. No recovery/backup status beyond the
+confirm-entry match — backup is acknowledged and matched, never
+independently verified. The drive form below unblocks; creating
+the first drive is the rest of first run.
 
 ## Commit boundary
 
@@ -179,11 +198,11 @@ acknowledged and matched, never independently verified.
 7. Record the pair as adopted (so the gate and later launches
    resolve it), then report success.
 
-No successful onboarding state exists before step 6 passes.
-Cancellation before step 5 leaves nothing behind. Failure at 5–6
-is a designed state: inline error, retry from retained memory,
-passphrase never persisted by a failed commit. Secrets travel as
-file paths, never as argv contents; the two documented
+No verified identity state exists before step 6 passes.
+Discarding the step before step 5 leaves nothing behind. Failure
+at 5–6 is a designed state: inline error, retry from retained
+memory, passphrase never persisted by a failed commit. Secrets
+travel as file paths, never as argv contents; the two documented
 passphrase transits (write-down display, stdin-pipe commit) are
 the onboarding exception recorded in `desktop-shell.md`.
 
@@ -191,11 +210,11 @@ the onboarding exception recorded in `desktop-shell.md`.
 
 | Condition | Experience |
 |---|---|
-| No identity exists | Welcome |
+| No identity exists | Add drive with the identity step above the drive decision |
 | Valid identity exists | Unlock (automatic where remembered), then Drives |
-| Exists but permissions wrong | Repair: human-first copy, Fix-guidance, Verify again, Choose different files, technical detail expandable |
-| Exists but format invalid | Repair-or-restore, same pattern; single combined passphrase/damage message |
-| Incomplete (one file missing) | Names exactly what is missing |
+| Exists but permissions wrong | Device identity section in settings: human-first copy, Fix-guidance, Verify again, Choose different files, technical detail expandable. At first run (no settings yet) the identity step's fix mode offers the same adopt-or-create-new choice inline |
+| Exists but format invalid | Settings repair-or-restore, same pattern; single combined passphrase/damage message |
+| Incomplete (one file missing) | First run: the identity step names the state and offers adopt-a-pair or create-new. Later: the settings section |
 | Helper missing or mismatched (`versionmismatch` from the gate, including an unbuilt sibling CLI) | Pairing state, never a credential verdict: own headline, reinstall/build fix, Verify again only — no file choosing, no new identity, credential paths not shown |
 | Gate unreadable (transport, unusable paths) | Explicit unknown state with Retry, never an open gate |
 | Drive found outside this shell (live owner or registered drive, credential files not at the shell's defaults) | Adopt: name the discovered drive and ask for the identity file and passphrase file it uses. Verify and record the pair through `onboardingAdopt`; no new identity is generated and no registry entry is rewritten. |

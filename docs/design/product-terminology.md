@@ -64,8 +64,8 @@ columns are normative rules.
 | Device | A machine participating in a drive. Its identity is represented by an immutable public key; the private proof is separate (workspace AGENTS.md; `docs/architecture.md:50`). | This device | `device`, `<DEVICE>` | DeviceId, Nostr public key | User, account, "member" alone |
 | Device identity | A device is recognized by its public identity key; the corresponding private key material proves that the device controls that identity. `DeviceId` is the Nostr public key (`docs/contracts/trust.md:118`; `docs/contracts/object-model.md:35-38`). Not a drive, not a drive's files; distinct from the separate device encryption key (T14, `docs/contracts/trust.md:743`). | "this device's identity" (normative: `docs/design/first-run-onboarding.md:24-30`); progress label "Device identity" | `identity` | Nostr public/private key, identity file, DeviceId | "your identity", "drive identity", "two parts" |
 | Drive identity | The protocol-level DriveId binding snapshots and authorization. No product-facing name exists in either surface. | Not exposed; distinguish "device identity" from "joining a drive" | Not exposed | DriveId | "your identity" |
-| Identity key / private key material | The corresponding private material that proves control of the public identity key; cannot be recreated from the passphrase (`OnboardingView.svelte:355-358`). | Identity key (keep, with existing explanation — D-4b) | `--identity-file <PATH>` | nsec, 32 raw bytes / 64 hex (`args.rs:36-38`) | Key file as primary label |
-| Passphrase | The text protecting access to the local private key material; the shell never stores it (`OnboardingView.svelte:367-370`; `credentials.rs`). | Passphrase | `--passphrase-file`, `--passphrase-stdin` | Keystore passphrase | Password (implies server login) |
+| Identity key / private key material | The corresponding private material that proves control of the public identity key; cannot be recreated from the passphrase (`DeviceIdentityStep.svelte:370-382`). | Identity key (keep, with existing explanation — D-4b) | `--identity-file <PATH>` | nsec, 32 raw bytes / 64 hex (`args.rs:36-38`) | Key file as primary label |
+| Passphrase | The text protecting access to the local private key material; the shell never stores it (`DeviceIdentityStep.svelte:391-395`; `credentials.rs`). | Passphrase | `--passphrase-file`, `--passphrase-stdin` | Keystore passphrase | Password (implies server login) |
 | Invitation | A protected file carrying admission material to a device out-of-band; a lost one is reissued, not re-admitted (`invitation_surface.rs:53-59`). | Invitation (sealed only in description) | `member invite`, `member reissue` | Sealed bootstrap | Invite code, token, link |
 | Relay | A control-plane transport endpoint; relay acceptance is not recipient receipt (`docs/contracts/sync-and-peers.md:82-99`). | Relay | `--relay <URL>` | Mailbox, control plane | Server (implies data hosting) |
 | Drive owner | The single process holding the drive's durable-store lock and serving its socket (`docs/architecture.md:36-38`; `docs/contracts/owner-interface.md:5-19`). | Not introduced by default. Observable-state wording in ordinary copy; explanation only where needed (R-D1). | `owner` | Owner interface, mutation queue | "service", bare "owner" in ordinary app copy |
@@ -177,10 +177,10 @@ grouping and layout are implementation concerns outside this document.
 
 **R-D3 — Onboarding.** "This device's identity" MUST remain normative
 (`docs/design/first-run-onboarding.md:24-30`). "Restore from backup" MUST NOT
-be replaced (D-4a — resolved; pinned by `onboarding-copy.test.ts`). "Sealed invitation" SHOULD become "Invitation"
+be replaced (D-4a — resolved; pinned by `device-identity-step-copy.test.ts`). "Sealed invitation" SHOULD become "Invitation"
 with the protection explained in the description. The "Wyrd cannot recover
 this device's identity" warning MUST remain verbatim
-(`OnboardingView.svelte:666-672`; `onboarding-copy.test.ts:83-97`). The
+(`DeviceIdentityStep.svelte:623-631`; `device-identity-step-copy.test.ts:83-97`). The
 public-identifier/private-proof distinction SHOULD follow the approved
 explanation.
 
@@ -367,7 +367,7 @@ syntax or identifiers.
    identity was removed from a drive, that membership is not restored — the
    owner must admit it again." Grounds: `docs/contracts/trust.md:118,743`;
    `docs/contracts/object-model.md:35-38`; workspace AGENTS.md;
-   `OnboardingView.svelte:355-370,707-712`. The public identity key and the
+   `DeviceIdentityStep.svelte:370-395,577-583`. The public identity key and the
    separate device encryption key (T14) are distinct; do not merge them in
    ordinary copy.
 3. **Vault role.** "Vault is a choice for this device only. With the Vault
@@ -506,7 +506,7 @@ syntax or identifiers.
 | D-1 | "Drive service" vs "Owner" in app status | Only where a definition exists; definition-less locked drives have none (`registry.rs:198-200`); separate availability/service/session fields (`registry.rs:152-177`). | Resolved: conditional wording (R-D1); no mandatory owner introduction; service sentence conditional. |
 | D-2 | Rename `wyrd materialization`? | Accurate but internal; `files` collides with `export`; `availability` collides with "residency is not availability" (`docs/contracts/retention-constraints.md:103-105`). CLI collapses cached into remote-only (`docs/contracts/sync-and-peers.md:523-546`). | **Open.** Do not rename merely because the term is internal. Decide a product noun first; separately decide whether local presence needs its own CLI report. |
 | D-3 | Rename `--retained-quota`? | Same knob as "Storage limit" (`settings.rs:113-151`); quota is a refusal boundary, not a disk cap. | **Open.** Keep the flag. App label may be friendlier without changing the CLI contract. Alias only with a scripting-impact review. |
-| D-4a | "Restore from backup" label | Normative doc mandates "Restore from backup" and forbids "Import"/"Recommended" (`docs/design/first-run-onboarding.md:24-30`); copy tests pin the label (`onboarding-copy.test.ts`). | **Resolved.** Keep "Restore from backup" with a clarifying subtitle if needed. |
+| D-4a | "Restore from backup" label | Normative doc mandates "Restore from backup" and forbids "Import"/"Recommended" (`docs/design/first-run-onboarding.md:24-30`); copy tests pin the label (`device-identity-step-copy.test.ts`). | **Resolved.** Keep "Restore from backup" with a clarifying subtitle if needed. |
 | D-4b | "Identity key" label | Copy tests pin "Identity key"; renaming is a public-facing change with no settled replacement. | **Open.** Keep the current label until a product decision is made; the explanation now uses the public/private key wording. |
 | D-5 | Vault explanation | Two distinct concepts; quota still applies; role is not service mode (`docs/contracts/sync-and-peers.md:555-622`). | Resolved: approved explanations 3–4; no retention-beyond-limit or complete-backup claim; literal `vault` syntax excepted. |
 | D-6 | Status card labels | "Connection" existed in the old summary strip; "Drive status" collides with the screen title; liveness fields do not establish recency. | Resolved: Sync activity / Drive activity / Pending work / Local files / Drive data; the Drive data timestamp follows D-11 when its field lands. |

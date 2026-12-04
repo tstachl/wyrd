@@ -138,6 +138,10 @@ const SHOTS: Shot[] = [
     item: "Write pairing material…",
     button: "Show pairing material",
   },
+  { section: "add-drive-first-run", file: "29-add-drive-first-run.png" },
+  { section: "add-drive-fix", file: "30-add-drive-fix.png" },
+  { section: "adopt-drive", file: "31-adopt-drive.png" },
+  { section: "settings-identity", file: "32-settings-identity.png" },
 ];
 
 function outDir(): string {

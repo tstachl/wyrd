@@ -31,9 +31,15 @@ and entered by hand elsewhere. Secret contents never travel. -->
   import RelayEditor from "$lib/components/relay-editor.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import CredentialStorageToggle from "./credential-storage-toggle.svelte";
-  import type { ProvisionReport } from "$lib/ipc/results.js";
+  import DeviceIdentityStep from "./DeviceIdentityStep.svelte";
+  import type { KeyDefaults, OnboardingReport, ProvisionReport } from "$lib/ipc/results.js";
   import { pickExistingDirectory, pickExistingFile } from "$lib/ipc/files.js";
   import type { ProvisionCreateArgs, ProvisionJoinArgs } from "$lib/ipc/operations.js";
+  import type {
+    OnboardingAdoptArgs,
+    OnboardingCommitArgs,
+    OnboardingVerifyArgs,
+  } from "$lib/ipc/operations.js";
   import type { DrivePath } from "./onboarding-states.js";
   import {
     buildCreateArgs,
@@ -60,11 +66,37 @@ and entered by hand elsewhere. Secret contents never travel. -->
   import TerminalIcon from "@lucide/svelte/icons/terminal";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
 
+  /**
+   * Identity ensure configuration (first run only). The credential
+   * choice binds the same mode state as the Advanced toggle below,
+   * so the surfaced choice and the operator setting never diverge.
+   */
+  export interface IdentityStepConfig {
+    defaults: KeyDefaults;
+    verified: { identityFile: string; passphraseFile: string } | null;
+    fixMode: boolean;
+    onNewPassphrase: () => Promise<OnboardingReport>;
+    onCommit: (args: OnboardingCommitArgs) => Promise<OnboardingReport>;
+    onVerify: (args: OnboardingVerifyArgs) => Promise<OnboardingReport>;
+    onAdopt: (args: OnboardingAdoptArgs) => Promise<OnboardingReport>;
+    onReveal: (path: string) => Promise<boolean>;
+    onIdentityReady: (identityFile: string, passphraseFile: string) => void;
+    onCreateNew: () => void;
+  }
+
   interface Props {
     pending: boolean;
     initialIdentityFile: string | null;
     initialPassphraseFile: string | null;
     initialMode: DrivePath;
+    /**
+     * First-run identity ensure: the device has no verified pair
+     * yet (or the pair is half-present), so the identity step
+     * renders above the drive decision and gates both actions
+     * until it verifies. Null once an identity verified — the
+     * form is then the plain add-drive page.
+     */
+    identityStep: IdentityStepConfig | null;
     /**
      * Null where the caller navigated off the form (clean exit plus
      * an observation confirming the new drive) — no report renders
@@ -75,11 +107,11 @@ and entered by hand elsewhere. Secret contents never travel. -->
     onJoin: (args: ProvisionJoinArgs) => Promise<ProvisionReport | null>;
     /** Registry re-read after every operation; observed state decides. */
     onDone: () => void;
-    /** Back to the drive list. */
-    onBack: () => void;
+    /** Back to the drive list; null on first run (no list to return to). */
+    onBack: (() => void) | null;
   }
 
-  let { pending, initialIdentityFile, initialPassphraseFile, initialMode, onCreate, onJoin, onDone, onBack }: Props = $props();
+  let { pending, initialIdentityFile, initialPassphraseFile, initialMode, identityStep, onCreate, onJoin, onDone, onBack }: Props = $props();
 
   type Mode = DrivePath;
 
@@ -261,12 +293,37 @@ and entered by hand elsewhere. Secret contents never travel. -->
   description="Create a drive on this device, or join one with an invitation. It appears in your drives once setup finishes."
 >
   {#snippet actions()}
-    <Button variant="outline" size="sm" onclick={onBack}>
-      <ArrowLeftIcon data-icon="inline-start" />
-      Back to drives
-    </Button>
+    {#if onBack !== null}
+      <Button variant="outline" size="sm" onclick={onBack}>
+        <ArrowLeftIcon data-icon="inline-start" />
+        Back to drives
+      </Button>
+    {/if}
   {/snippet}
 </PageHeader>
+
+  {#if identityStep !== null}
+    <!-- First run: the identity ensure step renders above the
+      drive decision and gates both actions until it verifies. The
+      credential choice below binds the same mode state as the
+      Advanced toggle, so the surfaced first-run choice and the
+      operator setting never diverge. -->
+    <DeviceIdentityStep
+      defaults={identityStep.defaults}
+      pending={pending}
+      verified={identityStep.verified}
+      fixMode={identityStep.fixMode}
+      credentialMode={credentialMode}
+      onCredentialMode={(next) => (credentialMode = next)}
+      onNewPassphrase={identityStep.onNewPassphrase}
+      onCommit={identityStep.onCommit}
+      onVerify={identityStep.onVerify}
+      onAdopt={identityStep.onAdopt}
+      onReveal={identityStep.onReveal}
+      onIdentityReady={identityStep.onIdentityReady}
+      onCreateNew={identityStep.onCreateNew}
+    />
+  {/if}
 
 <Card.Root class="mt-6">
   <Card.Content class="flex flex-col gap-5">

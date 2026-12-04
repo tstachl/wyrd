@@ -1,26 +1,25 @@
-// Pins for the four named onboarding combinations
-// (`./onboarding-states.ts`): identity create/restore crossed with
-// drive create/join. Each combination reaches its own verified
-// terminal state from already-observed facts; a consent wait or an
-// unenabled Finder domain surfaces as pending rather than settled;
-// a refused or uncertain outcome never implies a committed write.
+// Pins for the merged identity ensure helpers
+// (`./onboarding-states.ts`): identity create verifies on the atomic
+// commit, restore on verify plus adopt; the write-down proof gates
+// the create commit and the file choice gates restore verify; drive
+// create and join verify by the same observation. A consent wait or
+// an unenabled Finder domain surfaces as pending rather than
+// settled; a refused or uncertain outcome never implies a committed
+// write.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
 import { expect, test } from "bun:test";
 import type { ProvisionReport } from "$lib/ipc/results.js";
 import {
-  combinationStatus,
   driveAdvanceVerified,
   identityCreateVerified,
   identityRestoreVerified,
   isDriveDomainPending,
   isPendingProvisionReport,
-  ONBOARDING_COMBINATIONS,
   restoreFilesChosen,
   writeDownProofOk,
   type DrivePath,
-  type IdentityPath,
 } from "./onboarding-states.js";
 
 function report(
@@ -80,19 +79,6 @@ const pendingDomain = {
   name: "alpha",
 };
 
-test("the four combinations are named and distinct", () => {
-  expect(ONBOARDING_COMBINATIONS).toHaveLength(4);
-  const names = ONBOARDING_COMBINATIONS.map(
-    (combo) => `${combo.identity}+${combo.drive}`,
-  );
-  expect(new Set(names).size).toBe(4);
-  for (const identity of ["create", "restore"] as IdentityPath[]) {
-    for (const drive of ["create", "join"] as DrivePath[]) {
-      expect(names).toContain(`${identity}+${drive}`);
-    }
-  }
-});
-
 test("identity create verifies on the atomic commit, restore on verify plus adopt", () => {
   expect(
     identityCreateVerified({ result: { result: "completed" } }),
@@ -144,90 +130,13 @@ test("drive create and join verify by the same observation", () => {
   }
 });
 
-test("each combination verifies where its identity and drive both verify", () => {
-  for (const combo of ONBOARDING_COMBINATIONS) {
-    expect(
-      combinationStatus(
-        combo,
-        { verified: true },
-        {
-          report: completed(),
-          driveDir: "/drives/alpha",
-          view: { finder_domain: readyDomain },
-        },
-      ),
-      `${combo.identity}+${combo.drive} verifies`,
-    ).toBe("verified");
-  }
-});
-
-test("a consent wait surfaces as pending, never settled, on every combination", () => {
-  for (const combo of ONBOARDING_COMBINATIONS) {
-    expect(
-      combinationStatus(
-        combo,
-        { verified: true },
-        {
-          report: pendingConsent(),
-          driveDir: "/drives/alpha",
-          view: { finder_domain: readyDomain },
-        },
-      ),
-      `${combo.identity}+${combo.drive} stays pending on a consent wait`,
-    ).toBe("pending");
-  }
+test("a consent wait surfaces as pending, never settled", () => {
   expect(isPendingProvisionReport(pendingConsent())).toBe(true);
   expect(isPendingProvisionReport(completed())).toBe(false);
 });
 
 test("an unenabled Finder domain surfaces as pending, never settled", () => {
-  for (const combo of ONBOARDING_COMBINATIONS) {
-    expect(
-      combinationStatus(
-        combo,
-        { verified: true },
-        {
-          report: completed(),
-          driveDir: "/drives/alpha",
-          view: { finder_domain: pendingDomain },
-        },
-      ),
-      `${combo.identity}+${combo.drive} stays pending on an unenabled domain`,
-    ).toBe("pending");
-  }
   expect(isDriveDomainPending({ finder_domain: pendingDomain })).toBe(true);
   expect(isDriveDomainPending({ finder_domain: readyDomain })).toBe(false);
   expect(isDriveDomainPending(null)).toBe(false);
-});
-
-test("a refused or uncertain outcome fails every combination, never implying a write", () => {
-  for (const combo of ONBOARDING_COMBINATIONS) {
-    for (const bad of [refused(), uncertain()] as ProvisionReport[]) {
-      expect(
-        combinationStatus(
-          combo,
-          { verified: true },
-          {
-            report: bad,
-            driveDir: "/drives/alpha",
-            view: { finder_domain: readyDomain },
-          },
-        ),
-        `${combo.identity}+${combo.drive} fails on ${bad.result.result}`,
-      ).toBe("failed");
-    }
-    // An unverified identity fails the combination even where the
-    // drive observation is complete.
-    expect(
-      combinationStatus(
-        combo,
-        { verified: false },
-        {
-          report: completed(),
-          driveDir: "/drives/alpha",
-          view: { finder_domain: readyDomain },
-        },
-      ),
-    ).toBe("failed");
-  }
 });

@@ -50,6 +50,7 @@ test("store create submits the derived account with the seeds", async () => {
       initialIdentityFile: "/keys/identity",
       initialPassphraseFile: "/keys/passphrase",
       initialMode: "create",
+      identityStep: null,
       onCreate: async (args: ProvisionCreateArgs) => {
         seen.push(args);
         if (advance) return null;
