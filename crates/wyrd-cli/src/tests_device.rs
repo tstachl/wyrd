@@ -1,5 +1,6 @@
 use super::commands::device::{
-    pairing_material_text, parse_content_id, parse_snapshot_id, parse_transition_id,
+    emit_pairing_material, pairing_material_text, parse_content_id, parse_snapshot_id,
+    parse_transition_id,
 };
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
@@ -318,8 +319,8 @@ fn pairing_join_round_trip() {
 #[test]
 fn pairing_request_stdout_prints_file_identical_bytes() {
     use wyrd_sync::runtime::PairingRequest;
-    // Builder pins the exact bytes: two lines by default, the
-    // label an opt-in third line, bidi controls stripped.
+    // Builder pins the exact bytes: two lines, trailing newline.
+    // The label shape pins in the file-mode test below.
     let plain = pairing_material_text(&PairingRequest {
         device: device_id_of(&[0x33; 32]),
         encryption_key: encryption_key_of(&[0x33; 32]),
@@ -327,19 +328,15 @@ fn pairing_request_stdout_prints_file_identical_bytes() {
     });
     assert_eq!(plain.lines().count(), 2, "unlabeled material: {plain:?}");
     assert!(plain.ends_with('\n'));
-    let labeled = pairing_material_text(&PairingRequest {
-        device: device_id_of(&[0x33; 32]),
-        encryption_key: encryption_key_of(&[0x33; 32]),
-        // Sanitized upstream by the command layer (pinned by the
-        // file-mode label test); the builder renders verbatim.
-        label: Some("Pad".to_string()),
-    });
-    let mut lines = labeled.lines();
-    assert!(lines.next().unwrap().starts_with("device "));
-    assert!(lines.next().unwrap().starts_with("encryption-key "));
-    assert_eq!(lines.next(), Some("label Pad"));
-    assert_eq!(lines.next(), None);
-    assert!(labeled.ends_with('\n'));
+    // The emitter writes those exact bytes to either channel: a
+    // future status line rides `println!`, never the payload.
+    let mut display = Vec::new();
+    emit_pairing_material(&mut display, None, &plain).unwrap();
+    assert_eq!(display, plain.as_bytes());
+    let dir = TempDir::new();
+    let out = dir.0.join("pairing");
+    emit_pairing_material(&mut Vec::new(), Some(&out), &plain).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), plain.as_bytes());
     // Stdout mode stages (or reuses) the key and writes no file.
     let pair = Pair::new();
     assert!(!pair.pairing_file.exists());

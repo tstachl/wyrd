@@ -401,7 +401,7 @@ pub fn unlock_argv(request: &UnlockRequest) -> Result<Vec<OsString>, String> {
 /// strictly; the adapter refuses the obvious miss before any
 /// process spawns so the form error names the field, not the exit
 /// code. Public values only — never secrets.
-fn validate_public_hex(field: &str, value: &str) -> Result<(), String> {
+pub(crate) fn validate_public_hex(field: &str, value: &str) -> Result<(), String> {
     if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Ok(());
     }

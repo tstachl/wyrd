@@ -509,8 +509,10 @@ pub fn run_pairing_material(
 /// Fail-closed shape check for display-mode stdout: exactly the
 /// two public lines the desktop file flow writes (the desktop
 /// never passes a label, so a third line is unexpected here),
-/// bounded so an over-long display refuses whole instead of
-/// cutting off mid-line.
+/// with the same 64-hex payload check the invite path applies —
+/// a non-hex display would fail later at admit instead of
+/// refusing here. Bounded so an over-long display refuses whole
+/// instead of cutting off mid-line.
 fn pairing_material_text_valid(text: &str) -> bool {
     if text.len() > MAX_PAIRING_MATERIAL_BYTES {
         return false;
@@ -518,7 +520,10 @@ fn pairing_material_text_valid(text: &str) -> bool {
     let mut lines = text.lines();
     match (lines.next(), lines.next(), lines.next()) {
         (Some(device), Some(key), None) => {
-            device.starts_with("device ") && key.starts_with("encryption-key ")
+            let device = device.strip_prefix("device ").unwrap_or("");
+            let key = key.strip_prefix("encryption-key ").unwrap_or("");
+            super::argv::validate_public_hex("device", device).is_ok()
+                && super::argv::validate_public_hex("encryption-key", key).is_ok()
         }
         _ => false,
     }
@@ -547,6 +552,15 @@ mod display_shape_tests {
         assert!(!pairing_material_text_valid(
             "not material at all\nnor this\n"
         ));
+        // Prefixes alone do not admit: payloads stay 64 hex chars.
+        assert!(!pairing_material_text_valid(
+            "device zzz\nencryption-key yyy\n"
+        ));
+        assert!(!pairing_material_text_valid(&format!(
+            "device {}\nencryption-key {}\n",
+            "b".repeat(63),
+            "c".repeat(64)
+        )));
         assert!(!pairing_material_text_valid(&"x".repeat(513)));
     }
 }

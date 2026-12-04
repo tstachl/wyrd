@@ -273,6 +273,11 @@ pub async fn pairing_export<R: Runtime>(
 /// itself, shape-checked fail-closed by the runner. The blocking
 /// CLI run stays off the async runtime behind a `spawn_blocking`
 /// hop, like the local-query exchange does.
+///
+/// No per-drive flight: staging is idempotent (re-running returns
+/// the same key) and race-safe, the secret never leaves the
+/// keystore, and the call holds no lock — a concurrent Show and
+/// Write stage the same material twice instead of contending.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingMaterialArgs {

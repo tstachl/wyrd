@@ -29,6 +29,30 @@ pub(crate) fn pairing_material_text(pairing: &wyrd_sync::runtime::PairingRequest
     material
 }
 
+/// Write the staging result: the material to `out`, or the exact
+/// same bytes to `writer` in display mode. Split for test — the
+/// byte contract pins on the writer, never on captured process
+/// output, so a future status line cannot silently pollute the
+/// display payload. Public material only, either channel.
+pub(crate) fn emit_pairing_material<W: std::io::Write>(
+    writer: &mut W,
+    out: Option<&PathBuf>,
+    material: &str,
+) -> Result<(), CliError> {
+    match out {
+        None => {
+            std::io::Write::write_all(writer, material.as_bytes()).map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })
+        }
+        Some(path) => fs::write(path, material).map_err(|source| CliError::Io {
+            path: path.clone(),
+            source,
+        }),
+    }
+}
+
 /// Pair this device with a drive over the keystore: identify it,
 /// stage pairing material, or join from a sealed invitation. Like
 /// `member`, everything here is offline — files in, files out.
@@ -90,22 +114,13 @@ pub(crate) fn device_with_control(
                 let mut pairing = pairing;
                 pairing.label = label.clone();
                 let material = pairing_material_text(&pairing);
-                match out {
-                    // Display mode: the same bytes the file would
-                    // hold, printed for copy or QR on another
-                    // channel. Public material only — never a secret.
-                    None => print!("{material}"),
-                    Some(path) => {
-                        fs::write(&path, &material).map_err(|source| CliError::Io {
-                            path: path.clone(),
-                            source,
-                        })?;
-                        println!(
-                            "pairing material for {} -> {}",
-                            pairing.device,
-                            path.display()
-                        );
-                    }
+                emit_pairing_material(&mut std::io::stdout().lock(), out.as_ref(), &material)?;
+                if let Some(path) = &out {
+                    println!(
+                        "pairing material for {} -> {}",
+                        pairing.device,
+                        path.display()
+                    );
                 }
                 Ok(())
             },

@@ -82,7 +82,7 @@ test("the pairing dialog shows before it writes, with copy and a code", () => {
   expect(view).toContain("Show pairing material");
   expect(view).toContain('label="pairing material"');
   expect(view).toContain("QR code for this device's pairing material");
-  expect(view).toContain("Scan the code with the newcomer's camera, or copy the text");
+  expect(view).toContain("Scan the code with the owner's camera, or copy the text");
   expect(view).toContain("onPairingMaterial");
   // The sealed invitation has no code: binary kilobytes do not
   // fit a scannable QR, so it travels by file transfer only.

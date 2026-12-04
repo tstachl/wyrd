@@ -1173,7 +1173,7 @@
             <CopyButton text={pairingText} label="pairing material" />
           </p>
           <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Scan the code with the newcomer's camera, or copy the text — the same bytes the file below holds.
+            Scan the code with the owner's camera, or copy the text — the same bytes the file below holds.
           </p>
         </div>
         {#if pairingQrSvg !== null}
