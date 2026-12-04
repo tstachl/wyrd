@@ -1471,6 +1471,7 @@
         <p class="text-sm text-muted-foreground">Checking this device's identity…</p>
       </div>
     {:else if gate === "welcome" && keyDefaults !== null}
+      {#key onboardingEpoch}
       <ProvisioningView
         pending={busy}
         initialIdentityFile={onboardedIdentityFile}
@@ -1496,6 +1497,7 @@
         onDone={() => void refreshLifecycle()}
         onBack={null}
       />
+      {/key}
     {:else if gate === "adopt" && keyDefaults !== null && externalDrive !== null}
       {#key onboardingEpoch}
         <AdoptDriveView
@@ -1523,7 +1525,10 @@
         <!-- Half-present or unreadable pair at first run: the
           identity step handles it inline (adopt-a-pair or
           create-new); the full repair screen lives on the device
-          settings surface for post-setup breakage. -->
+          settings surface for post-setup breakage. Keyed like the
+          entry branches: a create-new retarget remounts with
+          empty secrets, never the previous pair's leftovers. -->
+        {#key onboardingEpoch}
         <ProvisioningView
           pending={busy}
           initialIdentityFile={onboardedIdentityFile}
@@ -1546,6 +1551,7 @@
           onDone={() => void refreshLifecycle()}
           onBack={null}
         />
+        {/key}
       {/if}
     {:else if gate === "unknown"}
       <Card.Root class="mx-auto mt-10 max-w-xl">
