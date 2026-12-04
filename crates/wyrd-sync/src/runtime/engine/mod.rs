@@ -88,7 +88,9 @@ pub use super::author::{
     MergePath, MergePlan, MergeSelection, RecoveryPath, RecoveryPlan, RecoveryPreview,
     RecoveryStatus,
 };
-pub use super::bootstrap::{JoinExpectation, PairingRequest};
+pub use super::bootstrap::{
+    sanitize_device_label, JoinExpectation, PairingRequest, MAX_DEVICE_LABEL_CHARS,
+};
 pub use publish_budget::PublishBudget;
 
 /// The durability level the drive reached (DG-2, normative in

@@ -301,6 +301,78 @@ beside the run state. A last completed pass is a liveness measurement and
 is not carried by this operation. Zero renders as "not yet updated on
 this device" until the first projection publication.
 
+## Roster
+
+Answer `roster` from the loop-published membership snapshot with the
+drive's invitation ledger joined in. Read-only: it authors nothing
+and changes no authorization. CLI text stays opaque; the Devices
+surface consumes wire types, never parsed text.
+
+Every answer carries `observed_at` (the owner's clock at read time,
+unix seconds) and drives the shell's "Roster read N seconds ago"
+line under the existing re-observe rule: the shell re-reads, never
+caches across navigations.
+
+`roster_status` is `Known` or `Unknown`, following the sole-owner
+convention: `Unknown` when there is no membership tip to read, so a
+failed read is never shown as an empty roster. `Known` with zero
+rows means what it says — the tip names no members — which only
+occurs transiently, never as a healthy empty drive. Op-level
+failures (unreachable owner, poisoned slot, no completed pass) are
+refusals, never `Unknown` with rows.
+
+`viewer` names this device (`device_id`, full 64 hex) and its
+explicit permissions, derived by the backend from owner-set
+membership: `can_invite`, `can_remove`, `can_transfer`,
+`can_delete`. All four read true exactly when the viewer is an
+owner, false otherwise. The shell never derives permissions from a
+role string. `can_remove` means removing *other* devices;
+self-removal always routes to the existing leave/delete flow.
+
+Each row carries `device_id` (full 64 hex; the shell shortens it
+for display), `role` (`owner`, `member`, or `reader` — exactly the
+log's sets at the tip, one role per device by construction),
+`invited_from_here`, `invited_at`, and `label`:
+
+- `invited_from_here` is true exactly when this app on this device
+  recorded the invitation in its local ledger (device, ledger write
+  time, out path) and the device is still a member. A ledger cannot
+  know a device has not joined, only that this app invited it and
+  nobody dismissed the entry, so the chip reads "Invited", never
+  "Pending" or "Waiting to join".
+- `invited_at` is the ledger's server-stamped write time ("Invited
+  Dec 1"), absent unless `invited_from_here`.
+- `label` is the optional self-chosen device name from the pairing
+  material: display-only text, bounded to 64 chars, with control
+  characters, bidirectional controls, and invisible format
+  characters stripped (zero-width joiners are retained for script
+  rendering). Spoofable by construction:
+  never authorization, never a key, never a path, never parsed by
+  the shell. Absent when the pairing material carried none — CLI
+  invites and post-hand-over invites never appear, so a missing
+  label, like a missing chip, means nothing about whether the
+  device already joined.
+
+Destructive confirmations ("Remove device", especially "Make
+owner") show the device ID prominently with the label as secondary
+text, so a device named "Thomas's iPad" cannot impersonate its
+target.
+
+The ledger is an owner-only file in the drive directory, written
+atomically (temp plus rename), recording only invitations this app
+created: device id, server-stamped write time, out path, optional
+label. Entries for departed devices never surface — rows require
+current membership at read time — and physical deletion happens
+only on explicit `dismiss-invitation` or cap eviction, so a stale
+out path or label lingers owner-only and invisible until then;
+`record-invitation` and `dismiss-invitation` are owner-interface
+operations taking the device id (plus out path and optional label
+for record, both validated: empty or overlong out paths and labels
+that sanitize to nothing refuse as `Malformed`). No
+presence column exists in v1: peer presence is a disclosure
+decision for `docs/contracts/trust.md`, not a missing field, and
+the UI degrades by omitting it.
+
 ## Mutation submission
 
 Forward `submit` to the single mutation queue. Decode the wire

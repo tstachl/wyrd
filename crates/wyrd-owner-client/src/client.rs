@@ -23,13 +23,14 @@ use std::time::Duration;
 
 use super::transport::{socket_path_for, MAX_FRAME_BYTES};
 use super::wire::{
-    diagnostic_level_name, DiagnosticsSetParams, PathParams, RawRequest, SubmitParams, WireAttr,
-    WireDiagnosticLevel, WireDirEntry, WireError, WireErrorCode, WireFreshness, WireLiveness,
-    WireMutationKind, WireMutationOutcome, WireNode, WireOk, WireParentToken, WirePolicyStatus,
-    WireResponse, WireResult, WireSyncStatus, OP_CAPTURE_PARENT, OP_DIAGNOSTICS_SET,
-    OP_DIAGNOSTICS_STATUS, OP_FRESHNESS, OP_LIVENESS, OP_LOOKUP, OP_OBSERVE, OP_PAUSE,
+    diagnostic_level_name, DiagnosticsSetParams, DismissInvitationParams, PathParams, RawRequest,
+    RecordInvitationParams, SubmitParams, WireAttr, WireDiagnosticLevel, WireDirEntry, WireError,
+    WireErrorCode, WireFreshness, WireLiveness, WireMutationKind, WireMutationOutcome, WireNode,
+    WireOk, WireParentToken, WirePolicyStatus, WireResponse, WireResult, WireRoster,
+    WireSyncStatus, OP_CAPTURE_PARENT, OP_DIAGNOSTICS_SET, OP_DIAGNOSTICS_STATUS,
+    OP_DISMISS_INVITATION, OP_FRESHNESS, OP_LIVENESS, OP_LOOKUP, OP_OBSERVE, OP_PAUSE,
     OP_POLICY_EVICT, OP_POLICY_PIN, OP_POLICY_STATUS, OP_POLICY_UNPIN, OP_READ, OP_READDIR,
-    OP_RESUME, OP_STAT, OP_SUBMIT, WIRE_VERSION,
+    OP_RECORD_INVITATION, OP_RESUME, OP_ROSTER, OP_STAT, OP_SUBMIT, WIRE_VERSION,
 };
 
 /// How long one request waits for the owner's terminal answer. The
@@ -277,6 +278,56 @@ impl OwnerClient {
         match self.transact(OP_LIVENESS, serde_json::Value::Null)? {
             WireOk::Liveness { liveness } => Ok(liveness),
             other => Err(unexpected(OP_LIVENESS, other)),
+        }
+    }
+
+    /// The membership projection with the invitation ledger joined
+    /// in: the viewing device, its explicit permissions, and one row
+    /// per tip member. Read-only; the ledger writes ride their own
+    /// ops. `Unobserved` (no pass completed yet) arrives as
+    /// `Refused`, explicitly, never as a known-but-empty roster.
+    pub fn roster(&mut self) -> Result<WireRoster, ClientError> {
+        match self.transact(OP_ROSTER, serde_json::Value::Null)? {
+            WireOk::Roster { roster } => Ok(roster),
+            other => Err(unexpected(OP_ROSTER, other)),
+        }
+    }
+
+    /// Record an invitation in this app's local ledger: the invited
+    /// device, where the invitation file went, and the optional
+    /// display label from the pairing material. Answers with the
+    /// server-stamped write time. CLI invites never call this, so
+    /// they never appear on the roster.
+    pub fn record_invitation(
+        &mut self,
+        device: &str,
+        out_path: &str,
+        label: Option<String>,
+    ) -> Result<(String, u64), ClientError> {
+        match self.transact(
+            OP_RECORD_INVITATION,
+            RecordInvitationParams {
+                device: device.to_string(),
+                out_path: out_path.to_string(),
+                label,
+            },
+        )? {
+            WireOk::InvitationRecorded { device, written_at } => Ok((device, written_at)),
+            other => Err(unexpected(OP_RECORD_INVITATION, other)),
+        }
+    }
+
+    /// Forget one invitation: delete its ledger entry. Absence is
+    /// still a success (`false`), never a refusal.
+    pub fn dismiss_invitation(&mut self, device: &str) -> Result<bool, ClientError> {
+        match self.transact(
+            OP_DISMISS_INVITATION,
+            DismissInvitationParams {
+                device: device.to_string(),
+            },
+        )? {
+            WireOk::InvitationDismissed { had_entry, .. } => Ok(had_entry),
+            other => Err(unexpected(OP_DISMISS_INVITATION, other)),
         }
     }
 

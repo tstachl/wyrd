@@ -54,9 +54,10 @@ use std::time::Duration;
 
 use super::wire::{
     RawRequest, WireError, WireErrorCode, WireResponse, WireResult, OP_CAPTURE_PARENT,
-    OP_DIAGNOSTICS_SET, OP_DIAGNOSTICS_STATUS, OP_FRESHNESS, OP_LIVENESS, OP_LOOKUP, OP_OBSERVE,
-    OP_PAUSE, OP_POLICY_EVICT, OP_POLICY_PIN, OP_POLICY_STATUS, OP_POLICY_UNPIN, OP_READ,
-    OP_READDIR, OP_RESUME, OP_STAT, OP_SUBMIT, WIRE_VERSION,
+    OP_DIAGNOSTICS_SET, OP_DIAGNOSTICS_STATUS, OP_DISMISS_INVITATION, OP_FRESHNESS, OP_LIVENESS,
+    OP_LOOKUP, OP_OBSERVE, OP_PAUSE, OP_POLICY_EVICT, OP_POLICY_PIN, OP_POLICY_STATUS,
+    OP_POLICY_UNPIN, OP_READ, OP_READDIR, OP_RECORD_INVITATION, OP_RESUME, OP_ROSTER, OP_STAT,
+    OP_SUBMIT, WIRE_VERSION,
 };
 
 /// How long a connection read waits before re-checking the stop
@@ -352,6 +353,9 @@ impl OwnerServer {
             OP_POLICY_UNPIN => self.op_policy_unpin(params),
             OP_POLICY_EVICT => self.op_policy_evict(params),
             OP_POLICY_STATUS => self.op_policy_status(params),
+            OP_ROSTER => self.op_roster(),
+            OP_RECORD_INVITATION => self.op_record_invitation(params),
+            OP_DISMISS_INVITATION => self.op_dismiss_invitation(params),
             unknown => Err((
                 WireErrorCode::UnsupportedOperation,
                 format!("unsupported operation {unknown:?}"),

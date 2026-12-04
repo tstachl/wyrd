@@ -25,6 +25,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod ledger;
 pub mod mapping;
 pub mod server;
 #[cfg(test)]

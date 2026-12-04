@@ -194,7 +194,8 @@ pub async fn provision_reissue<R: Runtime>(
 /// Stage (or reuse) this device's pairing secret and write the
 /// public pairing material through the installed CLI (`device
 /// pairing-request`), then re-observe. The material file holds two
-/// public lines (device plus encryption key, no secrets) and
+/// public lines (device plus encryption key, no secrets), plus an
+/// optional third `label` line when the newcomer named itself, and
 /// travels out-of-band to the owner; `out` refuses where the file
 /// already exists, because the CLI would overwrite it silently.
 #[derive(Debug, Clone, serde::Deserialize)]

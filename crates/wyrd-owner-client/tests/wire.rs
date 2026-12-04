@@ -163,6 +163,50 @@ fn wire_field_names_are_pinned() {
         set(&["state", "revision", "generation", "published_unix_secs"])
     );
 
+    let roster = serde_json::to_value(&WireRoster {
+        observed_at: 0,
+        status: WireRosterStatus::Known,
+        viewer: WireRosterViewer {
+            device_id: "ab".to_string(),
+            can_invite: true,
+            can_remove: true,
+            can_transfer: true,
+            can_delete: true,
+        },
+        entries: vec![WireRosterEntry {
+            device_id: "cd".to_string(),
+            role: WireRosterRole::Member,
+            invited_from_here: true,
+            invited_at: Some(1),
+            label: Some("Pad".to_string()),
+        }],
+    })
+    .unwrap();
+    assert_eq!(
+        keys(&roster),
+        set(&["observed_at", "status", "viewer", "entries"])
+    );
+    assert_eq!(
+        keys(&roster["viewer"]),
+        set(&[
+            "device_id",
+            "can_invite",
+            "can_remove",
+            "can_transfer",
+            "can_delete"
+        ])
+    );
+    assert_eq!(
+        keys(&roster["entries"][0]),
+        set(&[
+            "device_id",
+            "role",
+            "invited_from_here",
+            "invited_at",
+            "label"
+        ])
+    );
+
     let response = serde_json::to_value(&WireResponse {
         v: WIRE_VERSION,
         id: 1,
@@ -272,6 +316,51 @@ fn liveness_without_paused_parses_as_running() {
     assert!(
         !liveness.paused,
         "a pre-pause liveness payload reads back running"
+    );
+}
+
+/// A roster payload without the optional fields parses with no
+/// invitation state: absent means uninvited-by-this-app, never an
+/// invented claim — the same degradation rule as the sole-owner
+/// Unknown default.
+#[test]
+fn roster_without_invitation_fields_parses_as_uninvited() {
+    let sparse = serde_json::json!({
+        "observed_at": 7,
+        "status": "Known",
+        "viewer": {
+            "device_id": "ab",
+            "can_invite": true,
+            "can_remove": true,
+            "can_transfer": true,
+            "can_delete": true
+        },
+        "entries": [
+            {"device_id": "cd", "role": "Member", "invited_from_here": false}
+        ]
+    });
+    let roster: WireRoster = serde_json::from_value(sparse).unwrap();
+    assert_eq!(roster.status, WireRosterStatus::Known);
+    assert_eq!(roster.entries.len(), 1);
+    assert!(!roster.entries[0].invited_from_here);
+    assert_eq!(roster.entries[0].invited_at, None);
+    assert_eq!(roster.entries[0].label, None);
+    let legacy: WireRoster = serde_json::from_value(serde_json::json!({
+        "observed_at": 0,
+        "viewer": {
+            "device_id": "ab",
+            "can_invite": false,
+            "can_remove": false,
+            "can_transfer": false,
+            "can_delete": false
+        },
+        "entries": []
+    }))
+    .unwrap();
+    assert_eq!(
+        legacy.status,
+        WireRosterStatus::Unknown,
+        "a pre-roster-status payload never invents Known"
     );
 }
 

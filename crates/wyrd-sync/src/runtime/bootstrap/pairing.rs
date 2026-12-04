@@ -21,12 +21,58 @@ use crate::keys::{DeviceEncryptionSecret, DeviceIdentitySecret};
 /// A newcomer's pairing material: the device id plus the encryption
 /// key the owner admits. No secrets — safe to ferry out-of-band to
 /// the owner alongside the invite request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingRequest {
     /// The newcomer device id to admit.
     pub device: DeviceId,
     /// The newcomer encryption key the owner admits.
     pub encryption_key: DeviceEncryptionKey,
+    /// The optional self-chosen device name, display-only text for
+    /// the owner's roster. Spoofable by construction: never
+    /// authorization, never a key, never a path. Sanitized (see
+    /// [`sanitize_device_label`]) before it leaves this device, and
+    /// stripped again wherever it is ingested.
+    pub label: Option<String>,
+}
+
+/// Longest accepted device label, in chars (not bytes — truncation
+/// must not split a code point). Set in review; long enough for a
+/// human name, short enough for a roster row.
+pub const MAX_DEVICE_LABEL_CHARS: usize = 64;
+
+/// Strip a self-chosen device name down to safe display text:
+/// bidirectional controls, invisible format characters, and all
+/// other control chars go (single-line guarantee included), and
+/// the rest truncates to [`MAX_DEVICE_LABEL_CHARS`] chars.
+/// Zero-width joiners and non-joiners survive: they are needed to
+/// render many scripts and emoji correctly, and the display-safety
+/// rule (device ID prominent on destructive confirmations) bounds
+/// what a surviving invisible can do.
+pub fn sanitize_device_label(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !is_invisible(*c) && !c.is_control())
+        .take(MAX_DEVICE_LABEL_CHARS)
+        .collect()
+}
+
+/// The invisible characters [`sanitize_device_label`] strips on top
+/// of the control set: bidirectional embeddings, overrides,
+/// isolates, and directional marks (spoofing surface), plus the
+/// zero-width and soft-hyphen format characters that render as
+/// nothing (or as a mere line-break opportunity) while surviving a
+/// naive control-only strip.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2064}'
+            | '\u{00AD}'
+            | '\u{FEFF}'
+    )
 }
 
 /// The staged pairing secret: generated once per newcomer directory
@@ -88,6 +134,7 @@ pub(in crate::runtime) fn pairing_request(
     Ok(PairingRequest {
         device,
         encryption_key: secret.encryption_key(),
+        label: None,
     })
 }
 

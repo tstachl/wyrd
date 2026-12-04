@@ -589,6 +589,12 @@ pub(crate) enum DeviceAction {
     PairingRequest {
         /// Where to write the pairing material.
         out: PathBuf,
+        /// Optional self-chosen device name, display-only text for
+        /// the owner's roster. Stripped of control and bidirectional
+        /// characters, truncated to 64 chars; empty after stripping
+        /// refuses as usage.
+        #[arg(long)]
+        label: Option<String>,
     },
     /// Join a drive from the owner's sealed invitation. Writes member
     /// custody before accepting, so the device reopens afterwards.

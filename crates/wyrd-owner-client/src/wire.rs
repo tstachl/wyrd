@@ -65,6 +65,131 @@ pub const OP_POLICY_EVICT: &str = "policy-evict";
 /// The name of the `policy-status` engine operation on the wire.
 pub const OP_POLICY_STATUS: &str = "policy-status";
 
+/// Roster operations: the membership projection plus its local
+/// invitation ledger. Read-only except the ledger writes, which
+/// touch one owner-only file and never membership, authorization,
+/// or durable sync state. Names are plain strings like every
+/// other operation.
+pub const OP_ROSTER: &str = "roster";
+/// The name of the `record-invitation` ledger write on the wire.
+pub const OP_RECORD_INVITATION: &str = "record-invitation";
+/// The name of the `dismiss-invitation` ledger delete on the wire.
+pub const OP_DISMISS_INVITATION: &str = "dismiss-invitation";
+
+// ---------------------------------------------------------------------------
+// Roster values
+// ---------------------------------------------------------------------------
+
+/// The wire form of a member's role: exactly the log's sets at the
+/// tip, one role per device by construction. Closed: an unknown
+/// string is a parse failure, never a silent downgrade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireRosterRole {
+    /// A member with admission authority.
+    Owner,
+    /// A member without admission authority.
+    Member,
+    /// A read-only participant.
+    Reader,
+}
+
+/// The wire form of the roster's known/unknown state. Advisory
+/// only, following the sole-owner convention: `Unknown` is the
+/// default so a reader from before this operation parses an older
+/// answer without inventing a claim, and a failed read refuses
+/// instead of arriving as `Known` with zero rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WireRosterStatus {
+    /// The tip or its derived member sets were not available.
+    #[default]
+    Unknown,
+    /// The rows name the tip's members, readers included.
+    Known,
+}
+
+/// The wire form of the viewing device: its identity and its
+/// explicit permissions, derived by the backend from owner-set
+/// membership. The shell never derives permissions from a role
+/// string. All four read true exactly when the viewer is an owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRosterViewer {
+    /// This device id as lowercase hex.
+    pub device_id: String,
+    /// Whether this device may admit further devices.
+    pub can_invite: bool,
+    /// Whether this device may remove other devices.
+    pub can_remove: bool,
+    /// Whether this device may transfer ownership.
+    pub can_transfer: bool,
+    /// Whether this device may delete the drive.
+    pub can_delete: bool,
+}
+
+/// One roster row: a tip member with its role, the local
+/// invitation state, and the optional display label. `invited_at`
+/// is the ledger's server-stamped write time (unix seconds),
+/// absent unless `invited_from_here`. `label` is display-only
+/// text from the pairing material, absent when none was carried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRosterEntry {
+    /// The member device id as lowercase hex.
+    pub device_id: String,
+    /// The member's role at the tip.
+    pub role: WireRosterRole,
+    /// Whether this app on this device recorded the invitation in
+    /// its local ledger and the device is still a member.
+    pub invited_from_here: bool,
+    /// The ledger write time, if invited from here.
+    #[serde(default)]
+    pub invited_at: Option<u64>,
+    /// The self-chosen device name, if one was carried.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// The wire form of the roster: the membership projection with
+/// the invitation ledger joined in. Rows sort by device id bytes
+/// so reruns over the same membership render identically. `status`
+/// defaults for mixed-version skew: a payload that predates the
+/// field reads as unknown, never as a known-but-empty roster.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireRoster {
+    /// The owner's clock at read time, unix seconds.
+    pub observed_at: u64,
+    /// Whether the rows name the tip's members.
+    #[serde(default)]
+    pub status: WireRosterStatus,
+    /// This device and its explicit permissions.
+    pub viewer: WireRosterViewer,
+    /// One row per tip member, readers included.
+    pub entries: Vec<WireRosterEntry>,
+}
+
+/// Parameters for `record-invitation`: the invited device, the
+/// invitation out path, and the optional display label from the
+/// pairing material. Extra fields are refused, never ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordInvitationParams {
+    /// The invited device id as lowercase hex.
+    pub device: String,
+    /// Where the invitation file was written.
+    pub out_path: String,
+    /// The self-chosen device name, if the pairing material carried one.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Parameters for `dismiss-invitation`: the invited device whose
+/// ledger entry to forget. Extra fields are refused, never
+/// ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DismissInvitationParams {
+    /// The invited device id as lowercase hex.
+    pub device: String,
+}
+
 // ---------------------------------------------------------------------------
 // Namespace values
 // ---------------------------------------------------------------------------
@@ -915,6 +1040,29 @@ pub enum WireOk {
     Diagnostics {
         /// The applied level.
         level: WireDiagnosticLevel,
+    },
+    /// Answer to `roster`: the membership projection with the
+    /// invitation ledger joined in.
+    Roster {
+        /// The roster with viewer, rows, and read time.
+        roster: WireRoster,
+    },
+    /// Answer to `record-invitation`: the ledger entry as stored,
+    /// with the server-stamped write time.
+    InvitationRecorded {
+        /// The invited device id as lowercase hex.
+        device: String,
+        /// The stored ledger write time, unix seconds.
+        written_at: u64,
+    },
+    /// Answer to `dismiss-invitation`: whether an entry was
+    /// forgotten. `false` means no entry named the device — still
+    /// a success, never a refusal for absence.
+    InvitationDismissed {
+        /// The invited device id as lowercase hex.
+        device: String,
+        /// Whether a ledger entry named the device.
+        had_entry: bool,
     },
 }
 
