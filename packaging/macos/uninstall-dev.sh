@@ -4,11 +4,14 @@
 # Reverses the residue install-dev.sh leaves on a host: running processes,
 # launch agents, the app bundle and its plugin registration, App Group
 # containers, the application support files, and optionally every File
-# Provider domain for this provider.
+# Provider domain for this provider. OS credential-store items go only
+# with --delete-data, beside the support directory.
 #
 # Nothing is deleted in a dry run. Deletion needs --confirm. Drive data
 # and credentials need --delete-data as well, because uninstall normally
-# leaves the durable store intact (docs/design/product-gap.md).
+# leaves the durable store intact (docs/design/product-gap.md): file
+# credentials die with the support directory, keychain items through
+# the section below.
 #
 # Domain removal is a supervised, explicit operation. The registrar is
 # add-only and never removes a domain: removing one stale domain while
@@ -42,6 +45,7 @@ DRY_RUN=1
 CONFIRM=0
 REMOVE_DOMAINS=0
 DELETE_DATA=0
+KEYCHAIN_FAILED=0
 BACKUP=""
 APP=""
 GROUP=""
@@ -54,6 +58,8 @@ Usage: uninstall-dev.sh [--dry-run|--confirm] [options]
   --confirm          perform the deletions listed by the dry run
   --remove-domains   remove every domain of this provider (supervised)
   --delete-data      also delete the drive store, keys and credentials
+                      (support directory, plus every OS credential-store
+                      item under Wyrd's service label)
   --backup DIR       copy the support directory there before --delete-data
   --app PATH         app bundle to remove (default: /Applications/Wyrd.app
                      or ~/Applications/Wyrd.app)
@@ -349,6 +355,59 @@ if [ -e "$SUPPORT_DIR" ]; then
     fi
 fi
 
+# --- OS credential-store items -------------------------------------------
+# File-backed credentials die with the support directory above, but
+# drives on the OS credential backend keep one keychain item per
+# account under Wyrd's fixed service label (wyrd-credential-store
+# OS_SERVICE). --delete-data promises "keys and credentials", so
+# every item under that service goes too. The confirm loop deletes
+# one match per `delete-generic-password` call and stops at the
+# first failure, so accounts the support directory no longer names
+# are still covered, and no other application's items are in scope.
+# Both bare `security` invocations resolve the default (login)
+# keychain, which is also the only place the keyring crate creates
+# items, so dry-run and confirm share a scope by construction.
+# (The dry run enumerates through `dump-keychain` because
+# `find-generic-password` returns only the first match.) Secret
+# Service entries on Linux belong to the Flatpak uninstall story,
+# not this script.
+KEYCHAIN_SERVICE="wyrd-drive-credential"
+if [ "$DELETE_DATA" -eq 1 ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if accounts=$(security dump-keychain 2>/dev/null | awk -v svc="$KEYCHAIN_SERVICE" '
+            /^class:/ { acct=""; s=""; next }
+            /^ *"svce"<blob>="/ { s=$0; sub(/^ *"svce"<blob>="/, "", s); sub(/"$/, "", s); next }
+            /^ *"acct"<blob>="/ { a=$0; sub(/^ *"acct"<blob>="/, "", a); sub(/"$/, "", a); acct=a; next }
+            /^keychain:/ { if (s == svc && acct != "") print acct }'); then
+            if [ -z "$accounts" ]; then
+                echo "note: no OS credential-store items under $KEYCHAIN_SERVICE"
+            else
+                printf '%s\n' "$accounts" | while IFS= read -r account; do
+                    [ -n "$account" ] || continue
+                    printf 'would remove keychain item: %s / %s\n' "$KEYCHAIN_SERVICE" "$account"
+                done
+            fi
+        else
+            echo "warning: could not list keychain items; confirm still removes every item under $KEYCHAIN_SERVICE"
+        fi
+    else
+        removed=0
+        while security delete-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; do
+            removed=$((removed + 1))
+        done
+        # The loop stops at the first failure for any reason, so probe
+        # once more: a remaining item means a deletion failed midway,
+        # not an empty store. Record it and fail at the end, after the
+        # remaining sections have had their say — one backend's
+        # failure must not suppress the rest of the uninstall report.
+        if security find-generic-password -s "$KEYCHAIN_SERVICE" >/dev/null 2>&1; then
+            echo "warning: keychain items may remain under $KEYCHAIN_SERVICE after removing $removed; inspect and re-run." >&2
+            KEYCHAIN_FAILED=1
+        fi
+        echo "removed $removed OS credential-store item(s) under $KEYCHAIN_SERVICE"
+    fi
+fi
+
 # --- diagnostics exports -----------------------------------------------
 # These are files or whole mirrored trees, depending on the exporter.
 for export in "${TMPDIR:-/tmp}"/wyrd-diagnostics-*; do
@@ -391,5 +450,9 @@ else
     fi
     if [ -n "$MOUNTS_LEFT" ]; then
         echo "warning: Finder mounts remain:$MOUNTS_LEFT (inspect before reinstall)"
+    fi
+    if [ "$KEYCHAIN_FAILED" -eq 1 ]; then
+        echo "error: keychain cleanup incomplete; re-run after inspecting the warning above." >&2
+        exit 1
     fi
 fi
