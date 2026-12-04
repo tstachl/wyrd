@@ -137,6 +137,12 @@ libc = "0.2"
 # surgery; credential-file hardening stays wyrd-owned
 clap = { version = "4", features = ["derive"] }
 
+# QR display (CLI pairing material): the encoder only, no image
+# output — the terminal renders modules as block characters, so
+# the default `image` feature (and its image-codec graph) stays
+# off. Same material bytes as the file and desktop display.
+qrcode = { version = "0.15.0", default-features = false }
+
 # cryptographic primitives (substrate decisions T11/T12: audited crates
 # only; wyrd-owned code never touches the arithmetic)
 secp256k1 = { version = "0.30", features = ["global-context"] }

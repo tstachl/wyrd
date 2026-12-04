@@ -815,6 +815,7 @@ fn unregistered_pairing_request_never_touches_the_service() {
         DeviceAction::PairingRequest {
             out: Some(out.clone()),
             label: None,
+            qr: false,
         },
         "test-pass",
         identity,
@@ -845,6 +846,7 @@ fn managed_pairing_request_stops_and_resumes() {
         DeviceAction::PairingRequest {
             out: Some(out.clone()),
             label: None,
+            qr: false,
         },
         "test-pass",
         identity,

@@ -50,6 +50,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 tracing-log = "0.2"
 zeroize.workspace = true
+qrcode.workspace = true
 
 [dev-dependencies]
 # Default test lane uses the in-process OS-store stand-in, so no

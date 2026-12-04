@@ -53,6 +53,47 @@ pub(crate) fn emit_pairing_material<W: std::io::Write>(
     }
 }
 
+/// Render staged pairing material as a terminal QR: auto
+/// version, M tolerance, double-density block rows inside a
+/// four-module quiet zone, for a camera to scan off the screen.
+/// The payload is the raw material text — the same bytes the file
+/// holds — so the code and the copy path cannot disagree. Pure
+/// over the module grid; the shape pins in `tests_device`.
+pub(crate) fn render_pairing_qr(material: &str) -> Result<String, CliError> {
+    use qrcode::{Color, EcLevel, QrCode};
+    const MARGIN: usize = 4;
+    let code = QrCode::with_error_correction_level(material, EcLevel::M).map_err(|source| {
+        CliError::Usage(format!(
+            "pairing material does not fit a QR code: {source:?}"
+        ))
+    })?;
+    let width = code.width();
+    let dark = |x: usize, y: usize| -> bool {
+        x >= MARGIN
+            && y >= MARGIN
+            && x < MARGIN + width
+            && y < MARGIN + width
+            && code[(x - MARGIN, y - MARGIN)] == Color::Dark
+    };
+    let mut out = String::new();
+    let mut y = 0;
+    while y < width + 2 * MARGIN {
+        for x in 0..width + 2 * MARGIN {
+            let top = dark(x, y);
+            let bottom = dark(x, y + 1);
+            out.push(match (top, bottom) {
+                (true, true) => '█',
+                (true, false) => '▀',
+                (false, true) => '▄',
+                (false, false) => ' ',
+            });
+        }
+        out.push('\n');
+        y += 2;
+    }
+    Ok(out)
+}
+
 /// Pair this device with a drive over the keystore: identify it,
 /// stage pairing material, or join from a sealed invitation. Like
 /// `member`, everything here is offline — files in, files out.
@@ -88,43 +129,52 @@ pub(crate) fn device_with_control(
     service_definition: Option<PathBuf>,
 ) -> Result<(), CliError> {
     match action {
-        DeviceAction::PairingRequest { out, label } => super::drive::with_managed_owner_stopped(
-            &drive_dir,
-            registry,
-            service_definition,
-            control,
-            || {
-                let pairing = Engine::pairing_request(&drive_dir, passphrase, &identity)?;
-                let label = match label.as_deref() {
-                    None => None,
-                    Some(raw) => {
-                        let clean = wyrd_sync::runtime::sanitize_device_label(raw);
-                        if clean.is_empty() {
-                            return Err(CliError::Usage(
-                                "label sanitizes to empty: name needs visible text".to_string(),
-                            ));
+        DeviceAction::PairingRequest { out, label, qr } => {
+            super::drive::with_managed_owner_stopped(
+                &drive_dir,
+                registry,
+                service_definition,
+                control,
+                || {
+                    let pairing = Engine::pairing_request(&drive_dir, passphrase, &identity)?;
+                    let label = match label.as_deref() {
+                        None => None,
+                        Some(raw) => {
+                            let clean = wyrd_sync::runtime::sanitize_device_label(raw);
+                            if clean.is_empty() {
+                                return Err(CliError::Usage(
+                                    "label sanitizes to empty: name needs visible text".to_string(),
+                                ));
+                            }
+                            Some(clean)
                         }
-                        Some(clean)
+                    };
+                    // The label rides the struct the rest of the pairing
+                    // flow consumes: the file's third line below renders
+                    // it, so the material's typed shape and its text
+                    // cannot disagree about what was named.
+                    let mut pairing = pairing;
+                    pairing.label = label.clone();
+                    let material = pairing_material_text(&pairing);
+                    emit_pairing_material(&mut std::io::stdout().lock(), out.as_ref(), &material)?;
+                    if let Some(path) = &out {
+                        println!(
+                            "pairing material for {} -> {}",
+                            pairing.device,
+                            path.display()
+                        );
                     }
-                };
-                // The label rides the struct the rest of the pairing
-                // flow consumes: the file's third line below renders
-                // it, so the material's typed shape and its text
-                // cannot disagree about what was named.
-                let mut pairing = pairing;
-                pairing.label = label.clone();
-                let material = pairing_material_text(&pairing);
-                emit_pairing_material(&mut std::io::stdout().lock(), out.as_ref(), &material)?;
-                if let Some(path) = &out {
-                    println!(
-                        "pairing material for {} -> {}",
-                        pairing.device,
-                        path.display()
-                    );
-                }
-                Ok(())
-            },
-        ),
+                    // Display mode renders the code after the bytes:
+                    // a scanner reads the blocks while copy keeps the
+                    // text above them. With `out` the file stays the
+                    // offline fallback.
+                    if qr {
+                        print!("{}", render_pairing_qr(&material)?);
+                    }
+                    Ok(())
+                },
+            )
+        }
         DeviceAction::Id => {
             let engine = Engine::open_keystore(drive_dir, passphrase, identity)?;
             print!("{}", device_id_report(&engine)?);
