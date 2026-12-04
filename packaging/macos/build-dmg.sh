@@ -248,7 +248,6 @@ tell application "Finder"
         set position of item "Applications" of container window to {510, 205}
         close
         open
-        update container window without registering applications
         delay 2
         close
     end tell
