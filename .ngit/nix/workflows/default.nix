@@ -122,6 +122,7 @@ in
       bash tests/shell/test-registrar.sh
       bash tests/shell/test-deadwood.sh
       bash tests/shell/test-build-dmg.sh
+      bash tests/shell/test-release-runbook.sh
       bash tests/shell/test-desktop-frontend-gate.sh
       bash tests/shell/test-login-items.sh
       bash tests/shell/test-passphrase-stdin.sh
