@@ -82,11 +82,41 @@ cp "$ROOT/apps/shared/brand/fonts/space-grotesk.woff2" \
 
 env -u DEVELOPER_DIR -u SDKROOT /usr/bin/swift \
     "$HERE/snapshot-webview.swift" \
-    "$STAGE/dmg-background.svg" "$OUT.tmp" 1360 960 \
+    "$STAGE/dmg-background.svg" "$STAGE/dmg-background-72dpi.png" 1360 960 \
     || die "the WebKit snapshot failed."
-WIDTH=$(/usr/bin/sips -g pixelWidth "$OUT.tmp" | sed -n 's/.*pixelWidth: //p')
-HEIGHT=$(/usr/bin/sips -g pixelHeight "$OUT.tmp" | sed -n 's/.*pixelHeight: //p')
+WIDTH=$(/usr/bin/sips -g pixelWidth "$STAGE/dmg-background-72dpi.png" | sed -n 's/.*pixelWidth: //p')
+HEIGHT=$(/usr/bin/sips -g pixelHeight "$STAGE/dmg-background-72dpi.png" | sed -n 's/.*pixelHeight: //p')
 [ "$WIDTH" = "1360" ] && [ "$HEIGHT" = "960" ] \
     || die "renderer produced ${WIDTH}x${HEIGHT}, not 1360x960."
+
+# Finder maps background-picture pixels to points, so the 1360x960
+# file would fill a 1360x960pt window. Marking it 144dpi tells Finder
+# the pixels are Retina density: it draws them into exactly 680x480pt,
+# sharp on Retina and correct on 1x. Without this the layout draws
+# double size with the arrow and footer out of frame (observed in the
+# Tart screenshot before this landed). stdlib python3 only, so the
+# step runs on any macOS and in Linux CI alike.
+/usr/bin/python3 - "$STAGE/dmg-background-72dpi.png" "$OUT.tmp" <<'EOF' \
+    || die "could not mark the backdrop 144dpi."
+import struct
+import sys
+import zlib
+src, dst = sys.argv[1], sys.argv[2]
+d = open(src, 'rb').read()
+assert d[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG'
+(length,) = struct.unpack('>I', d[8:12])
+assert d[12:16] == b'IHDR', 'first chunk is not IHDR'
+assert b'pHYs' not in d, 'snapshot already carries density'
+end = 8 + 12 + length
+ppm = struct.pack('>IIB', 5669, 5669, 1)  # 144dpi in pixels per metre
+head = b'pHYs' + ppm
+chunk = struct.pack('>I', 9) + head + struct.pack(
+    '>I', zlib.crc32(head) & 0xffffffff)
+open(dst, 'wb').write(d[:end] + chunk + d[end:])
+EOF
+/usr/bin/sips -g dpiWidth "$OUT.tmp" | grep -F '144' >/dev/null \
+    || die "rendered backdrop is not 144dpi wide."
+/usr/bin/sips -g dpiHeight "$OUT.tmp" | grep -F '144' >/dev/null \
+    || die "rendered backdrop is not 144dpi high."
 mv -f -- "$OUT.tmp" "$OUT"
 echo "wrote $OUT"

@@ -202,6 +202,8 @@ SNAPSHOT="$ROOT/packaging/macos/snapshot-webview.swift"
 [[ -f "$RENDER" && -x "$RENDER" ]] || die "the backdrop renderer is missing or not executable"
 bash -n "$RENDER" || die "the backdrop renderer has a syntax error"
 [[ -f "$SNAPSHOT" ]] || die "the WebKit snapshot helper is missing"
+match 'pHYs' "$(cat "$RENDER")" || die "the renderer does not mark Retina density"
+match '5669' "$(cat "$RENDER")" || die "the renderer misses the 144dpi density"
 match 'ECE7DA' "$(cat "$BG_SVG")" || die "the backdrop source misses the Bone token"
 match 'E3A13B' "$(cat "$BG_SVG")" || die "the backdrop source misses the Amber token"
 match 'space-grotesk.woff2' "$(cat "$BG_SVG")" || die "the backdrop source does not use the brand font"
@@ -219,6 +221,10 @@ match 'Usage: build-dmg.sh' "$HELP" \
 pass "--help is portable and precedes the macOS gate"
 
 if [ "$(uname -s)" = "Darwin" ]; then
+    sips -g dpiWidth "$BG_PNG" | grep -F '144' >/dev/null \
+        || die "the rendered backdrop is not marked 144dpi"
+    sips -g dpiHeight "$BG_PNG" | grep -F '144' >/dev/null \
+        || die "the rendered backdrop is not marked 144dpi"
     TMP="$(mktemp -d)"
     trap 'rm -rf "$TMP"' EXIT
     RC=0
