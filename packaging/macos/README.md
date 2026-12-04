@@ -466,8 +466,11 @@ the Finder mounts before it changes anything.
 
 A normal uninstall leaves the durable store, keys and credentials in
 place, as the product contract requires. Add `--delete-data` to remove
-them too; `--backup DIR` copies the support directory first. Add
-`--group ID` when the install used a short App Group override.
+them too: the support directory goes, plus every OS credential-store
+keychain item under Wyrd's service label (file credentials die with the
+directory; keychain items are deleted per account). `--backup DIR`
+copies the support directory first. Add `--group ID` when the install
+used a short App Group override.
 
 File Provider domains are left alone unless `--remove-domains` is given.
 That flag builds a separate signed helper

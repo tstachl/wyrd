@@ -67,6 +67,14 @@ match 'MOUNTS_LEFT' "$UNINSTALL_CODE" \
   || die "leftover mounts must be named in the final summary"
 pass "drive data, agents, processes and mounts are reported"
 
+match 'KEYCHAIN_SERVICE="wyrd-drive-credential"' "$UNINSTALL_CODE" \
+  || die "the keychain service label must match wyrd-credential-store OS_SERVICE"
+match 'delete-generic-password -s "$KEYCHAIN_SERVICE"' "$UNINSTALL_CODE" \
+  || die "keychain items must be deleted under --delete-data"
+match 'would remove keychain item' "$UNINSTALL_CODE" \
+  || die "a dry run must list the keychain items it would remove"
+pass "keychain items are deleted with the data flag"
+
 match '--remove-domains' "$UNINSTALL_CODE" \
   || die "domain removal must be opt-in"
 match 'REMOVE_DOMAINS=0' "$UNINSTALL_CODE" \
