@@ -14,6 +14,7 @@
   import { IpcTransportError } from "$lib/ipc/client.js";
   import {
     applySettings,
+    dismissInvitation,
     driveLock,
     driveCredentialReference,
     diagnosticsExport,
@@ -36,27 +37,25 @@
     onboardingVerify,
     pairingExport,
     pauseDrive,
-    policyEvict,
-    policyPin,
     policyStatus,
-    policyUnpin,
     provisionCreate,
     provisionDelete,
     provisionInvite,
     provisionJoin,
     provisionLeave,
-    provisionMemberRead,
-    provisionReissue,
     provisionReconfigure,
+    provisionReissue,
     provisionRemove,
     provisionRotate,
-    provisionSetOwner,
     provisionServiceDisable,
     provisionServiceEnable,
     provisionServiceStart,
+    provisionSetOwner,
+    recordInvitation,
     reconnect,
     resumeDrive,
     revealInFolder,
+    roster,
   } from "$lib/ipc/operations.js";
   import { observeAfterCreate } from "$lib/ipc/provision-advance.js";
   import { buildReconfigureArgs } from "$lib/ipc/provisioning-args.js";
@@ -71,7 +70,6 @@
     ProvisionInviteArgs,
     ProvisionJoinArgs,
     ProvisionLeaveArgs,
-    ProvisionMemberReadArgs,
     ProvisionReissueArgs,
     ProvisionRemoveArgs,
     ProvisionRotateArgs,
@@ -90,9 +88,11 @@
     KeyDefaults,
     OnboardingReport,
     ProvisionReport,
+    RecordedInvitation,
     SettingsWriteReport,
     SocketResolution,
     WireDiagnosticLevel,
+    WireRoster,
   } from "$lib/ipc/results.js";
   import type { SparseUpdateArgs } from "$lib/ipc/results.js";
   import {
@@ -121,6 +121,7 @@
   import type { NotificationView } from "$lib/state/notifications.svelte.js";
   import NotificationsSheet from "$lib/views/NotificationsSheet.svelte";
   import LifecycleView from "$lib/views/LifecycleView.svelte";
+  import DevicesView from "$lib/views/DevicesView.svelte";
   import OnboardingView from "$lib/views/OnboardingView.svelte";
   import ProvisioningView from "$lib/views/ProvisioningView.svelte";
   import RepairView from "$lib/views/RepairView.svelte";
@@ -261,6 +262,14 @@
     }
   }
 
+  async function refreshRoster(driveDir: string): Promise<WireRoster | null> {
+    const answer = await readOwner(driveDir, () => roster(driveDir));
+    if (answer !== null) {
+      presentation.storeRoster(driveDir, answer);
+    }
+    return answer;
+  }
+
   /** One local query: no taxonomy, no availability derivation — unknown states ride in the payload. */
   async function readLocal<T>(run: () => Promise<T>, store: (value: T) => void): Promise<void> {
     presentation.trackRequest();
@@ -319,7 +328,9 @@
     const registryStatus = presentation.lifecycleSnapshot?.data.status;
     const readable = registryStatus === "ready" || registryStatus === "nofile";
     const inWorkspace =
-      presentation.selectedView === "status" || presentation.selectedView === "settings";
+      presentation.selectedView === "status" ||
+      presentation.selectedView === "devices" ||
+      presentation.selectedView === "settings";
     if (
       readable &&
       inWorkspace &&
@@ -523,6 +534,78 @@
       view: notice.view,
     });
     toast[channel](title, { description: shortDetail });
+  }
+
+  /**
+   * One Devices-tab lifecycle operation: run the constrained CLI
+   * adapter, announce the terminal verdict to the notification
+   * center, then re-read the roster so the table follows the
+   * operation. Observed state decides the display; the report's
+   * outcome never does.
+   */
+  async function runDeviceProvision(
+    driveDir: string,
+    title: string,
+    call: () => Promise<ProvisionReport>,
+  ): Promise<ProvisionReport | null> {
+    const report = await runProvision(call, { title, driveDir, view: "devices" });
+    await refreshRoster(driveDir);
+    return report;
+  }
+
+  /**
+   * One ledger write through the owner: record or dismiss, then
+   * re-read the roster so the "Invited" chip follows. Terminal
+   * owner answers settle the taxonomy like any other owner read;
+   * a transport throw surfaces as a notice and rethrows for the
+   * row's inline detail.
+   */
+  async function runRecordInvitation(
+    driveDir: string,
+    device: string,
+    outPath: string,
+    label: string | null,
+  ): Promise<IpcResult<RecordedInvitation>> {
+    presentation.trackRequest();
+    try {
+      const result = await recordInvitation(driveDir, device, outPath, label);
+      presentation.settleRequest(driveDir, result);
+      if (!result.ok) return result;
+      presentation.markAvailable(driveDir);
+      await refreshRoster(driveDir);
+      return result;
+    } catch (error: unknown) {
+      presentation.finishRequest();
+      presentation.noteTransportFailure(
+        error instanceof IpcTransportError
+          ? "The shell backend did not answer (transport failure, not an owner answer)."
+          : `Unexpected roster failure: ${String(error)}`,
+      );
+      throw error;
+    }
+  }
+
+  async function runDismissInvitation(
+    driveDir: string,
+    device: string,
+  ): Promise<IpcResult<boolean>> {
+    presentation.trackRequest();
+    try {
+      const result = await dismissInvitation(driveDir, device);
+      presentation.settleRequest(driveDir, result);
+      if (!result.ok) return result;
+      presentation.markAvailable(driveDir);
+      await refreshRoster(driveDir);
+      return result;
+    } catch (error: unknown) {
+      presentation.finishRequest();
+      presentation.noteTransportFailure(
+        error instanceof IpcTransportError
+          ? "The shell backend did not answer (transport failure, not an owner answer)."
+          : `Unexpected roster failure: ${String(error)}`,
+      );
+      throw error;
+    }
   }
 
   /**
@@ -835,6 +918,10 @@
         return selectedDriveDir === null
           ? Promise.resolve()
           : refreshStatus(selectedDriveDir);
+      case "devices":
+        return selectedDriveDir === null
+          ? Promise.resolve()
+          : refreshRoster(selectedDriveDir).then(() => undefined);
       case "provision":
         // The add page owns its own form and re-reads the registry
         // after each operation; selecting it fetches nothing.
@@ -1050,29 +1137,6 @@
     await refreshSettings(driveDir);
     await refreshCurrent();
     return detail;
-  }
-
-  /**
-   * Flip one drive's login-start preference (the toggle beside
-   * Start/Reinstall): record enable or disable through the
-   * constrained CLI adapter, then re-read the registry and
-   * re-derive availability like `retryConnection` does — the fresh
-   * enablement probe decides the display, never the toggle action.
-   * Enabling never starts anything; disabling stops the service
-   * now but keeps the definition. A refused outcome surfaces on
-   * the screen; a transport throw surfaces as the recovery detail.
-   */
-  async function toggleEnablement(driveDir: string, enable: boolean): Promise<void> {
-    recovery = null;
-    unlockRefused = null;
-    const detail = await toggleEnablementReport(driveDir, enable);
-    if (detail !== null) {
-      recovery = { driveDir, detail };
-      return;
-    }
-    await refreshLifecycle();
-    await readOwner(driveDir, () => liveness(driveDir));
-    await refreshCurrent();
   }
 
   /**
@@ -1322,12 +1386,17 @@
     pending={busy}
     onRetry={() => void retryConnection(driveDir)}
     serviceState={selectedServiceState}
-    enablement={selectedEnablement}
     canReinstall={canReinstall}
     recoveryDetail={recovery !== null && recovery.driveDir === driveDir ? recovery.detail : null}
     onStart={() => void startService(driveDir)}
     onReinstall={(useStore) => void reinstallService(driveDir, useStore)}
-    onToggleEnablement={(enable: boolean) => void toggleEnablement(driveDir, enable)}
+    onUnlock={() => presentation.selectView("status")}
+    diagnosticsSnapshot={presentation.diagnosticsSnapshot}
+    finderIntegration={presentation.finderIntegration}
+    socketResolution={presentation.socketResolution}
+    onRefreshDiagnostics={() => refreshDiagnostics()}
+    onDiagnosticsSet={(level: WireDiagnosticLevel) => runDiagnosticsSet(level)}
+    onExport={() => runDiagnosticsExport()}
   />
 {/snippet}
 
@@ -1534,6 +1603,7 @@
           <div class="flex flex-wrap items-center gap-2.5">
             <Tabs.List>
               <Tabs.Trigger value="status">Status</Tabs.Trigger>
+              <Tabs.Trigger value="devices">Devices</Tabs.Trigger>
               <Tabs.Trigger value="settings">Settings</Tabs.Trigger>
             </Tabs.List>
             {#if selectedSession !== null && selectedSession.state === "unlocked"}
@@ -1558,10 +1628,12 @@
               detail={selectedSessionDetail}
               pending={busy}
               identityReady={canUnlock}
+              credentialReference={presentation.credentialReferenceFor(selectedDriveDir)}
               unlockError={unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir
                 ? unlockRefused.detail
                 : null}
               onUnlock={(passphrase, useStore) => unlockDrive(selectedDriveDir, passphrase, useStore)}
+              onRefreshCredentials={() => void refreshSettings(selectedDriveDir)}
             />
             {@render unavailableOverlay(selectedDriveDir)}
           {:else if selectedAvailability === "unavailable"}
@@ -1582,17 +1654,85 @@
             {/if}
             <StatusView
               snapshot={presentation.statusSnapshotFor(selectedDriveDir)}
+              roster={presentation.rosterSnapshotFor(selectedDriveDir)}
               availability={selectedAvailability}
               pending={busy}
               error={lastError}
               transportNotice={presentation.transportNotice}
               onRefresh={() => void refreshStatus(selectedDriveDir)}
-              onPolicyPin={(path: string) => policyPin(selectedDriveDir, path)}
-              onPolicyUnpin={(path: string) => policyUnpin(selectedDriveDir, path)}
-              onPolicyEvict={(path: string) => policyEvict(selectedDriveDir, path)}
+              onAddDevice={() => {
+                presentation.selectView("devices");
+                void refreshRoster(selectedDriveDir);
+              }}
               onPolicyStatus={(path: string) => policyStatus(selectedDriveDir, path)}
               onPause={() => pauseDrive(selectedDriveDir)}
               onResume={() => resumeDrive(selectedDriveDir)}
+            />
+            {#if unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir}
+              <Alert.Root variant="destructive" class="mt-4">
+                <p>{unlockRefused.detail}</p>
+              </Alert.Root>
+            {/if}
+          {/if}
+        </Tabs.Content>
+
+        <Tabs.Content value="devices">
+          {#if selectedSession !== null && selectedSession.state === "locked"}
+            <UnlockView
+              driveLabel={selectedDriveDir}
+              driveName={selectedDrive?.name ?? null}
+              detail={selectedSessionDetail}
+              pending={busy}
+              identityReady={canUnlock}
+              credentialReference={presentation.credentialReferenceFor(selectedDriveDir)}
+              unlockError={unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir
+                ? unlockRefused.detail
+                : null}
+              onUnlock={(passphrase, useStore) => unlockDrive(selectedDriveDir, passphrase, useStore)}
+              onRefreshCredentials={() => void refreshSettings(selectedDriveDir)}
+            />
+            {@render unavailableOverlay(selectedDriveDir)}
+          {:else if selectedAvailability === "unavailable"}
+            {@render unavailableOverlay(selectedDriveDir)}
+          {:else}
+            <!-- The roster is an owner answer: locked drives show the
+                 unlock card, managed-down drives keep the overlay with
+                 its Start/Reinstall recovery. -->
+            <DevicesView
+              driveDir={selectedDriveDir}
+              driveName={selectedDrive?.name ?? null}
+              snapshot={presentation.rosterSnapshotFor(selectedDriveDir)}
+              availability={selectedAvailability}
+              pending={busy}
+              error={lastError}
+              transportNotice={presentation.transportNotice}
+              credentialReference={presentation.credentialReferenceFor(selectedDriveDir)}
+              identityFile={onboardedIdentityFile}
+              passphraseFile={onboardedPassphraseFile}
+              onRefresh={() => void refreshRoster(selectedDriveDir)}
+              onInvite={(args: ProvisionInviteArgs) =>
+                runDeviceProvision(args.driveDir, "Invite device", () => provisionInvite(args))
+              }
+              onRecord={(device, outPath, label) =>
+                runRecordInvitation(selectedDriveDir, device, outPath, label)
+              }
+              onReissue={(args: ProvisionReissueArgs) =>
+                runDeviceProvision(args.driveDir, "Reissue invitation", () => provisionReissue(args))
+              }
+              onDismiss={(device) => runDismissInvitation(selectedDriveDir, device)}
+              onRemove={(args: ProvisionRemoveArgs) =>
+                runDeviceProvision(args.driveDir, "Remove device", () => provisionRemove(args))
+              }
+              onRotate={(args: ProvisionRotateArgs) =>
+                runDeviceProvision(args.driveDir, "Rotate epoch secret", () => provisionRotate(args))
+              }
+              onSetOwner={(args: ProvisionSetOwnerArgs) =>
+                runDeviceProvision(args.driveDir, "Hand over ownership", () => provisionSetOwner(args))
+              }
+              onPairingExport={(args: PairingExportArgs) =>
+                runDeviceProvision(args.driveDir, "Write pairing material", () => pairingExport(args))
+              }
+              onOpenSettings={() => presentation.selectView("settings")}
             />
             {#if unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir}
               <Alert.Root variant="destructive" class="mt-4">
@@ -1629,27 +1769,6 @@
               onDelete={(args: ProvisionDeleteArgs) =>
                 removalAndAdvance(args.driveDir, false, () => provisionDelete(args))
               }
-              onInvite={(args: ProvisionInviteArgs) =>
-                runProvision(() => provisionInvite(args), {
-                  title: "Invite device",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
-              onReissue={(args: ProvisionReissueArgs) =>
-                runProvision(() => provisionReissue(args), {
-                  title: "Reissue invitation",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
-              onPairingExport={(args: PairingExportArgs) =>
-                runProvision(() => pairingExport(args), {
-                  title: "Write pairing material",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
               onDriveExport={(args: DriveExportArgs) =>
                 runProvision(() => driveExport(args), {
                   title: "Export drive",
@@ -1657,28 +1776,6 @@
                   view: "settings",
                 })
               }
-              onRemove={(args: ProvisionRemoveArgs) =>
-                runProvision(() => provisionRemove(args), {
-                  title: "Remove device",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
-              onRotate={(args: ProvisionRotateArgs) =>
-                runProvision(() => provisionRotate(args), {
-                  title: "Rotate epoch secret",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
-              onSetOwner={(args: ProvisionSetOwnerArgs) =>
-                runProvision(() => provisionSetOwner(args), {
-                  title: "Hand over ownership",
-                  driveDir: args.driveDir,
-                  view: "settings",
-                })
-              }
-              onMemberRead={(args: ProvisionMemberReadArgs) => runProvision(() => provisionMemberRead(args))}
               onApply={(update: SparseUpdateArgs) =>
                 runSettingsWrite(selectedDriveDir, update)
               }
@@ -1689,12 +1786,6 @@
                 toggleEnablementFromSettings(selectedDriveDir, enable)
               }
               onRefreshDrives={allDrives}
-              diagnosticsSnapshot={presentation.diagnosticsSnapshot}
-              finderIntegration={presentation.finderIntegration}
-              socketResolution={presentation.socketResolution}
-              onRefreshDiagnostics={() => refreshDiagnostics()}
-              onDiagnosticsSet={(level: WireDiagnosticLevel) => runDiagnosticsSet(level)}
-              onExport={() => runDiagnosticsExport()}
             />
           {/if}
         </Tabs.Content>

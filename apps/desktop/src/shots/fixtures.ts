@@ -1,18 +1,17 @@
 // Hand-written fixture answers for the local UI preview
-// (`ShotsApp.svelte`). Same components as the app, mocked data
-// only: every payload here is invented for display, and nothing
-// in this file may be mistaken for an owner answer. Shapes mirror
+// (`ShotsApp.svelte`) and the mounted behavior tests. Same
+// components as the app, mocked data only: every payload here is
+// invented for display, and nothing in this file may be mistaken
+// for an owner answer. Shapes mirror
 // `src/lib/ipc/results.ts` exactly (no new semantics), with values
 // chosen to reach each state the behavior tests pin.
 //
-// The five Devices states land here as they land in the product:
-// locked and unavailable render today; reader, invited, and
-// unknown-roster have no component expression yet (the roster
-// projection is not wired into the UI) and arrive with the
-// Devices-tab work, not as invented previews.
+// The Devices roster states (owner, reader, invited, unknown)
+// render in the Devices tab with the invitation ledger joined in.
 
 import type {
   CredentialReference,
+  DriveSettingsState,
   DriveView,
   ProvisionReport,
   RegistryState,
@@ -20,6 +19,7 @@ import type {
   SessionState,
   WireFreshness,
   WireLiveness,
+  WireRoster,
   WireSyncStatus,
 } from "$lib/ipc/results.js";
 import type { StatusSnapshot } from "$lib/state/presentation.svelte.js";
@@ -75,7 +75,7 @@ export function observe(overrides: Partial<WireSyncStatus> = {}): WireSyncStatus
   };
 }
 
-export function liveness(): WireLiveness {
+export function liveness(overrides: Partial<WireLiveness> = {}): WireLiveness {
   return {
     health: {
       stream_alive: true,
@@ -91,25 +91,48 @@ export function liveness(): WireLiveness {
     report: null,
     passes: 4,
     paused: false,
+    ...overrides,
   };
 }
 
-export function freshness(state: WireFreshness["state"] = "FreshNonEmpty"): WireFreshness {
-  return { state, revision: 7, generation: 2 };
+export function freshness(
+  state: WireFreshness["state"] = "FreshNonEmpty",
+  revision = 7,
+  generation = 2,
+  publishedUnixSecs: number | null = null,
+): WireFreshness {
+  return {
+    state,
+    revision,
+    generation,
+    ...(publishedUnixSecs === null ? {} : { published_unix_secs: publishedUnixSecs }),
+  };
+}
+
+/** Five minutes before the fixture renders: data updated recently, read just now. */
+function recentlyUpdated(): number {
+  return Math.floor(Date.now() / 1000) - 300;
 }
 
 export function statusSnapshot(
   observeState: WireSyncStatus = observe(),
   freshnessState: WireFreshness["state"] = "FreshNonEmpty",
+  livenessState: WireLiveness = liveness(),
+  publishedUnixSecs: number | null = recentlyUpdated(),
 ): StatusSnapshot {
-  return { observe: observeState, liveness: liveness(), freshness: freshness(freshnessState) };
+  return {
+    observe: observeState,
+    liveness: livenessState,
+    freshness: freshness(freshnessState, 7, 2, publishedUnixSecs),
+  };
 }
 
-/** The status states the Tart preview used to screenshot. */
-export const statusFirstRun = statusSnapshot(
-  observe({ known_members: 1, peers: [], live_heads: [] }),
-  "FreshEmpty",
-);
+/** A brand-new drive: no peers, no heads, no tip, revision 0/0, never published. */
+export const statusFirstRun: StatusSnapshot = {
+  observe: observe({ known_members: 1, peers: [], live_heads: [], tip: null, held_epochs: [] }),
+  liveness: liveness(),
+  freshness: freshness("FreshEmpty", 0, 0, null),
+};
 
 export const statusDiverged = statusSnapshot(
   observe({
@@ -133,6 +156,18 @@ export const statusIncomplete = statusSnapshot(
   observe({ convergence: { converged: false, pending_heads: 1, unfetchable_heads: 0 } }),
 );
 
+/** Paused loop: the hero names the state, the Sync tile agrees. */
+export const statusPaused = statusSnapshot(
+  observe(),
+  "FreshNonEmpty",
+  liveness({ paused: true }),
+);
+
+/** Work waiting: queue items with a converged picture read Syncing. */
+export const statusSyncing = statusSnapshot(
+  observe({ queue: { outbox: 2, carries: 1, fetch: 0 } }),
+);
+
 export const lockedSession: SessionState = {
   state: "locked",
   detail: "no owner serves and no service definition exists",
@@ -152,6 +187,18 @@ export const storeCredentials: CredentialReference = {
   backend: "os-store",
   account: "wyrd-drive-alpha",
 };
+
+/** A loaded settings observation: one bound set, the rest default. */
+export function settingsConfigured(): DriveSettingsState {
+  return {
+    state: "configured",
+    retained_bytes_quota: 10_737_418_240,
+    max_admit_per_pass: null,
+    fetch_pass_budget_secs: null,
+    max_mutation_wait_secs: null,
+    open_timeout_secs: null,
+  };
+}
 
 export const demoDrive: DriveView = {
   name: "alpha",
@@ -178,5 +225,163 @@ export function demoReport(detail = "exit 0, drive still listed"): ProvisionRepo
     result: { result: "completed", detail },
     observed: demoRegistry,
     membership: { epoch: 1, known_members: 2 },
+  };
+}
+
+/** Roster builders for the Devices preview and behavior pins. Shapes
+ * mirror `src/lib/ipc/results.ts` exactly; values are invented. */
+export const ROSTER_SELF = "a".repeat(64);
+export const ROSTER_OTHER = "b".repeat(64);
+
+export function rosterOwner(): WireRoster {
+  return {
+    observed_at: 1700000000,
+    status: "Known",
+    viewer: {
+      device_id: ROSTER_SELF,
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries: [
+      {
+        device_id: ROSTER_SELF,
+        role: "Owner",
+        invited_from_here: false,
+        invited_at: null,
+        label: "Field laptop",
+      },
+      {
+        device_id: ROSTER_OTHER,
+        role: "Member",
+        invited_from_here: false,
+        invited_at: null,
+        label: null,
+      },
+    ],
+  };
+}
+
+export function rosterReader(): WireRoster {
+  const roster = rosterOwner();
+  return {
+    ...roster,
+    viewer: {
+      device_id: ROSTER_SELF,
+      can_invite: false,
+      can_remove: false,
+      can_transfer: false,
+      can_delete: false,
+    },
+    entries: [
+      {
+        device_id: ROSTER_SELF,
+        role: "Reader",
+        invited_from_here: false,
+        invited_at: null,
+        label: null,
+      },
+      {
+        device_id: ROSTER_OTHER,
+        role: "Owner",
+        invited_from_here: false,
+        invited_at: null,
+        label: "Owner device",
+      },
+    ],
+  };
+}
+
+export function rosterInvited(): WireRoster {
+  const roster = rosterOwner();
+  return {
+    ...roster,
+    entries: [
+      {
+        device_id: ROSTER_SELF,
+        role: "Owner",
+        invited_from_here: false,
+        invited_at: null,
+        label: "Field laptop",
+      },
+      {
+        device_id: ROSTER_OTHER,
+        role: "Member",
+        invited_from_here: true,
+        invited_at: 1700000001,
+        label: null,
+      },
+    ],
+  };
+}
+
+export function rosterUnknown(): WireRoster {
+  return {
+    observed_at: 1700000000,
+    status: "Unknown",
+    viewer: {
+      device_id: ROSTER_SELF,
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries: [],
+  };
+}
+
+/** Twelve rows: owners, members, one reader row, and hostile
+ * labels — an ID-lookalike, bidi controls, and a 200-character
+ * name. Labels render verbatim; confirms still lead with the ID. */
+export function rosterLarge(): WireRoster {
+  const hex = (char: string) => char.repeat(64);
+  const entries: WireRoster["entries"] = [
+    { device_id: ROSTER_SELF, role: "Owner", invited_from_here: false, invited_at: null, label: "Field laptop" },
+    { device_id: ROSTER_OTHER, role: "Member", invited_from_here: true, invited_at: 1700000001, label: null },
+  ];
+  const extra: Array<[string, WireRoster["entries"][number]["role"], string | null]> = [
+    ["c", "Member", null],
+    ["d", "Member", "Relay box"],
+    ["e", "Reader", null],
+    ["f", "Member", "bbbbbbbb"],
+    ["1", "Member", "\u202Ereversed\u202C label"],
+    ["2", "Member", "x".repeat(200)],
+    ["3", "Member", null],
+    ["4", "Member", "Spare tablet"],
+    ["5", "Reader", "Old phone"],
+    ["6", "Member", null],
+  ];
+  for (const [char, role, label] of extra) {
+    entries.push({ device_id: hex(char), role, invited_from_here: false, invited_at: null, label });
+  }
+  return {
+    observed_at: 1700000000,
+    status: "Known",
+    viewer: {
+      device_id: ROSTER_SELF,
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries,
+  };
+}
+
+/** Known rows with unknown capabilities: the viewer answers with
+ * no permissions (mixed-version skew), so no action arms even
+ * though the membership is fully observed. */
+export function rosterNoCaps(): WireRoster {
+  const roster = rosterOwner();
+  return {
+    ...roster,
+    viewer: {
+      device_id: "9".repeat(64),
+      can_invite: false,
+      can_remove: false,
+      can_transfer: false,
+      can_delete: false,
+    },
   };
 }

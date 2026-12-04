@@ -233,93 +233,86 @@ them never suppresses a default-visible error. -->
       </p>
     {/if}
 
-  </Card.Content>
-</Card.Root>
-
-<Card.Root class="mt-4">
-  <Card.Header>
-    <Card.Title class="text-sm">File Provider socket resolution</Card.Title>
-    <Card.Description>
-      Structured facts the extension recorded when it last resolved its owner socket: the effective
-      App Group, its container, the socket path and the domain's registry drive id. These are
-      deployment facts. No identity, passphrase, ciphertext or file content is included.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content>
-    {#if socketResolution === null}
-      <p class="text-sm text-muted-foreground">No resolution observed yet — refresh to read it.</p>
-    {:else if socketResolution.state === "absent"}
-      <p class="text-xs leading-relaxed text-muted-foreground">
-        No structured resolution recorded. Enable detailed diagnostics, then let Finder open a drive
-        to record one.
+    <section aria-label="Export a local bundle">
+      <h3 class="text-sm font-medium">Export a local bundle</h3>
+      <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Collect the current local diagnostic records into one temporary file. Wyrd does not send it
+        anywhere. Sharing the file is a separate action you take yourself.
       </p>
-    {:else}
-      {#if socketResolution.state === "unresolvable"}
-        <Alert.Root variant="destructive">
-          <p class="font-medium">Socket resolution failed: {socketResolution.failure_class}</p>
-          <p class="text-xs leading-relaxed">Finder cannot reach this drive's owner socket.</p>
-        </Alert.Root>
-      {:else}
-        <p class="text-xs leading-relaxed">The socket resolved and the probe connected.</p>
+      {#if exported !== null}
+        {#if exported.state === "written"}
+          <Alert.Root class="mt-2">
+            <p>Temporary bundle written with {exported.records} records.</p>
+            <p class="break-all font-mono text-xs">{exported.path}</p>
+          </Alert.Root>
+        {:else}
+          <Alert.Root variant="destructive" class="mt-2">
+            <p>{exported.reason}</p>
+          </Alert.Root>
+        {/if}
       {/if}
-      <dl class="text-xs">
-        <div class="flex gap-2">
-          <dt class="w-28 shrink-0 text-muted-foreground">App Group</dt>
-          <dd class="break-all font-mono">{socketResolution.group}</dd>
-        </div>
-        {#if socketResolution.container}
-          <div class="flex gap-2">
-            <dt class="w-28 shrink-0 text-muted-foreground">Container</dt>
-            <dd class="break-all font-mono">{socketResolution.container}</dd>
-          </div>
-        {/if}
-        {#if socketResolution.socket_path}
-          <div class="flex gap-2">
-            <dt class="w-28 shrink-0 text-muted-foreground">
-              {socketResolution.state === "resolved" ? "Socket" : "Expected socket"}
-            </dt>
-            <dd class="break-all font-mono">{socketResolution.socket_path}</dd>
-          </div>
-        {/if}
-        <div class="flex gap-2">
-          <dt class="w-28 shrink-0 text-muted-foreground">Drive id</dt>
-          <dd class="break-all font-mono">{socketResolution.drive_id}</dd>
-        </div>
-      </dl>
-    {/if}
-  </Card.Content>
-</Card.Root>
+      <div class="mt-2">
+        <Button variant="outline" size="sm" disabled={exporting} onclick={() => void exportBundle()}>
+          {#if exporting}
+            <Spinner data-icon="inline-start" />
+            Collecting…
+          {:else}
+            Export bundle
+          {/if}
+        </Button>
+      </div>
+    </section>
 
-<Card.Root class="mt-4">
-  <Card.Header>
-    <Card.Title class="text-sm">Export a local bundle</Card.Title>
-    <Card.Description>
-      Collect the current local diagnostic records into one temporary file. Wyrd does not send it
-      anywhere. Sharing the file is a separate action you take yourself.
-    </Card.Description>
-  </Card.Header>
-  <Card.Content>
-    {#if exported !== null}
-      {#if exported.state === "written"}
-        <Alert.Root>
-          <p>Temporary bundle written with {exported.records} records.</p>
-          <p class="break-all font-mono text-xs">{exported.path}</p>
-        </Alert.Root>
-      {:else}
-        <Alert.Root variant="destructive">
-          <p>{exported.reason}</p>
-        </Alert.Root>
-      {/if}
-    {/if}
+    <section aria-label="File Provider socket resolution" class="mt-2">
+      <h3 class="text-sm font-medium">File Provider socket resolution</h3>
+      <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+        Structured facts the extension recorded when it last resolved its owner socket: the effective
+        App Group, its container, the socket path and the domain's registry drive id. These are
+        deployment facts. No identity, passphrase, ciphertext or file content is included.
+      </p>
+      <div class="mt-2">
+        {#if socketResolution === null}
+          <p class="text-sm text-muted-foreground">No resolution observed yet — refresh to read it.</p>
+        {:else if socketResolution.state === "absent"}
+          <p class="text-xs leading-relaxed text-muted-foreground">
+            No structured resolution recorded. Enable detailed diagnostics, then let Finder open a drive
+            to record one.
+          </p>
+        {:else}
+          {#if socketResolution.state === "unresolvable"}
+            <Alert.Root variant="destructive">
+              <p class="font-medium">Socket resolution failed: {socketResolution.failure_class}</p>
+              <p class="text-xs leading-relaxed">Finder cannot reach this drive's owner socket.</p>
+            </Alert.Root>
+          {:else}
+            <p class="text-xs leading-relaxed">The socket resolved and the probe connected.</p>
+          {/if}
+          <dl class="text-xs">
+            <div class="flex gap-2">
+              <dt class="w-28 shrink-0 text-muted-foreground">App Group</dt>
+              <dd class="break-all font-mono">{socketResolution.group}</dd>
+            </div>
+            {#if socketResolution.container}
+              <div class="flex gap-2">
+                <dt class="w-28 shrink-0 text-muted-foreground">Container</dt>
+                <dd class="break-all font-mono">{socketResolution.container}</dd>
+              </div>
+            {/if}
+            {#if socketResolution.socket_path}
+              <div class="flex gap-2">
+                <dt class="w-28 shrink-0 text-muted-foreground">
+                  {socketResolution.state === "resolved" ? "Socket" : "Expected socket"}
+                </dt>
+                <dd class="break-all font-mono">{socketResolution.socket_path}</dd>
+              </div>
+            {/if}
+            <div class="flex gap-2">
+              <dt class="w-28 shrink-0 text-muted-foreground">Drive id</dt>
+              <dd class="break-all font-mono">{socketResolution.drive_id}</dd>
+            </div>
+          </dl>
+        {/if}
+      </div>
+    </section>
   </Card.Content>
-  <Card.Footer class="justify-end">
-    <Button variant="outline" size="sm" disabled={exporting} onclick={() => void exportBundle()}>
-      {#if exporting}
-        <Spinner data-icon="inline-start" />
-        Collecting…
-      {:else}
-        Export bundle
-      {/if}
-    </Button>
-  </Card.Footer>
 </Card.Root>

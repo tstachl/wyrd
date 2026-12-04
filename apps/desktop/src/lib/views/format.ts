@@ -8,10 +8,12 @@
 // as unknown — never as a negative, never as a default.
 
 import type { WireFreshnessState, WireHeadSummary, WireRetention } from "$lib/ipc/results.js";
+import type { WireRoster, WireRosterEntry } from "$lib/ipc/results.js";
 import type { DriveAvailability, SessionState } from "$lib/ipc/results.js";
 import type { ProvisionReport } from "$lib/ipc/results.js";
 import type { CredentialReference } from "$lib/ipc/results.js";
 import type { CredentialMode } from "$lib/ipc/provisioning-args.js";
+import { isPairingHex } from "$lib/ipc/provisioning-args.js";
 
 /**
  * Relative age of the shell's own observation stamp. It uses the local
@@ -47,23 +49,23 @@ export function formatPublicationAge(publishedUnixSecs: number | undefined, nowM
     return "not yet updated on this device";
   }
   const seconds = Math.max(0, Math.floor((nowMs - publishedUnixSecs * 1000) / 1000));
-  if (seconds < 5) return "Updated just now";
-  if (seconds < 60) return `Updated ${seconds} seconds ago`;
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds} seconds ago`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `Updated ${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `Updated ${hours} hour${hours === 1 ? "" : "s"} ago`;
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
   const days = Math.floor(hours / 24);
-  return `Updated ${days} day${days === 1 ? "" : "s"} ago`;
+  return `${days} day${days === 1 ? "" : "s"} ago`;
 }
 
-/** A byte count in the units the settings use (1024-based). Never "disk". */
+/** A byte count in the units the settings use (1024-based GiB). Never "disk". */
 export function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "unknown";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${Number((bytes / 1024 ** 3).toFixed(2))} GB`;
+  return `${Number((bytes / 1024 ** 3).toFixed(2))} GiB`;
 }
 
 /**
@@ -338,6 +340,16 @@ export interface SettingBound {
   min: number;
   /** Largest acceptable whole number of raw units. */
   max: number;
+  /**
+   * Slim-Settings grouping: the storage bound renders on its own
+   * row; the other four collapse under "More limits" under their
+   * Sync or Responsiveness heading.
+   */
+  group: "storage" | "sync" | "responsiveness";
+  /** One consequence-focused line for the slim row; the description stays behind the ⓘ hint. */
+  summary: string;
+  /** Short name used in the collapsed "More limits" subtitle. */
+  short: string;
 }
 
 /** Bytes in one storage unit as entered in the form (1024³, binary GB). */
@@ -357,11 +369,11 @@ const BYTES_PER_STORAGE_UNIT = 1024 * 1024 * 1024;
  * cannot imply a different guarantee.
  */
 export const SETTING_BOUNDS: SettingBound[] = [
-  { key: "retained_bytes_quota", label: "Storage limit", description: "The most drive data Wyrd will keep on this device. When that limit is reached, Wyrd refuses new data before writing anything. This is not a limit on your disk's free space.", unit: "bytes", inputUnit: "GB", inputScale: BYTES_PER_STORAGE_UNIT, min: 0, max: Number.MAX_SAFE_INTEGER },
-  { key: "max_admit_per_pass", label: "Sync work limit", description: "How many items of sync work Wyrd starts in each sync pass. Anything beyond this waits for the next pass; nothing is dropped.", unit: "items", inputUnit: "items", inputScale: 1, min: 1, max: 1000000 },
-  { key: "fetch_pass_budget_secs", label: "Download time per sync pass", description: "How long Wyrd spends downloading in one sync pass. When that time runs out, unfinished downloads wait for the next pass.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400 },
-  { key: "max_mutation_wait_secs", label: "File change wait limit", description: "How long a change you make can wait for the content it needs from other devices. If that content does not arrive in time, the change fails and you can retry it; nothing is saved.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400 },
-  { key: "open_timeout_secs", label: "File open wait limit", description: "How long Wyrd waits for a file's content to become available on this device when you open or read it. If it takes longer, the open or read fails and you can try again while the download continues.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400 },
+  { key: "retained_bytes_quota", label: "Storage limit", description: "The most drive data Wyrd will keep on this device. When that limit is reached, Wyrd refuses new data before writing anything. This is not a limit on your disk's free space.", unit: "bytes", inputUnit: "GiB", inputScale: BYTES_PER_STORAGE_UNIT, min: 0, max: Number.MAX_SAFE_INTEGER, group: "storage", summary: "Most data kept on this device. New data is refused beyond it.", short: "Storage" },
+  { key: "max_admit_per_pass", label: "Sync work limit", description: "How many items of sync work Wyrd starts in each sync pass. Anything beyond this waits for the next pass; nothing is dropped.", unit: "items", inputUnit: "items", inputScale: 1, min: 1, max: 1000000, group: "sync", summary: "Sync work started in each pass. Anything beyond this waits for the next pass.", short: "Sync work" },
+  { key: "fetch_pass_budget_secs", label: "Download time per sync pass", description: "How long Wyrd spends downloading in one sync pass. When that time runs out, unfinished downloads wait for the next pass.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400, group: "sync", summary: "Time spent downloading in one pass. Unfinished downloads wait for the next pass.", short: "Download time" },
+  { key: "max_mutation_wait_secs", label: "File change wait limit", description: "How long a change you make can wait for the content it needs from other devices. If that content does not arrive in time, the change fails and you can retry it; nothing is saved.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400, group: "responsiveness", summary: "How long a change you make waits for content it needs before it fails.", short: "File change wait" },
+  { key: "open_timeout_secs", label: "File open wait limit", description: "How long Wyrd waits for a file's content to become available on this device when you open or read it. If it takes longer, the open or read fails and you can try again while the download continues.", unit: "seconds", inputUnit: "seconds", inputScale: 1, min: 1, max: 86400, group: "responsiveness", summary: "How long opening a file waits for its content before it fails.", short: "File open wait" },
 ];
 
 /** The parsed result of one input: a raw value for the sparse update, or a key-named error. */
@@ -386,7 +398,7 @@ export function formatBoundValue(bound: SettingBound, raw: number | null | undef
 /**
  * Parse one input's text into the raw value the settings file takes.
  * Storage accepts a decimal number of GB; the other bounds take a
- * whole number of their unit. Every failure names the key, and the
+ * whole number of their unit. Every failure names the field, and the
  * raw value is always a safe integer so the sparse update is exact.
  */
 export function parseBoundInput(key: string, text: string): ParsedBound {
@@ -396,17 +408,17 @@ export function parseBoundInput(key: string, text: string): ParsedBound {
   const pattern = bound.inputScale === 1 ? /^[0-9]+$/ : /^[0-9]+(?:\.[0-9]+)?$/;
   const wholeWord = bound.inputScale === 1 ? "whole number" : "number";
   if (!pattern.test(trimmed)) {
-    return { ok: false, error: `${key}: enter a ${wholeWord} of ${bound.inputUnit}` };
+    return { ok: false, error: `${bound.label}: enter a ${wholeWord} of ${bound.inputUnit}` };
   }
   const raw = Number(trimmed) * bound.inputScale;
   if (!Number.isSafeInteger(raw) || raw < bound.min || raw > bound.max) {
-    return { ok: false, error: `${key}: enter a ${wholeWord} of ${bound.inputUnit} within the allowed range` };
+    return { ok: false, error: `${bound.label}: enter a ${wholeWord} of ${bound.inputUnit} within the allowed range` };
   }
   return { ok: true, raw };
 }
 
 /**
- * Validate one bound's input text, naming the key on refusal. Kept
+ * Validate one bound's input text, naming the field on refusal. Kept
  * as the error-only face of `parseBoundInput` for callers that only
  * need a message. Empty text is not an error here — the editor
  * treats it as "no change", never as zero.
@@ -705,7 +717,7 @@ export function membershipSummary(report: ProvisionReport): string {
   const membership = report.membership;
   if (membership === null) return "Membership: unknown (the owner did not answer).";
   const epoch = membership.epoch === null ? "no tip yet" : `epoch ${membership.epoch}`;
-  return `Membership: ${membership.known_members} member(s), ${epoch}.`;
+  return `Membership: ${plural(membership.known_members, "member", "members")}, ${epoch}.`;
 }
 
 /**
@@ -777,16 +789,12 @@ export function divergenceVerdict(input: DivergenceInput): DivergenceVerdict {
 }
 
 /**
- * Divergence items for the attention area. Only an observed
- * divergence qualifies — incompleteness is shown inline on the card,
- * not as a problem, and a complete single-head picture adds nothing.
+ * Divergence adds no attention banner: the hero names the Diverged
+ * headline with the next step, and the card carries the branch
+ * detail. A third repetition would stack the same sentence three
+ * times down the page.
  */
-export function divergenceAttention(input: DivergenceInput): string[] {
-  if (divergenceVerdict(input).kind === "diverged") {
-    return [
-      "This drive has diverged: more than one eligible head. Each branch below names its author.",
-    ];
-  }
+export function divergenceAttention(_input: DivergenceInput): string[] {
   return [];
 }
 
@@ -900,4 +908,294 @@ export function standingNotices(input: DivergenceInput): StandingNotice[] {
         ];
     }
     return [];
+}
+
+/**
+ * The hero headline for the redesigned Status screen: one
+ * per-state headline plus a plain body, never a whole-drive green
+ * verdict. Priority is first-run, divergence, pause, stale data,
+ * then any other observed problem; a drive with none of those
+ * reads "Up to date". The first-run body is the mock's sharing
+ * invitation, and only it offers the Add-device route.
+ */
+export interface StatusHero {
+    headline: string;
+    body: string;
+    tone: "ok" | "attention" | "busy" | "paused";
+    showAddDevice: boolean;
+    /** Paused owns the primary action: resume lives in the hero, as Add-device does in first-run. */
+    showResumeSync: boolean;
+}
+
+export interface StatusHeroInput {
+    firstRun: boolean;
+    diverged: boolean;
+    incomplete: boolean;
+    paused: boolean;
+    staleDetail: string | null;
+    waiting: number;
+    attentionCount: number;
+}
+
+export function statusHero(input: StatusHeroInput): StatusHero {
+    if (input.firstRun) {
+        return {
+            headline: "Ready to share",
+            body: "Only this device is a member, so there is nothing to sync yet. Add a device to start sharing this drive.",
+            tone: "ok",
+            showAddDevice: true,
+            showResumeSync: false,
+        };
+    }
+    if (input.diverged) {
+        return {
+            headline: "Diverged",
+            body: "Decide with the person using that device — drives do not merge themselves.",
+            tone: "attention",
+            showAddDevice: false,
+            showResumeSync: false,
+        };
+    }
+    if (input.incomplete) {
+        return {
+            headline: "Catching up",
+            body: "Some updates have not arrived yet.",
+            tone: "busy",
+            showAddDevice: false,
+            showResumeSync: false,
+        };
+    }
+    if (input.paused) {
+        return {
+            headline: "Paused",
+            body: "Nothing moves until you resume it.",
+            tone: "paused",
+            showAddDevice: false,
+            showResumeSync: true,
+        };
+    }
+    if (input.staleDetail !== null) {
+        return {
+            headline: "Stale copy",
+            body: `The served data is stale: ${input.staleDetail}.`,
+            tone: "attention",
+            showAddDevice: false,
+            showResumeSync: false,
+        };
+    }
+    if (input.attentionCount > 0) {
+        return {
+            headline: "Needs attention",
+            body: "The drive reported something that needs attention — see below.",
+            tone: "attention",
+            showAddDevice: false,
+            showResumeSync: false,
+        };
+    }
+    if (input.waiting > 0) {
+        return {
+            headline: "Syncing",
+            body: `${input.waiting} item${input.waiting === 1 ? "" : "s"} waiting to move.`,
+            tone: "busy",
+            showAddDevice: false,
+            showResumeSync: false,
+        };
+    }
+    return {
+        headline: "Up to date",
+        body: "The drive is running and nothing needs attention.",
+        tone: "ok",
+        showAddDevice: false,
+        showResumeSync: false,
+    };
+}
+
+/** One Status tile: a small label, a headline fact, and its subline. */
+export interface StatusTile {
+    label: string;
+    headline: string;
+    subline: string;
+}
+
+/** Membership as a tile: the count plus who else is here, if anyone. */
+export function devicesTile(knownMembers: number, peers: number): StatusTile {
+    if (knownMembers <= 1 && peers === 0) {
+        return { label: "Devices", headline: "1", subline: "This device only" };
+    }
+    if (peers > 0) {
+        return {
+            label: "Devices",
+            headline: `${knownMembers}`,
+            subline: `${peers} other device${peers === 1 ? "" : "s"} connected`,
+        };
+    }
+    const others = knownMembers - 1;
+    return {
+        label: "Devices",
+        headline: `${knownMembers}`,
+        subline: `${others} other device${others === 1 ? "" : "s"}, none connected`,
+    };
+}
+
+/** Relay connectivity as a tile: how many of the configured relays answered. */
+export function connectionTile(connectedRelays: number, totalRelays: number): StatusTile {
+    if (totalRelays === 0) {
+        return { label: "Connection", headline: "No relays", subline: "Nothing connected at the last pass" };
+    }
+    return {
+        label: "Connection",
+        headline: `${connectedRelays} of ${totalRelays}`,
+        subline: totalRelays === 1 ? "relay connected" : "relays connected",
+    };
+}
+
+export interface SyncTileInput {
+    paused: boolean;
+    stale: boolean;
+    diverged: boolean;
+    waiting: number;
+    converged: boolean;
+}
+
+/** Sync progress as a tile: pause, staleness, diverged branches,
+ * waiting work, or convergence — never a drive verdict. */
+export function syncTile(input: SyncTileInput): StatusTile {
+    if (input.paused) {
+        return { label: "Sync", headline: "Paused", subline: "Resumes when you resume sync" };
+    }
+    if (input.stale) {
+        return { label: "Sync", headline: "Stale", subline: "Showing the last good copy" };
+    }
+    if (input.diverged) {
+        return { label: "Sync", headline: "Branches differ", subline: "Needs a decision" };
+    }
+    if (input.waiting > 0) {
+        return {
+            label: "Sync",
+            headline: "Syncing",
+            subline: `${input.waiting} item${input.waiting === 1 ? "" : "s"} waiting`,
+        };
+    }
+    if (!input.converged) {
+        return { label: "Sync", headline: "Catching up", subline: "Some updates pending" };
+    }
+    return { label: "Sync", headline: "Up to date", subline: "Nothing waiting" };
+}
+
+/**
+ * Display name for one roster row: the self-chosen label where the
+ * pairing material carried one, else a short-id fallback ("Device
+ * 1a2b3c4d"). The label is display-only text — never a key, never
+ * a path, never authorization — and a missing label means nothing
+ * about whether the device joined. Bidi controls (overrides,
+ * embeds and isolates) are stripped: a label renders left-to-right
+ * and cannot reorder the row around it.
+ */
+export function deviceDisplayName(entry: WireRosterEntry): string {
+  if (entry.label !== null && entry.label.trim() !== "") return neutralizeBidi(entry.label);
+  return `Device ${entry.device_id.slice(0, 8)}`;
+}
+
+/** Strip Unicode bidi controls so display-only text cannot reorder its row. */
+export function neutralizeBidi(text: string): string {
+  // Overrides, embeds and their pop (U+202A–U+202E) plus the isolate
+  // controls (U+2066–U+2069). Directional marks (U+200E/U+200F) stay:
+  // legitimate text uses them and they cannot reorder content.
+  return text.replace(/[\u202A-\u202E\u2066-\u2069]/g, "");
+}
+
+/** A counted noun that stays grammatical at one and zero: "1 carry", "0 carries". */
+export function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Role in the roster's own words: exactly the log's sets at the tip. */
+export function deviceRoleLabel(entry: WireRosterEntry): string {
+  switch (entry.role) {
+    case "Owner":
+      return "Owner";
+    case "Member":
+      return "Member";
+    case "Reader":
+      return "Reader";
+  }
+}
+
+/**
+ * Invited line for a ledger-joined row. The chip beside it already
+ * reads "Invited", so this line never repeats the word — it names
+ * the source and the ledger date instead. The ledger cannot know a
+ * device has not joined, only that this app invited it and nobody
+ * dismissed the entry — so the chip reads "Invited", never
+ * "Pending" or "Waiting to join".
+ */
+export function invitedLine(invitedAt: number | null): string {
+  if (invitedAt === null || !Number.isFinite(invitedAt) || invitedAt <= 0) {
+    return "Invited from here";
+  }
+  const date = new Date(invitedAt * 1000);
+  const month = date.toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+  const day = date.getUTCDate();
+  return `Invited from here · ${month} ${day}`;
+}
+
+/**
+ * Pasted pairing material, split into the invite form's fields. The
+ * material is two public 64-hex lines (device id, then encryption
+ * key) with the self-chosen label beside them out-of-band — pasting
+ * the whole block fills all three fields instead of requiring
+ * typing. First two hex lines win; the first other non-empty line
+ * (at most 64 characters) is the label.
+ */
+export interface ParsedPairing {
+  device: string | null;
+  encryptionKey: string | null;
+  label: string | null;
+}
+
+export function parsePairingMaterial(text: string): ParsedPairing {
+  const parsed: ParsedPairing = { device: null, encryptionKey: null, label: null };
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (line === "") continue;
+    if (isPairingHex(line)) {
+      if (parsed.device === null) parsed.device = line;
+      else if (parsed.encryptionKey === null) parsed.encryptionKey = line;
+      continue;
+    }
+    if (parsed.label === null && line.length <= 64) parsed.label = line;
+  }
+  return parsed;
+}
+
+/**
+ * Integrity flag for a roster label, or null where the label is
+ * fine. Two cases: the label duplicates another row's label, or it
+ * looks like a device id (8+ hex characters) and could be mistaken
+ * for one. Display-only text can impersonate — the ID below the
+ * label stays the authority, and the confirms lead with it.
+ */
+export function labelFlag(entry: WireRosterEntry, entries: WireRosterEntry[]): string | null {
+  const label = entry.label?.trim() ?? "";
+  if (label === "") return null;
+  if (entries.some((other) => other !== entry && other.label?.trim() === label)) {
+    return "Same label as another row — use the ID below.";
+  }
+  if (/^[0-9a-fA-F]{8,}$/.test(label)) {
+    return "Label looks like a device id — the ID below is the real one.";
+  }
+  return null;
+}
+
+/**
+ * Author display for one divergence branch: the roster's
+ * self-chosen label where this device knows one, else the short-id
+ * fallback. Display-only, like every other device name.
+ */
+export function rosterLabelFor(author: string, roster: WireRoster | null): string {
+  if (roster !== null) {
+    const entry = roster.entries.find((candidate) => candidate.device_id === author);
+    if (entry !== undefined) return deviceDisplayName(entry);
+  }
+  return `Device ${author.slice(0, 8)}`;
 }

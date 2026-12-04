@@ -16,6 +16,7 @@ import {
   diagnosticsLevel,
   diagnosticsSet,
   diagnosticsSocketResolution,
+  dismissInvitation,
   driveExport,
   finderIntegration,
   provisionDelete,
@@ -46,8 +47,10 @@ import {
   provisionRotate,
   provisionSetOwner,
   reconnect,
+  recordInvitation,
   resumeDrive,
   revealInFolder,
+  roster,
   submit,
 } from "./operations.js";
 import { IpcTransportError } from "./client.js";
@@ -763,6 +766,57 @@ test("finderIntegration is a local query with no drive identity", async () => {
   });
   expect(await finderIntegration()).toBe("unprovisioned");
   expect(seen).toEqual([{ cmd: "finder_integration", args: {} }]);
+});
+
+test("roster sends the drive and returns the projection verbatim", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  const payload = {
+    observed_at: 1700000000,
+    status: "Known" as const,
+    viewer: {
+      device_id: "a".repeat(64),
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries: [],
+  };
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    return payload;
+  });
+  expect(await roster("/drives/alpha")).toEqual({ ok: true, value: payload });
+  expect(seen).toEqual([{ cmd: "roster", args: { driveDir: "/drives/alpha" } }]);
+});
+
+test("record and dismiss send the ledger device plus out path and label", async () => {
+  const seen: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    seen.push({ cmd, args });
+    if (cmd === "record_invitation") return ["b".repeat(64), 1700000001];
+    return true;
+  });
+  expect(await recordInvitation("/drives/alpha", "b".repeat(64), "/tmp/invite.sealed", "field")).toEqual({
+    ok: true,
+    value: ["b".repeat(64), 1700000001],
+  });
+  expect(await dismissInvitation("/drives/alpha", "b".repeat(64))).toEqual({
+    ok: true,
+    value: true,
+  });
+  expect(seen).toEqual([
+    {
+      cmd: "record_invitation",
+      args: {
+        driveDir: "/drives/alpha",
+        device: "b".repeat(64),
+        outPath: "/tmp/invite.sealed",
+        label: "field",
+      },
+    },
+    { cmd: "dismiss_invitation", args: { driveDir: "/drives/alpha", device: "b".repeat(64) } },
+  ]);
 });
 
 test("driveUnlock sends the passphrase in args, driveLock names the drive", async () => {

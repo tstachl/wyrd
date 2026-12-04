@@ -1,9 +1,15 @@
-<!-- Status in three layers: a plain summary sentence to glance at,
-  cards that answer the user's questions, and a technical disclosure
-  to diagnose. Reachability, relay connectivity, membership, freshness
-  and convergence stay separate facts — never one green verdict. Every
-  value is the last terminal answer plus the shell's observation stamp;
-  the stamp is never presented as a synchronization time. -->
+<!-- Status in hero plus tiles plus cards: the hero names one
+  per-state headline ("Ready to share", "Paused", "Diverged",
+  "Stale copy", "Needs attention", "Up to date") with the
+  publication age and Refresh beside it; the three tiles state
+  membership, relay connectivity and sync progress as separate
+  facts — never variations of a single verdict. Below them the
+  attention area, the divergence, drive-activity, drive-data and
+  device-storage cards answer the user's questions, and the
+  technical disclosure diagnoses. Every value is the last terminal
+  answer plus the shell's observation stamp; the stamp is never
+  presented as a synchronization time. The hero and tiles stack
+  vertically on narrow windows instead of clipping. -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -17,29 +23,37 @@
   import { Spinner } from "$lib/components/ui/spinner/index.js";
   import { cn } from "$lib/utils.js";
   import DetailRow from "$lib/components/detail-row.svelte";
-  import PageHeader from "$lib/components/page-header.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import type { OwnerAvailability, Stamped, StatusSnapshot } from "$lib/state/presentation.svelte.js";
   import type { IpcResult } from "$lib/ipc/types.js";
-  import type { PolicyCounts } from "$lib/ipc/operations.js";
-  import type { Served, WirePolicyStatus } from "$lib/ipc/results.js";
+  import type { Served, WirePolicyStatus, WireRoster } from "$lib/ipc/results.js";
   import {
-    describePolicyCounts,
-    divergenceAttention,
+    connectionTile,
+    devicesTile,
     divergenceVerdict,
+    formatObservedAge,
     formatPublicationAge,
     formatRetentionLine,
     freshnessLabel,
     isFirstRun,
     policyRefusalNote,
+    rosterLabelFor,
     shortId,
     statusAttention,
-    statusSummaryLine,
+    statusHero,
+    syncTile,
+    plural,
+    type DivergenceBranch,
     type DivergenceInput,
     type StatusFacts,
   } from "./format.js";
   import ObservedNote from "./ObservedNote.svelte";
+  import { previewOpenAll } from "../preview-open.js";
   import ActivityIcon from "@lucide/svelte/icons/activity";
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+  import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+  import PauseIcon from "@lucide/svelte/icons/pause";
+  import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import CheckIcon from "@lucide/svelte/icons/check";
@@ -48,23 +62,24 @@
 
   interface Props {
     snapshot: Stamped<StatusSnapshot> | null;
+    /** The joined membership projection, where observed — branch rows show roster labels. */
+    roster: Stamped<WireRoster> | null;
     availability: OwnerAvailability;
     pending: boolean;
     error: string | null;
     transportNotice: string | null;
     onRefresh: () => void;
-    onPolicyPin: (path: string) => Promise<IpcResult<PolicyCounts>>;
-    onPolicyUnpin: (path: string) => Promise<IpcResult<PolicyCounts>>;
-    onPolicyEvict: (path: string) => Promise<IpcResult<PolicyCounts>>;
+    /** Leave Status for the Devices tab, where the invite form lives. */
+    onAddDevice: () => void;
     onPolicyStatus: (path: string) => Promise<IpcResult<Served<WirePolicyStatus>>>;
     onPause: () => Promise<IpcResult<boolean>>;
     onResume: () => Promise<IpcResult<boolean>>;
   }
 
-  let { snapshot, availability, pending, error, transportNotice, onRefresh, onPolicyPin, onPolicyUnpin, onPolicyEvict, onPolicyStatus, onPause, onResume }: Props = $props();
+  let { snapshot, roster, availability, pending, error, transportNotice, onRefresh, onAddDevice, onPolicyStatus, onPause, onResume }: Props = $props();
 
   /** Technical detail (R-D6): protocol terms live behind this. Closed by default. */
-  let showTechnical = $state(false);
+  let showTechnical = $state(previewOpenAll);
 
   // The publication age is relative and ages in place; the owner's
   // stamp is a local publication time, not a sync time. The shell's
@@ -96,7 +111,6 @@
     localObjects: status?.observe.materialization.local_objects ?? 0,
     retention: status?.observe.retention,
   });
-  const summary = $derived(statusSummaryLine(facts));
   const divergenceInput = $derived<DivergenceInput>({
     eligible: status?.observe.head_classes.eligible ?? 0,
     liveHeads: status?.observe.live_heads ?? [],
@@ -104,20 +118,18 @@
     unfetchableHeads: status?.observe.convergence.unfetchable_heads ?? 0,
   });
   const divergence = $derived(divergenceVerdict(divergenceInput));
-  const attention = $derived([...statusAttention(facts), ...divergenceAttention(divergenceInput)]);
+  /** Branch rows mark this device's own branch, where the roster names it. */
+  const selfDeviceId = $derived(roster?.data?.viewer?.device_id ?? null);
+  const rawAttention = $derived(statusAttention(facts));
 
   // Device storage: one bounded path surface over the owner's
-  // policy executor. Nothing renders optimistically — every number
-  // below is a terminal answer, and every pin/unpin/evict success
-  // re-reads status before rendering. Refusals (including
-  // PinnedPresent) render with their code, never as a generic
-  // failure.
+  // policy reader. Read-only: checking reads status and changes
+  // nothing; keeping and releasing live in the file manager's
+  // context menu, not on this page.
   let policyPath = $state("");
   let policyWorking = $state(false);
   let policyError = $state<string | null>(null);
-  let policyOutcome = $state<string | null>(null);
   let policyRead = $state<Served<WirePolicyStatus> | null>(null);
-  let evictArmed = $state(false);
 
   const policyPathClean = $derived(policyPath.trim());
 
@@ -128,7 +140,7 @@
       return note === null ? base : `${base} ${note}`;
     }
     if (error.kind === "unavailable") return `The drive is not answering: ${error.detail ?? "no detail"}.`;
-    if (error.kind === "unconfirmed") return "No terminal answer — the outcome is unknown. Nothing is shown as done.";
+    if (error.kind === "unconfirmed") return "No confirmed answer — the outcome is unknown. Nothing is shown as done.";
     return `Incompatible owner: ${error.detail ?? "no detail"}.`;
   }
 
@@ -140,39 +152,6 @@
       const result = await onPolicyStatus(policyPathClean);
       if (result.ok) {
         policyRead = result.value;
-        policyOutcome = null;
-      } else {
-        policyError = policyFailure(result.error);
-      }
-    } catch (failure: unknown) {
-      policyError = failure instanceof Error ? failure.message : String(failure);
-    } finally {
-      policyWorking = false;
-    }
-  }
-
-  async function runPolicyOp(
-    op: "pin" | "unpin" | "evict",
-    call: (path: string) => Promise<IpcResult<PolicyCounts>>,
-  ): Promise<void> {
-    if (policyWorking) return;
-    policyWorking = true;
-    policyError = null;
-    policyOutcome = null;
-    evictArmed = false;
-    try {
-      const result = await call(policyPathClean);
-      if (result.ok) {
-        policyOutcome = describePolicyCounts(op, result.value);
-        // Success re-reads before rendering: the counts above are
-        // the terminal answer, and the table below is the fresh
-        // read — never the pre-operation picture.
-        const reread = await onPolicyStatus(policyPathClean);
-        if (reread.ok) {
-          policyRead = reread.value;
-        } else {
-          policyError = policyFailure(reread.error);
-        }
       } else {
         policyError = policyFailure(result.error);
       }
@@ -194,7 +173,7 @@
   function switchFailure(error: { kind: string; code?: string; message?: string; detail?: string }): string {
     if (error.kind === "refused") return `Refused (${error.code ?? "unknown"}): ${error.message ?? "no detail"}. The switch is unchanged.`;
     if (error.kind === "unavailable") return `The drive is not answering: ${error.detail ?? "no detail"}.`;
-    if (error.kind === "unconfirmed") return "No terminal answer — the outcome is unknown. The switch is unchanged.";
+    if (error.kind === "unconfirmed") return "No confirmed answer — the outcome is unknown. The switch is unchanged.";
     return `Incompatible owner: ${error.detail ?? "no detail"}.`;
   }
 
@@ -207,7 +186,7 @@
       const result = await call();
       if (result.ok) {
         switchOutcome = result.value
-          ? "Synchronization is now paused — network work and obligation discharge defer from the next pass."
+          ? "Synchronization is now paused — network work defers from the next pass."
           : "Synchronization is now running — the next pass proceeds ordinarily.";
         // Re-read before rendering: the paused row above shows the
         // fresh read, never this answer.
@@ -222,6 +201,41 @@
     }
   }
   const firstRun = $derived(isFirstRun(facts));
+  const queueWaiting = $derived(
+    (status?.observe.queue.outbox ?? 0) +
+      (status?.observe.queue.carries ?? 0) +
+      (status?.observe.queue.fetch ?? 0),
+  );
+  const hero = $derived(
+    statusHero({
+      firstRun,
+      diverged: divergence.kind === "diverged",
+      incomplete: divergence.kind === "incomplete",
+      paused: facts.paused,
+      staleDetail: facts.staleDetail,
+      waiting: queueWaiting,
+      attentionCount: rawAttention.length,
+    }),
+  );
+  // The hero already names Paused — repeating the same sentence in
+  // the attention list reads as an echo. Filter it only there; every
+  // other state keeps the full list.
+  const attention = $derived(
+    hero.headline === "Paused"
+      ? rawAttention.filter((item) => !item.startsWith("Synchronization is paused"))
+      : rawAttention,
+  );
+  const tiles = $derived([
+    devicesTile(facts.knownMembers, facts.peers),
+    connectionTile(facts.connectedRelays, facts.totalRelays),
+    syncTile({
+      paused: facts.paused,
+      stale: facts.staleDetail !== null,
+      diverged: divergence.kind === "diverged",
+      waiting: queueWaiting,
+      converged: status?.observe.convergence.converged ?? false,
+    }),
+  ]);
   const freshnessTone = $derived(
     cn(
       status === null
@@ -233,6 +247,13 @@
   );
   const relayPercent = $derived(
     facts.totalRelays === 0 ? 0 : Math.round((facts.connectedRelays / facts.totalRelays) * 100),
+  );
+  // Full health reads quiet: the bar goes amber only where relays
+  // are degraded, never at 1/1.
+  const relayBarTone = $derived(
+    facts.totalRelays > 0 && facts.connectedRelays === facts.totalRelays
+      ? "bg-ok"
+      : "bg-primary",
   );
 </script>
 
@@ -253,24 +274,6 @@
   <p>Stored on this device — bytes recorded locally, reclaimable unless kept.</p>
   <p>Not stored on this device — a residency fact only, never read as available elsewhere.</p>
 {/snippet}
-
-<PageHeader
-  title="Status"
-  size="section"
-  description="What this drive is doing, whether other devices are sharing it, and when something needs attention."
->
-  {#snippet actions()}
-    <Button variant="outline" size="sm" disabled={pending} onclick={onRefresh}>
-      {#if pending}
-        <Spinner data-icon="inline-start" />
-        Reading…
-      {:else}
-        <RefreshCwIcon data-icon="inline-start" />
-        Refresh
-      {/if}
-    </Button>
-  {/snippet}
-</PageHeader>
 
 {#if error !== null}
   <Alert.Root variant="destructive" class="mt-4">
@@ -297,10 +300,63 @@
     <ObservedNote observedAtMs={null} />
   </div>
 {:else}
-  <!-- Glance: one sentence built from separate facts, not a verdict badge. -->
-  <div class="mt-5 rounded-xl border border-border bg-card px-4 py-3">
-    <p class="text-sm font-medium leading-relaxed">{summary}</p>
-  </div>
+  <!-- Hero: one per-state headline with the publication age and
+    Refresh beside it. Stacks on narrow windows instead of
+    clipping. -->
+  <Card.Root class="mt-6">
+    <Card.Content
+      class="flex flex-col gap-4 min-[540px]:flex-row min-[540px]:items-start min-[540px]:justify-between"
+    >
+      <div class="flex min-w-0 items-start gap-3">
+        {#if hero.tone === "ok"}
+          <CircleCheckIcon class="mt-0.5 size-6 shrink-0 text-ok" aria-hidden="true" />
+        {:else if hero.tone === "busy"}
+          <LoaderCircleIcon class="mt-0.5 size-6 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+        {:else if hero.tone === "paused"}
+          <PauseIcon class="mt-0.5 size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {:else}
+          <TriangleAlertIcon class="mt-0.5 size-6 shrink-0 text-amber-800 dark:text-amber-300" aria-hidden="true" />
+        {/if}
+        <div class="min-w-0">
+          <h2 class="text-xl font-semibold tracking-tight text-balance">{hero.headline}</h2>
+          <p class="mt-2 text-sm leading-relaxed text-foreground/80 text-pretty">
+            {hero.body}
+          </p>
+          {#if hero.showAddDevice}
+            <div class="mt-4">
+              <Button size="sm" disabled={pending} onclick={onAddDevice}>Add device</Button>
+            </div>
+          {/if}
+          {#if hero.showResumeSync}
+            <div class="mt-4">
+              <Button size="sm" disabled={pending || switchWorking} onclick={() => void runSwitchOp(onResume)}>
+                {#if switchWorking}
+                  <Spinner data-icon="inline-start" />
+                  Resuming…
+                {:else}
+                  Resume sync
+                {/if}
+              </Button>
+            </div>
+          {/if}
+        </div>
+      </div>
+      <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <span class="text-xs text-muted-foreground">
+          {formatObservedAge(snapshot.observedAtMs, nowMs)}
+        </span>
+        <Button variant="outline" size="sm" disabled={pending} onclick={onRefresh}>
+          {#if pending}
+            <Spinner data-icon="inline-start" />
+            Reading…
+          {:else}
+            <RefreshCwIcon data-icon="inline-start" />
+            Refresh
+          {/if}
+        </Button>
+      </div>
+    </Card.Content>
+  </Card.Root>
 
   <!-- Attention appears only where the shell observed a problem. -->
   {#if attention.length > 0}
@@ -314,54 +370,40 @@
     </div>
   {/if}
 
-  {#if firstRun}
-    <Card.Root class="mt-4">
-      <Card.Header>
-        <Card.Title>This is a new drive</Card.Title>
-        <Card.Description>Only this device is a member and no other devices have joined yet.</Card.Description>
-      </Card.Header>
-      <Card.Content class="flex flex-col gap-2 text-sm leading-relaxed">
-        <p>
-          Nothing has been shared with another device yet. When another device joins, its changes
-          appear here as they sync.
-        </p>
-        <p>
-          To share it, create an invitation on this device and use it to join from the other device.
-          Open Settings for this drive, then Share this drive.
-        </p>
-      </Card.Content>
-    </Card.Root>
-  {:else}
-    <!-- Understand: the three dimensions that answer the user's questions. -->
-    <div class="mt-4 flex flex-col gap-4">
-      <Card.Root>
-        <Card.Header>
-          <Card.Title class="flex items-center gap-1.5">
-            Sync activity
-            <InfoHint label="About sync activity">
-              <p>What Wyrd has recorded or completed — never liveness.</p>
-            </InfoHint>
-          </Card.Title>
-        </Card.Header>
+  <!-- Tiles: membership, relay connectivity and sync progress as
+    separate facts. They stack on narrow windows instead of
+    clipping. -->
+  <div class="mt-4 grid gap-4 min-[560px]:grid-cols-3">
+    {#each tiles as tile (tile.label)}
+      <Card.Root class="min-w-0">
         <Card.Content>
-          <dl class="grid gap-x-10 md:grid-cols-2">
-            <DetailRow label="Known members">
-              <span class="font-mono tabular-nums">{status.observe.known_members}</span>
-            </DetailRow>
-            <DetailRow label="Peers">
-              <span class="font-mono tabular-nums">{status.observe.peers.length}</span>
-            </DetailRow>
-          </dl>
+          <p class="text-sm text-muted-foreground">{tile.label}</p>
+          <p class="mt-1 truncate text-2xl font-semibold tracking-tight tabular-nums">
+            {tile.headline}
+          </p>
+          <p class="mt-1 truncate text-sm text-muted-foreground">{tile.subline}</p>
         </Card.Content>
       </Card.Root>
+    {/each}
+  </div>
 
+  {#if !firstRun}
+    <!-- Understand: the dimensions that answer the user's questions.
+      The divergence card renders only where there is something to
+      decide — diverged or incomplete. Anywhere else it would repeat
+      the hero's verdict as an empty verdict. -->
+    {#snippet branchRow(branch: DivergenceBranch)}
+      <li class="break-all text-sm tabular-nums">{`${rosterLabelFor(branch.author, roster?.data ?? null)} · epoch ${branch.epoch}${selfDeviceId !== null && branch.author === selfDeviceId ? " — this device" : ""}`}</li>
+    {/snippet}
+    <div class="mt-4 flex flex-col gap-4">
+      {#if divergence.kind !== "none-observed"}
       <Card.Root>
         <Card.Header>
           <Card.Title class="flex items-center gap-1.5">
             Divergence
             <InfoHint label="About divergence">
               <p>
-                Whether this drive has more than one eligible head. More than one means the
+                Whether this drive has more than one branch. More than one means the
                 drive has diverged — never a claim about which branch is current.
               </p>
             </InfoHint>
@@ -369,23 +411,21 @@
           <Card.Description>
             {#if divergence.kind === "diverged"}
               <Badge variant="destructive">Diverged</Badge>
-            {:else if divergence.kind === "incomplete"}
-              <Badge variant="outline">Incomplete — no claim</Badge>
             {:else}
-              <Badge variant="outline">No divergence observed</Badge>
+              <Badge variant="outline">Incomplete</Badge>
             {/if}
           </Card.Description>
         </Card.Header>
         <Card.Content class="flex flex-col gap-2 text-sm leading-relaxed">
           {#if divergence.kind === "diverged"}
             <p>
-              This drive has diverged ({status.observe.head_classes.eligible} eligible heads).
+              This drive has more than one branch ({status.observe.head_classes.eligible}).
               Each branch below names the device that authored it.
             </p>
             {#if divergence.branches.length > 0}
               <ul class="flex flex-col gap-1">
                 {#each divergence.branches as branch (branch.snapshot)}
-                  <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
+                  {@render branchRow(branch)}
                 {/each}
               </ul>
             {:else}
@@ -394,52 +434,52 @@
               </p>
             {/if}
             <p class="text-muted-foreground">
-              What differs is not compared in this view — the on-demand comparison refreshes
-              against the live heads with its own inspection budget.
+              Branches differ in content — comparing them is not part of this view.
             </p>
-          {:else if divergence.kind === "incomplete"}
+          {:else}
             <p>
-              Head status is incomplete: {divergenceInput.pendingHeads} pending,
-              {divergenceInput.unfetchableHeads} unfetchable. No divergence claim is made
-              until every head is fetched.
+              Update status is incomplete: {divergenceInput.pendingHeads} pending,
+              {divergenceInput.unfetchableHeads} unfetchable. What is fetched so far
+              is shown below; the rest is still unknown.
             </p>
             {#if divergence.branches.length > 0}
               <p class="text-muted-foreground">Observed so far:</p>
               <ul class="flex flex-col gap-1">
                 {#each divergence.branches as branch (branch.snapshot)}
-                  <li class="font-mono text-xs break-all tabular-nums">{branch.label}</li>
+                  {@render branchRow(branch)}
                 {/each}
               </ul>
             {/if}
-          {:else}
-            <p>No divergence observed (zero or one eligible head).</p>
           {/if}
         </Card.Content>
       </Card.Root>
+      {/if}
 
-      <div class="grid gap-4 lg:grid-cols-2">
-        <Card.Root>
-          <Card.Header>
-            <Card.Title class="flex items-center gap-1.5">
-              Drive activity
-              <InfoHint label="About drive activity">
-                <p>
-                  The last reported loop state — whether it was paused and how many relays were
-                  connected. Never "recent activity": pass counts include idle iterations.
-                </p>
-              </InfoHint>
-            </Card.Title>
-          </Card.Header>
-          <Card.Content>
-            <dl>
+      <Card.Root>
+        <Card.Header>
+          <Card.Title class="flex items-center gap-1.5">
+            Drive activity and data
+            <InfoHint label="About drive activity and data">
+              <p>
+                The last reported loop state and whether the served data
+                is current for this device. Paused and relay counts are
+                loop facts; current data can coexist with pending heads.
+                Current does not mean converged with peers.
+                Never "recent activity": pass counts include idle iterations.
+              </p>
+            </InfoHint>
+          </Card.Title>
+        </Card.Header>
+        <Card.Content>
+          <dl>
               <DetailRow label="Paused">
-                {status.liveness.paused ? "Yes — the loop is not advancing" : "No"}
+                {status.liveness.paused ? "Yes" : "No"}
               </DetailRow>
               <DetailRow label="Relays">
                 <span class="flex items-center gap-2">
                   <span class="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
                     <span
-                      class="block h-full rounded-full bg-primary transition-[width]"
+                      class="block h-full rounded-full transition-[width] {relayBarTone}"
                       style:width={`${relayPercent}%`}
                     ></span>
                   </span>
@@ -450,21 +490,7 @@
               </DetailRow>
             </dl>
             <div class="mt-3 flex flex-wrap items-center gap-2">
-              {#if status.liveness.paused}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={pending || switchWorking}
-                  onclick={() => void runSwitchOp(onResume)}
-                >
-                  {#if switchWorking}
-                    <Spinner data-icon="inline-start" />
-                    Resuming…
-                  {:else}
-                    Resume sync
-                  {/if}
-                </Button>
-              {:else}
+              {#if !status.liveness.paused}
                 <Button
                   size="sm"
                   variant="outline"
@@ -480,10 +506,17 @@
                 </Button>
               {/if}
             </div>
-            <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
-              Pausing defers network work and obligation discharge from the next pass. It never
-              deletes drive data and never removes anything remotely — only this drive's loop.
-            </p>
+            {#if status.liveness.paused}
+              <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+                Paused by choice — resume syncing from the next pass. Nothing was
+                deleted while paused and nothing remote was removed.
+              </p>
+            {:else}
+              <p class="mt-2 text-xs leading-relaxed text-muted-foreground">
+                Pausing defers network work from the next pass. It never
+                deletes drive data and never removes anything remotely — only this drive's loop.
+              </p>
+            {/if}
             {#if switchOutcome !== null}
               <p class="text-sm leading-relaxed">{switchOutcome}</p>
             {/if}
@@ -492,23 +525,7 @@
                 <p>{switchError}</p>
               </Alert.Root>
             {/if}
-          </Card.Content>
-        </Card.Root>
-
-        <Card.Root>
-          <Card.Header>
-            <Card.Title class="flex items-center gap-1.5">
-              Drive data
-              <InfoHint label="About drive data">
-                <p>
-                  Whether the served data is current for this device.
-                  Current does not mean converged with peers: pending
-                  heads can coexist with current data.
-                </p>
-              </InfoHint>
-            </Card.Title>
-          </Card.Header>
-          <Card.Content>
+            <div class="my-2 border-t border-border/60"></div>
             <dl>
               <DetailRow label="State">
                 <Badge variant="outline" class={freshnessTone}>{freshnessLabel(status.freshness.state)}</Badge>
@@ -530,7 +547,6 @@
             </p>
           </Card.Content>
         </Card.Root>
-      </div>
 
       <Card.Root>
         <Card.Header>
@@ -538,15 +554,14 @@
             Kept on this device
             <InfoHint label="About device storage">
               <p>
-                What this device keeps locally for one path. Keeping holds bytes here; releasing
-                returns them to remote-only. Releasing never deletes drive data and never removes
-                anything remotely — only this device's copy.
+                A read-only list of what this device keeps locally for one
+                path. Keeping and releasing live in the file manager, not
+                in this app.
               </p>
             </InfoHint>
           </Card.Title>
           <Card.Description>
-            One path at a time. Every number below is the owner's terminal answer, never a
-            prediction.
+            One path at a time. Read-only — every number below is the owner's last answer.
           </Card.Description>
         </Card.Header>
         <Card.Content class="flex flex-col gap-3">
@@ -619,70 +634,6 @@
             {/if}
           {/if}
 
-          <div class="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending || policyWorking}
-              onclick={() => void runPolicyOp("pin", onPolicyPin)}
-            >
-              Keep here
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending || policyWorking}
-              onclick={() => void runPolicyOp("unpin", onPolicyUnpin)}
-            >
-              Stop keeping
-            </Button>
-            {#if !evictArmed}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={pending || policyWorking}
-                onclick={() => {
-                  evictArmed = true;
-                }}
-              >
-                Release copy…
-              </Button>
-            {:else}
-              <Button
-                size="sm"
-                variant="destructive"
-                disabled={pending || policyWorking}
-                onclick={() => void runPolicyOp("evict", onPolicyEvict)}
-              >
-                {#if policyWorking}
-                  <Spinner data-icon="inline-start" />
-                  Releasing…
-                {:else}
-                  Release this device's copy
-                {/if}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={pending || policyWorking}
-                onclick={() => {
-                  evictArmed = false;
-                }}
-              >
-                Cancel
-              </Button>
-            {/if}
-          </div>
-          {#if evictArmed}
-            <p class="text-sm leading-relaxed text-muted-foreground">
-              Releasing frees this device's bytes only. The drive's data stays replicated
-              elsewhere; nothing is deleted and nothing remote is removed.
-            </p>
-          {/if}
-
-          {#if policyOutcome !== null}
-            <p class="text-sm leading-relaxed">{policyOutcome}</p>
-          {/if}
           {#if policyError !== null}
             <Alert.Root variant="destructive">
               <p>{policyError}</p>
@@ -693,48 +644,51 @@
     </div>
   {/if}
 
-  <!-- Diagnose: protocol vocabulary and counters stay behind this. -->
+  <!-- Diagnose: protocol vocabulary and counters stay behind this.
+    One row like the mock: the label plus the value count, with
+    Show/Hide on the right. -->
   <Collapsible.Root bind:open={showTechnical} class="mt-4">
-    <Collapsible.Trigger>
-      {#snippet child({ props })}
-        <Button
-          {...props}
-          variant="ghost"
-          size="sm"
-          class="-ml-2 px-2 text-muted-foreground"
-        >
-          {showTechnical ? "Hide technical detail" : "Show technical detail"}
-          <ChevronDownIcon
-            data-icon="inline-end"
-            class={cn("transition-transform", showTechnical && "rotate-180")}
-          />
-        </Button>
-      {/snippet}
-    </Collapsible.Trigger>
-    <Collapsible.Content>
-      <Card.Root class="mt-2">
-        <Card.Header>
-          <Card.Title>Technical detail</Card.Title>
-          <Card.Description>Protocol vocabulary and the counters behind the sentence above.</Card.Description>
-        </Card.Header>
-        <Card.Content>
-          <dl class="grid gap-x-10 md:grid-cols-2">
-            <DetailRow label="Durability">
-              <Badge variant="outline" class="font-mono text-[0.7rem]">{status.observe.durability}</Badge>
-            </DetailRow>
-            <DetailRow label="Converged">
+    <Card.Root>
+      <Card.Content class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <p class="min-w-0 text-sm">
+          <span class="font-medium">Technical detail</span>
+          <span class="text-muted-foreground"> · 12 values for support and debugging</span>
+        </p>
+        <Collapsible.Trigger>
+          {#snippet child({ props })}
+            <Button
+              {...props}
+              variant="outline"
+              size="sm"
+              class="shrink-0"
+            >
+              {showTechnical ? "Hide" : "Show"}
+              <ChevronDownIcon
+                data-icon="inline-end"
+                class={cn("transition-transform", showTechnical && "rotate-180")}
+              />
+            </Button>
+          {/snippet}
+        </Collapsible.Trigger>
+      </Card.Content>
+      <Collapsible.Content>
+        <Card.Content class="flex flex-col gap-5 border-t border-border/60 pt-4">
+          <section>
+            <h3 class="text-sm font-medium">Sync</h3>
+            <dl>
+              <DetailRow label="Converged" description="Whether the head picture is complete.">
               {#if status.observe.convergence.converged}
                 <span class="text-ok">Yes</span>
               {:else}
-                <span class="text-bad">
+                <span class="text-amber-800 dark:text-amber-300">
                   No — {status.observe.convergence.pending_heads} pending, {status.observe.convergence.unfetchable_heads} unfetchable
                 </span>
               {/if}
             </DetailRow>
-            <DetailRow label="Passes">
+            <DetailRow label="Passes" description="Loop passes run, idle iterations included.">
               <span class="font-mono tabular-nums">{status.liveness.passes}</span>
             </DetailRow>
-            <DetailRow label="Relay stream">
+            <DetailRow label="Relay stream" description="Whether the relay stream is alive.">
               {#if status.liveness.health.stream_alive}
                 <Badge variant="outline" class="border-ok/30 bg-ok/10 text-ok">
                   <CheckIcon />
@@ -747,31 +701,45 @@
                 </Badge>
               {/if}
             </DetailRow>
-            <DetailRow label="Published on last pass">
+            <DetailRow label="Published on last pass" description="Whether the last pass published.">
               {#if status.liveness.report === null}
                 <span class="font-normal text-muted-foreground">No pass reported</span>
               {:else}
                 {status.liveness.report.published ? "Published" : "Not published"}
               {/if}
             </DetailRow>
-            <DetailRow label="Revision / generation">
+            <DetailRow label="Pending work" hint={queueHint} hintLabel="About pending work">
               <span class="font-mono tabular-nums">
-                {status.freshness.revision} / {status.freshness.generation}
+                {plural(status.observe.queue.outbox, "outbox", "outboxes")} · {plural(status.observe.queue.carries, "carry", "carries")} · {plural(status.observe.queue.fetch, "fetch", "fetches")}
               </span>
             </DetailRow>
-            <DetailRow label="Tip epoch">
-              {#if status.observe.tip === null}
-                <span class="font-normal text-muted-foreground">None observed</span>
-              {:else}
-                <span class="font-mono tabular-nums">{status.observe.tip.epoch}</span>
-              {/if}
-            </DetailRow>
-            <DetailRow label="Tip transition">
+            </dl>
+          </section>
+          <section>
+            <h3 class="text-sm font-medium">History</h3>
+            <dl>
+              <DetailRow label="Durability" description="How durably the tip is stored.">
+                <Badge variant="outline" class="font-mono text-[0.7rem]">{status.observe.durability}</Badge>
+              </DetailRow>
+              <DetailRow label="Revision" description="Durable content revision served with this read.">
+                <span class="font-mono tabular-nums">{status.freshness.revision}</span>
+              </DetailRow>
+              <DetailRow label="Generation" description="Generation served with this read.">
+                <span class="font-mono tabular-nums">{status.freshness.generation}</span>
+              </DetailRow>
+              <DetailRow label="Tip epoch" description="The tip's epoch.">
+                {#if status.observe.tip === null}
+                  <span class="font-normal text-muted-foreground">None observed</span>
+                {:else}
+                  <span class="font-mono tabular-nums">{status.observe.tip.epoch}</span>
+                {/if}
+              </DetailRow>
+            <DetailRow label="Tip transition" description="The transition that moved the tip here.">
               <span class="font-mono text-xs">
                 {status.observe.tip === null ? "—" : shortId(status.observe.tip.transition_id)}
               </span>
             </DetailRow>
-            <DetailRow label="Held epochs">
+            <DetailRow label="Held epochs" description="Epochs held on this device.">
               {#if status.observe.held_epochs.length === 0}
                 <span class="font-normal text-muted-foreground">None</span>
               {:else}
@@ -782,23 +750,20 @@
                 </span>
               {/if}
             </DetailRow>
-            <DetailRow label="Pending work" hint={queueHint} hintLabel="About pending work">
-              <span class="font-mono tabular-nums">
-                {status.observe.queue.outbox} / {status.observe.queue.carries} / {status.observe.queue.fetch}
-              </span>
-            </DetailRow>
-            <DetailRow label="Local files" hint={materializedHint} hintLabel="About local files">
-              <span class="font-mono tabular-nums">
-                {status.observe.materialization.pinned} / {status.observe.materialization.cached}
-              </span>
-            </DetailRow>
-          </dl>
+            </dl>
+          </section>
+          <section>
+            <h3 class="text-sm font-medium">Local</h3>
+            <dl>
+              <DetailRow label="Local files" hint={materializedHint} hintLabel="About local files">
+                <span class="font-mono tabular-nums">
+                  {plural(status.observe.materialization.pinned, "kept", "kept")} · {plural(status.observe.materialization.cached, "stored", "stored")}
+                </span>
+              </DetailRow>
+            </dl>
+          </section>
         </Card.Content>
-      </Card.Root>
-    </Collapsible.Content>
+      </Collapsible.Content>
+    </Card.Root>
   </Collapsible.Root>
-
-  <div class="mt-4">
-    <ObservedNote observedAtMs={snapshot.observedAtMs} />
-  </div>
 {/if}

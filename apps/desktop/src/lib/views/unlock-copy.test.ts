@@ -10,14 +10,17 @@ import { expect, test } from "bun:test";
 const view = await Bun.file(`${import.meta.dir}/UnlockView.svelte`).text();
 const toggle = await Bun.file(`${import.meta.dir}/credential-storage-toggle.svelte`).text();
 
-test("locked state names the posture and both recoveries", () => {
+test("locked state names the posture and its scope", () => {
   for (const line of [
     "Locked for this session",
     "this drive isn't running",
-    "with its passphrase for this session, or use the recovery below",
+    "with its passphrase for this session.",
   ]) {
     expect(view).toContain(line);
   }
+  // No dangling recovery pointer: the only recovery is the
+  // passphrase field on this card.
+  expect(view).not.toContain("or use the recovery below");
   expect(view).not.toContain("no owner serves");
 });
 

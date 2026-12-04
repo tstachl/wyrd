@@ -10,10 +10,11 @@ host in milliseconds instead of behind a VM boot. -->
   import UnlockView from "$lib/views/UnlockView.svelte";
   import UnavailableView from "$lib/views/UnavailableView.svelte";
   import StatusView from "$lib/views/StatusView.svelte";
+  import DevicesView from "$lib/views/DevicesView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
   import type { IpcResult } from "$lib/ipc/types.js";
-  import type { PolicyCounts } from "$lib/ipc/operations.js";
   import type {
+    RecordedInvitation,
     Served,
     SparseUpdateArgs,
     WirePolicyStatus,
@@ -22,9 +23,17 @@ host in milliseconds instead of behind a VM boot. -->
     demoReport,
     lockedSession,
     missingService,
+    rosterInvited,
+    rosterLarge,
+    rosterOwner,
+    rosterReader,
+    rosterUnknown,
+    settingsConfigured,
     statusDiverged,
     statusFirstRun,
     statusIncomplete,
+    statusPaused,
+    statusSyncing,
     stoppedService,
     storeCredentials,
   } from "./fixtures.js";
@@ -46,7 +55,7 @@ host in milliseconds instead of behind a VM boot. -->
     </p>
   </header>
 
-  <section aria-label="Locked drive" class="flex flex-col gap-3">
+  <section id="locked" aria-label="Locked drive" class="flex flex-col gap-3">
     <h2 class="text-lg font-semibold">Locked — session needs the passphrase</h2>
     <UnlockView
       driveLabel="/drives/alpha"
@@ -54,14 +63,16 @@ host in milliseconds instead of behind a VM boot. -->
       detail={lockedSession.detail}
       pending={false}
       identityReady={true}
+      credentialReference={storeCredentials}
       unlockError={null}
       onUnlock={async () => {}}
+      onRefreshCredentials={() => {}}
     />
   </section>
 
   <Separator />
 
-  <section aria-label="Unavailable drive, stopped service" class="flex flex-col gap-3">
+  <section id="unavailable-stopped" aria-label="Unavailable drive, stopped service" class="flex flex-col gap-3">
     <h2 class="text-lg font-semibold">Unavailable — installed but stopped</h2>
     <UnavailableView
       driveLabel="/drives/alpha"
@@ -70,14 +81,18 @@ host in milliseconds instead of behind a VM boot. -->
       onRetry={() => {}}
       serviceState={stoppedService}
       onStart={() => {}}
-      onToggleEnablement={() => {}}
-      enablement={{ enablement: "unknown", detail: "the manager did not answer" }}
+      diagnosticsSnapshot={null}
+      finderIntegration={null}
+      socketResolution={null}
+      onRefreshDiagnostics={async () => null}
+      onDiagnosticsSet={async () => ({ ok: true, value: "default" })}
+      onExport={async () => ({ state: "failed", reason: "preview never exports" })}
     />
   </section>
 
   <Separator />
 
-  <section aria-label="Unavailable drive, missing definition" class="flex flex-col gap-3">
+  <section id="unavailable-missing" aria-label="Unavailable drive, missing definition" class="flex flex-col gap-3">
     <h2 class="text-lg font-semibold">Unavailable — no service definition</h2>
     <UnavailableView
       driveLabel="/drives/alpha"
@@ -87,6 +102,13 @@ host in milliseconds instead of behind a VM boot. -->
       serviceState={missingService}
       canReinstall={false}
       onReinstall={() => {}}
+      onUnlock={() => {}}
+      diagnosticsSnapshot={null}
+      finderIntegration={null}
+      socketResolution={null}
+      onRefreshDiagnostics={async () => null}
+      onDiagnosticsSet={async () => ({ ok: true, value: "default" })}
+      onExport={async () => ({ state: "failed", reason: "preview never exports" })}
     />
   </section>
 
@@ -96,14 +118,13 @@ host in milliseconds instead of behind a VM boot. -->
     <h2 class="text-lg font-semibold">Status — first run</h2>
     <StatusView
       snapshot={{ data: statusFirstRun, observedAtMs: Date.now() }}
+      roster={{ data: rosterOwner(), observedAtMs: Date.now() }}
       availability="available"
       pending={false}
       error={null}
       transportNotice={null}
       onRefresh={() => {}}
-      onPolicyPin={() => ok<PolicyCounts>([1, 0, 1, 0])}
-      onPolicyUnpin={() => ok<PolicyCounts>([1, 1, 1, 0])}
-      onPolicyEvict={() => ok<PolicyCounts>([1, 1, 1, 0])}
+      onAddDevice={() => {}}
       onPolicyStatus={() =>
         ok<Served<WirePolicyStatus>>([
           { files: [], conflicts: [], dirs: 0, symlinks_skipped: 0, complete: true },
@@ -121,14 +142,13 @@ host in milliseconds instead of behind a VM boot. -->
     <h2 class="text-lg font-semibold">Status — diverged branches</h2>
     <StatusView
       snapshot={{ data: statusDiverged, observedAtMs: Date.now() }}
+      roster={{ data: rosterOwner(), observedAtMs: Date.now() }}
       availability="available"
       pending={false}
       error={null}
       transportNotice={null}
       onRefresh={() => {}}
-      onPolicyPin={() => ok<PolicyCounts>([1, 0, 1, 0])}
-      onPolicyUnpin={() => ok<PolicyCounts>([1, 1, 1, 0])}
-      onPolicyEvict={() => ok<PolicyCounts>([1, 1, 1, 0])}
+      onAddDevice={() => {}}
       onPolicyStatus={() =>
         ok<Served<WirePolicyStatus>>([
           {
@@ -152,14 +172,13 @@ host in milliseconds instead of behind a VM boot. -->
     <h2 class="text-lg font-semibold">Status — incomplete head picture</h2>
     <StatusView
       snapshot={{ data: statusIncomplete, observedAtMs: Date.now() }}
+      roster={{ data: rosterOwner(), observedAtMs: Date.now() }}
       availability="available"
       pending={false}
       error={null}
       transportNotice={null}
       onRefresh={() => {}}
-      onPolicyPin={() => ok<PolicyCounts>([1, 0, 1, 0])}
-      onPolicyUnpin={() => ok<PolicyCounts>([1, 1, 1, 0])}
-      onPolicyEvict={() => ok<PolicyCounts>([1, 1, 1, 0])}
+      onAddDevice={() => {}}
       onPolicyStatus={() =>
         ok<Served<WirePolicyStatus>>([
           { files: [], conflicts: [], dirs: 0, symlinks_skipped: 0, complete: true },
@@ -173,8 +192,223 @@ host in milliseconds instead of behind a VM boot. -->
 
   <Separator />
 
-  <section id="storage" aria-label="Settings, members and share" class="flex flex-col gap-3">
-    <h2 class="text-lg font-semibold">Settings — members and share (owner)</h2>
+  <section id="paused" aria-label="Status, paused" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Status — paused loop</h2>
+    <StatusView
+      snapshot={{ data: statusPaused, observedAtMs: Date.now() }}
+      roster={{ data: rosterOwner(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      onRefresh={() => {}}
+      onAddDevice={() => {}}
+      onPolicyStatus={() =>
+        ok<Served<WirePolicyStatus>>([
+          { files: [], conflicts: [], dirs: 0, symlinks_skipped: 0, complete: true },
+          3,
+          7,
+        ])}
+      onPause={() => ok(true)}
+      onResume={() => ok(true)}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="syncing" aria-label="Status, syncing" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Status — waiting work in flight</h2>
+    <StatusView
+      snapshot={{ data: statusSyncing, observedAtMs: Date.now() }}
+      roster={{ data: rosterOwner(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      onRefresh={() => {}}
+      onAddDevice={() => {}}
+      onPolicyStatus={() =>
+        ok<Served<WirePolicyStatus>>([
+          { files: [], conflicts: [], dirs: 0, symlinks_skipped: 0, complete: true },
+          3,
+          7,
+        ])}
+      onPause={() => ok(true)}
+      onResume={() => ok(true)}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="devices-owner" aria-label="Devices, owner roster" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Devices — owner roster with ledger join</h2>
+    <DevicesView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: rosterOwner(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      credentialReference={storeCredentials}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onInvite={async () => demoReport()}
+      onRecord={async () => ok<RecordedInvitation>([rosterOwner().entries[1]?.device_id ?? "b".repeat(64), 1700000001])}
+      onReissue={async () => demoReport()}
+      onDismiss={async () => ok(true)}
+      onRemove={async () => demoReport()}
+      onRotate={async () => demoReport()}
+      onSetOwner={async () => demoReport()}
+      onPairingExport={async () => demoReport()}
+      onOpenSettings={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="devices-reader" aria-label="Devices, reader" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Devices — reader, no owner actions</h2>
+    <DevicesView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: rosterReader(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      credentialReference={storeCredentials}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onInvite={async () => demoReport()}
+      onRecord={async () => ok<RecordedInvitation>(["b".repeat(64), 1700000001])}
+      onReissue={async () => demoReport()}
+      onDismiss={async () => ok(true)}
+      onRemove={async () => demoReport()}
+      onRotate={async () => demoReport()}
+      onSetOwner={async () => demoReport()}
+      onPairingExport={async () => demoReport()}
+      onOpenSettings={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="devices-invited" aria-label="Devices, invited row" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Devices — invited row with reissue and dismiss</h2>
+    <DevicesView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: rosterInvited(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      credentialReference={storeCredentials}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onInvite={async () => demoReport()}
+      onRecord={async () => ok<RecordedInvitation>(["b".repeat(64), 1700000001])}
+      onReissue={async () => demoReport()}
+      onDismiss={async () => ok(true)}
+      onRemove={async () => demoReport()}
+      onRotate={async () => demoReport()}
+      onSetOwner={async () => demoReport()}
+      onPairingExport={async () => demoReport()}
+      onOpenSettings={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="devices-unknown" aria-label="Devices, unknown roster" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Devices — unknown roster, never an empty roster</h2>
+    <DevicesView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: rosterUnknown(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      credentialReference={storeCredentials}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onInvite={async () => demoReport()}
+      onRecord={async () => ok<RecordedInvitation>(["b".repeat(64), 1700000001])}
+      onReissue={async () => demoReport()}
+      onDismiss={async () => ok(true)}
+      onRemove={async () => demoReport()}
+      onRotate={async () => demoReport()}
+      onSetOwner={async () => demoReport()}
+      onPairingExport={async () => demoReport()}
+      onOpenSettings={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="devices-large" aria-label="Devices, large roster" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Devices — twelve rows with a reader row and hostile labels</h2>
+    <DevicesView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: rosterLarge(), observedAtMs: Date.now() }}
+      availability="available"
+      pending={false}
+      error={null}
+      transportNotice={null}
+      credentialReference={storeCredentials}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onInvite={async () => demoReport()}
+      onRecord={async () => ok<RecordedInvitation>(["b".repeat(64), 1700000001])}
+      onReissue={async () => demoReport()}
+      onDismiss={async () => ok(true)}
+      onRemove={async () => demoReport()}
+      onRotate={async () => demoReport()}
+      onSetOwner={async () => demoReport()}
+      onPairingExport={async () => demoReport()}
+      onOpenSettings={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="settings-reading" aria-label="Settings, reading" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Settings — reading limits</h2>
+    <SettingsView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={null}
+      credentialReference={storeCredentials}
+      pending={true}
+      transportNotice={null}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onLeave={neverReport}
+      onDelete={neverReport}
+      onDriveExport={neverReport}
+      onApply={async (_update: SparseUpdateArgs) => ({
+        result: { result: "applied", detail: "saved" },
+        observed: { state: "nofile", path: "/x/settings.json" },
+      })}
+      session={{ state: "unlocked", detail: "open" }}
+      onRestartService={async () => null}
+      onRefreshDrives={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="storage" aria-label="Settings, unread" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Settings — couldn't read (with Try again)</h2>
     <SettingsView
       driveDir="/drives/alpha"
       driveName="alpha"
@@ -187,14 +421,7 @@ host in milliseconds instead of behind a VM boot. -->
       onRefresh={() => {}}
       onLeave={neverReport}
       onDelete={neverReport}
-      onInvite={async () => demoReport()}
-      onReissue={async () => demoReport()}
-      onPairingExport={async () => demoReport()}
       onDriveExport={neverReport}
-      onRemove={async () => demoReport()}
-      onRotate={async () => demoReport()}
-      onSetOwner={async () => demoReport()}
-      onMemberRead={async () => demoReport()}
       onApply={async (_update: SparseUpdateArgs) => ({
         result: { result: "applied", detail: "saved" },
         observed: { state: "nofile", path: "/x/settings.json" },
@@ -202,12 +429,33 @@ host in milliseconds instead of behind a VM boot. -->
       session={{ state: "unlocked", detail: "open" }}
       onRestartService={async () => null}
       onRefreshDrives={() => {}}
-      diagnosticsSnapshot={null}
-      finderIntegration={null}
-      socketResolution={null}
-      onRefreshDiagnostics={async () => null}
-      onDiagnosticsSet={async () => ({ ok: true, value: "default" })}
-      onExport={async () => ({ state: "failed", reason: "preview never exports" })}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="settings-loaded" aria-label="Settings, loaded limits" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Settings — loaded limits with More limits</h2>
+    <SettingsView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: settingsConfigured(), observedAtMs: Date.now() }}
+      credentialReference={storeCredentials}
+      pending={false}
+      transportNotice={null}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onLeave={neverReport}
+      onDelete={neverReport}
+      onDriveExport={neverReport}
+      onApply={async (_update: SparseUpdateArgs) => ({
+        result: { result: "applied", detail: "saved" },
+        observed: { state: "nofile", path: "/x/settings.json" },
+      })}
+      session={{ state: "unlocked", detail: "open" }}
+      onRestartService={async () => null}
+      onRefreshDrives={() => {}}
     />
   </section>
 </div>

@@ -6,7 +6,7 @@
 // The draft is one pending sparse update: `inputs` holds each field's
 // human-unit text (empty means no change), `cleared` names keys the
 // operator returned to Wyrd's default. The text is converted to the
-// file's raw units on build, so a storage field showing "1 GB" writes
+// file's raw units on build, so a storage field showing "1 GiB" writes
 // the byte count the CLI takes. Validation runs over the whole draft
 // on save — no partial writes — and cancel discards it untouched.
 

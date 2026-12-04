@@ -68,6 +68,19 @@ the shadcn-svelte paths so further primitives arrive via its CLI.
   fixture answers from `src/shots/fixtures.ts`, every section
   labeled as preview. Human visual review only — never asserted
   in CI, never served in Tart (the Safari-preview legs are gone).
+  One-shot build: for a reload loop run `bun run dev:shots`
+  (watch) beside `preview:shots` and refresh the browser.
+- Host-side captures: `bun run shots:capture` rebuilds the
+  preview, serves it, and screenshots each section plus a 720 px
+  full-page narrow pass into a timestamped dir under TMPDIR
+  (`--out` overrides). `--sections a,b` captures only those
+  sections; `--width 720` narrows the section viewport;
+  `--dark` captures the first-run and owner roster sections with a dark scheme as the light/dark proof.
+  Every disclosure opens before the shot, so the product can keep them closed by default.
+  One-time prerequisite:
+  `bunx playwright install --only-shell chromium`. Captures are
+  review evidence (upload with `nak blossom upload`, link from
+  the cover), never committed, never asserted.
 - Visual identity follows the C · Held mark, canonical in
   `apps/shared/brand/` (`held.svg`, `fonts/`, `tokens.json`: Ink
   `#121614`, Bone `#ECE7DA`, Amber `#E3A13B` + Smoke `#4A4F4B`).

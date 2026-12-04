@@ -1,10 +1,11 @@
 // Copy and contract pins for the app-wide diagnostics control
-// (`./DiagnosticsCard.svelte`, `SettingsView.svelte`). T20 in
+// (`./DiagnosticsCard.svelte`, `./UnavailableView.svelte`). T20 in
 // `docs/contracts/trust.md` fixes the wording obligations: opt-in,
 // local-only, never transmitted, detailed records may be sensitive,
 // process-wide filter semantics and default as the genuine absence
 // state. The card must show the persisted level, never an optimistic
-// override.
+// override. The card left the drive Settings page for the
+// Unavailable overlay's contextual Troubleshoot disclosure.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
@@ -12,6 +13,7 @@ import { expect, test } from "bun:test";
 
 const card = await Bun.file(`${import.meta.dir}/DiagnosticsCard.svelte`).text();
 const settings = await Bun.file(`${import.meta.dir}/SettingsView.svelte`).text();
+const unavailable = await Bun.file(`${import.meta.dir}/UnavailableView.svelte`).text();
 const errors = await Bun.file(`${import.meta.dir}/../ipc/types.ts`).text();
 
 test("the card states opt-in, local-only, and no transmission", () => {
@@ -41,8 +43,15 @@ test("the level comes from the persisted observation, not a live answer", () => 
   expect(card).toContain('persisted.level');
   expect(card).toContain('persisted.state === "nofile"');
   expect(card).toContain("snapshot: Stamped<Diagnostics> | null");
-  expect(settings).toContain("snapshot={diagnosticsSnapshot}");
-  expect(settings).toContain("onSet={onDiagnosticsSet}");
+  // The card renders behind the Unavailable overlay's Troubleshoot
+  // disclosure now, never on the drive Settings page.
+  expect(unavailable).toContain("Troubleshoot");
+  expect(unavailable).toContain("DiagnosticsCard");
+  expect(unavailable).toContain("snapshot={diagnosticsSnapshot}");
+  expect(unavailable).toContain("onSet={onDiagnosticsSet}");
+  expect(settings).not.toContain("DiagnosticsCard");
+  expect(settings).not.toContain("diagnosticsSnapshot");
+  expect(settings).not.toContain("onDiagnosticsSet");
 });
 
 test("export is local, temporary, and distinct from sharing", () => {
@@ -63,7 +72,12 @@ test("the card names the signing cause instead of Finder's generic banner", () =
   expect(card).toContain("options, with and without a profile. Reinstalling also restarts the drive agents for");
   expect(card).toContain('finderIntegration === "team-signed"');
   expect(card).toContain("The File Provider extension is team-signed without a provisioning profile");
-  expect(settings).toContain("{finderIntegration}");
+  // The capability and socket observations travel with the card to
+  // the Troubleshoot disclosure.
+  expect(unavailable).toContain("{finderIntegration}");
+  expect(unavailable).toContain("{socketResolution}");
+  expect(settings).not.toContain("finderIntegration");
+  expect(settings).not.toContain("socketResolution");
 });
 
 test("the socket resolution card shows deployment facts and no secrets", () => {
@@ -79,7 +93,7 @@ test("the socket resolution card shows deployment facts and no secrets", () => {
   expect(card).toContain("No resolution observed yet");
   expect(card).toContain("App Group");
   expect(card).toContain("Expected socket");
-  expect(settings).toContain("{socketResolution}");
+  expect(settings).not.toContain("socketResolution");
 });
 
 test("the four diagnostics refusals stay in the typed code set", () => {

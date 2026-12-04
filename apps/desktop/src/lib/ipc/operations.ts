@@ -27,6 +27,7 @@ import type {
   KeyDefaults,
   OnboardingReport,
   ProvisionReport,
+  RecordedInvitation,
   RegistryState,
   Served,
   SocketResolution,
@@ -42,6 +43,7 @@ import type {
   WireNode,
   WireParentToken,
   WirePolicyStatus,
+  WireRoster,
   WireSyncStatus,
 } from "./results.js";
 
@@ -66,6 +68,44 @@ export function read(driveDir: string, path: string): Promise<IpcResult<Served<n
 
 export function observe(driveDir: string): Promise<IpcResult<WireSyncStatus>> {
   return invokeCommand<WireSyncStatus>("observe", { driveDir });
+}
+
+/**
+ * The membership projection with the invitation ledger joined in:
+ * the viewer, its explicit permissions, and one row per tip member.
+ * Read-only; ledger writes ride their own ops. An unobserved drive
+ * refuses — never a known-but-empty roster.
+ */
+export function roster(driveDir: string): Promise<IpcResult<WireRoster>> {
+  return invokeCommand<WireRoster>("roster", { driveDir });
+}
+
+/**
+ * Record an invitation in this app's local ledger after the CLI
+ * invite wrote the sealed file: the device, where the file went,
+ * and the optional display label from the pairing material.
+ * Answers the server-stamped write time.
+ */
+export function recordInvitation(
+  driveDir: string,
+  device: string,
+  outPath: string,
+  label?: string | null,
+): Promise<IpcResult<RecordedInvitation>> {
+  return invokeCommand<RecordedInvitation>("record_invitation", {
+    driveDir,
+    device,
+    outPath,
+    label: label ?? null,
+  });
+}
+
+/**
+ * Forget one invitation: delete its ledger entry. Absence is still
+ * a success (`false`), never a refusal.
+ */
+export function dismissInvitation(driveDir: string, device: string): Promise<IpcResult<boolean>> {
+  return invokeCommand<boolean>("dismiss_invitation", { driveDir, device });
 }
 
 export function liveness(driveDir: string): Promise<IpcResult<WireLiveness>> {

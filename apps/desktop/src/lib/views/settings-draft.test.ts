@@ -54,7 +54,7 @@ test("changed rows validate fully before writing — no partial saves", () => {
   const inputs = { ...buildDraftInputs(configured, KEYS), open_timeout_secs: "60", max_admit_per_pass: "nope" };
   const draft = buildSparseDraft(inputs, [], configured, KEYS, parseBoundInput);
   expect(draft.set).toEqual({ open_timeout_secs: 60 });
-  expect(draft.errors["max_admit_per_pass"]).toMatch("max_admit_per_pass");
+  expect(draft.errors["max_admit_per_pass"]).toMatch("Sync work limit");
 });
 
 test("cleared keys skip validation and ride the clear list", () => {
@@ -67,7 +67,7 @@ test("cleared keys skip validation and ride the clear list", () => {
 test("storage reads and writes in GB, never in raw bytes", () => {
   const configured = { retained_bytes_quota: 1073741824 };
   const inputs = buildDraftInputs(configured, KEYS);
-  // A stored 1 GiB shows as "1 GB"; displaying it is not an edit.
+  // A stored 1 GiB shows as "1 GiB"; displaying it is not an edit.
   expect(inputs["retained_bytes_quota"]).toBe("1");
   expect(isDraftDirty(inputs, [], configured, KEYS)).toBe(false);
   expect(buildSparseDraft(inputs, [], configured, KEYS, parseBoundInput)).toEqual({

@@ -1,8 +1,8 @@
-// Copy and structure pins for the Settings Share card
-// (`SettingsView.svelte`): invite admits and seals, reissue reseals
-// an existing admission, pairing export writes public material. No
-// form carries secrets — device and key are the pairing material's
-// public lines — and no destination is ever silently overwritten.
+// Membership lives on the Devices tab (`DevicesView.svelte`):
+// no share forms render on Settings — no invite, no reissue, no
+// pairing-material export. The IPC arg builders stay (the Devices
+// track reuses them); only the surface moved. The app forwards
+// share operations to DevicesView, never from Settings.
 //
 // Run: `bun run test` from `apps/desktop/`.
 
@@ -10,42 +10,42 @@ import { expect, test } from "bun:test";
 
 const view = await Bun.file(`${import.meta.dir}/SettingsView.svelte`).text();
 const args = await Bun.file(`${import.meta.dir}/../ipc/provisioning-args.ts`).text();
+const app = await Bun.file(`${import.meta.dir}/../../App.svelte`).text();
 
-test("the share card names its three operations", () => {
-  expect(view).toContain("Share this drive");
-  expect(view).toContain("Invite a device");
-  expect(view).toContain("Reissue an invitation");
-  expect(view).toContain("This device's pairing material");
+test("no share surface renders on Settings", () => {
+  for (const line of [
+    "Share this drive",
+    "Invite a device",
+    "Reissue an invitation",
+    "This device's pairing material",
+    "64 hex characters",
+    "ToggleGroup",
+    "onInvite(",
+    "onReissue(",
+    "onPairingExport(",
+    "isPairingHex",
+  ]) {
+    expect(view).not.toContain(line);
+  }
 });
 
-test("pairing material is public, never secret", () => {
-  expect(view).toContain("two public lines, never secrets");
-  expect(view).toContain("no secrets");
-  expect(view).toContain("Safe to repeat: writing\n        again returns the same key.");
+test("the app forwards share operations to Devices, never from Settings", () => {
+  for (const line of [
+    "Invite device",
+    "Reissue invitation",
+    "Write pairing material",
+    "provisionInvite",
+    "provisionReissue",
+    "pairingExport",
+  ]) {
+    expect(app).toContain(line);
+  }
+  expect(app).toContain("DevicesView");
 });
 
-test("no destination is silently overwritten", () => {
-  expect(view).toContain("A new file — an existing path refuses rather than overwriting.");
-  const matches = view.match(/A new file — an existing path refuses rather than overwriting\./g);
-  expect(matches?.length).toBe(3);
-});
-
-test("the reader toggle admits less, not more", () => {
-  expect(view).toContain("Admit as a reader instead of a full member");
-  expect(view).toContain("checked={inviteReader}");
-});
-
-test("sharing reports render the observation, never the exit code", () => {
-  expect(view).toContain("{describeProvisionResult(shareReport)}");
-  expect(view).toContain("{membershipSummary(shareReport)}");
-  expect(view).toContain("onInvite(");
-  expect(view).toContain("onReissue(");
-  expect(view).toContain("onPairingExport(");
-});
-
-test("invite fields validate as pairing hex before any spawn", () => {
-  expect(view).toContain("isPairingHex(inviteDevice");
-  expect(view).toContain("isPairingHex(inviteKey");
+test("the arg builders stay for the Devices track", () => {
+  expect(args).toContain("buildInviteArgs");
+  expect(args).toContain("buildReissueArgs");
+  expect(args).toContain("buildPairingExportArgs");
   expect(args).toContain("isPairingHex");
-  expect(view).toContain('placeholder="64 hex characters"');
 });

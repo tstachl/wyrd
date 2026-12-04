@@ -65,17 +65,17 @@ test("background process uses observable-state wording", () => {
 });
 
 test("settings header, tooltip and null bound use the approved explanations", () => {
+  expect(settings).toContain("This drive's details, limits, files, and removal.");
   expect(settings).toContain(
-    "These settings let you change the limits for this drive.",
+    "Unchanged fields use Wyrd's default, which the app cannot see.",
   );
+  expect(settings).not.toContain("The app cannot see that default value, so it does not show a number");
   expect(settings).toContain("About these limits");
   // The null-bound badge names the default; the helper in
   // `format.ts` renders it for values.
   expect(settings).toContain("Using Wyrd's default");
   expect(formatSrc).toContain("Using Wyrd's default");
-  expect(settings).toContain(
-    "The app cannot see that default value, so it does not show a number",
-  );
+  expect(settings).not.toContain("These settings let you change the limits for this drive");
   expect(settings).not.toContain("configured bounds, as configured");
   expect(settings).not.toContain("About editing bounds");
   expect(settings).not.toContain("unknown to the shell");
@@ -92,13 +92,13 @@ test("one removal action offers keep-local-data and remove-local-data-too", () =
 
 test("removal states the membership, locality and terminal consequences once", () => {
   for (const line of [
-    "removing this drive ends this device's membership going forward",
-    "It does not erase copies this device already obtained",
-    "takes the drive's local data off the device",
-    "registry entry, service definition, credential item and group socket and label",
-    "the drive's service is stopped for this action and restarted if the removal is refused",
-    "No other member's copy changes",
-    "blocks stay recoverable from this device until overwritten",
+    "Both choices end this device's membership going forward",
+    "Neither erases copies this device already obtained",
+    "neither changes any other member's copy",
+    "Takes the directory, registry entry, service definition, credential item",
+    "group socket and label",
+    "The drive's service is stopped for this action and restarted if the removal is refused",
+    "The removed files' blocks stay recoverable from this device until overwritten",
     "the owner set becomes empty",
     "hand over ownership before removing if the drive should remain manageable",
     "A non-owner or a frozen drive is refused before anything is removed",

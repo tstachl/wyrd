@@ -9,7 +9,7 @@
 //
 // Run: `bun run test` from `apps/desktop/`.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
@@ -24,13 +24,16 @@ import type {
 import type { IpcResult } from "$lib/ipc/types.js";
 import type { Stamped } from "$lib/state/presentation.svelte.js";
 
-beforeEach(async () => {
+beforeAll(async () => {
   await GlobalRegistrator.register();
+});
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
 });
 
 afterEach(async () => {
   cleanup();
-  await GlobalRegistrator.unregister();
 });
 
 function snapshot(level: WireDiagnosticLevel, explicit = false): Stamped<Diagnostics> {

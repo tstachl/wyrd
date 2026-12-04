@@ -254,10 +254,12 @@ import type {
   DriveSettingsState,
   DriveView,
   EnablementState,
+  RecordedInvitation,
   RegistryState,
   ServiceState,
   SessionState,
   SettingsWriteReport,
+  WireRoster,
 } from "./results.js";
 
 test("drive availability states stay tagged and distinct", () => {
@@ -613,4 +615,49 @@ test("settings write report pairs the outcome with the observation", () => {
     observed: { state: "nosection", path: "/x/settings.json" },
   };
   expect(unverified.result).toEqual({ result: "unverified", reason: "verification read failed" });
+});
+
+// Roster mirrors. Source of truth: `roster_shapes_serialize_verbatim`
+// in `crates/wyrd-desktop/src/commands.rs` — pins the JSON the
+// backend produces. Roles and roster status are bare strings, never
+// tagged objects; `invited_at`/`label` absent from an uninvited row
+// arrive as `null`, never dropped; the record answer is a tuple
+// array; the dismiss answer is a bare boolean.
+test("roster carries the viewer, bare role strings, and nullable ledger fields", () => {
+  const roster: WireRoster = {
+    observed_at: 1700000000,
+    status: "Known",
+    viewer: {
+      device_id: "a".repeat(64),
+      can_invite: true,
+      can_remove: true,
+      can_transfer: true,
+      can_delete: true,
+    },
+    entries: [
+      {
+        device_id: "a".repeat(64),
+        role: "Owner",
+        invited_from_here: false,
+        invited_at: null,
+        label: "alpha",
+      },
+      {
+        device_id: "b".repeat(64),
+        role: "Member",
+        invited_from_here: true,
+        invited_at: 1700000001,
+        label: null,
+      },
+    ],
+  };
+  expect(roster.status).toBe("Known");
+  expect(roster.entries).toHaveLength(2);
+  expect(roster.entries[0]?.role).toBe("Owner");
+  expect(roster.entries[1]?.invited_at).toBe(1700000001);
+  const recorded: RecordedInvitation = ["b".repeat(64), 1700000001];
+  expect(Array.isArray(recorded)).toBe(true);
+  expect(recorded[1]).toBe(1700000001);
+  const dismissed: boolean = false;
+  expect(dismissed).toBe(false);
 });
