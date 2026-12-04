@@ -1,6 +1,6 @@
 use super::commands::device::{
     emit_pairing_material, pairing_material_text, parse_content_id, parse_snapshot_id,
-    parse_transition_id,
+    parse_transition_id, render_pairing_qr, show_plain_text,
 };
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
@@ -343,6 +343,60 @@ fn pairing_request_stdout_prints_file_identical_bytes() {
     command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
     command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
     assert!(!pair.pairing_file.exists(), "display mode writes no file");
+}
+
+/// The `--qr` flag stages through the same call and writes no
+/// file either: with no `out` the code prints to stdout, with
+/// one the file stays the offline fallback.
+#[test]
+fn pairing_request_qr_flag_needs_no_destination() {
+    // `--qr` without `out` replaces the text with the code; every
+    // other combination keeps the text (or the file). The desktop
+    // adapter parses the text channel and never passes `--qr`.
+    assert!(show_plain_text(None, false));
+    assert!(!show_plain_text(None, true));
+    let out = PathBuf::from("/tmp/pairing.txt");
+    assert!(show_plain_text(Some(&out), false));
+    assert!(show_plain_text(Some(&out), true));
+    let pair = Pair::new();
+    command(pair.newcomer_device(vec!["pairing-request".into(), "--qr".into()])).unwrap();
+    assert!(!pair.pairing_file.exists(), "qr display writes no file");
+}
+
+/// The terminal QR carries the exact staged bytes in scannable
+/// form: double-density block rows inside a quiet zone, one code
+/// per material, stable across renders. Longer material never
+/// renders a smaller grid.
+#[test]
+fn pairing_qr_renders_staged_bytes_as_blocks() {
+    let material = pairing_material_text(&wyrd_sync::runtime::PairingRequest {
+        device: device_id_of(&[0x33; 32]),
+        encryption_key: encryption_key_of(&[0x33; 32]),
+        label: None,
+    });
+    let first = render_pairing_qr(&material).unwrap();
+    // Block rows, not hex: the payload is encoded, not printed.
+    assert!(first.contains('█'), "dark modules render: {first:?}");
+    assert!(first.contains(' '), "light modules render: {first:?}");
+    assert!(first.ends_with('\n'));
+    let rows: Vec<&str> = first.lines().collect();
+    // Rectangular grid: every row the same width.
+    let width = rows[0].chars().count();
+    assert!(width > 0);
+    assert!(rows.iter().all(|row| row.chars().count() == width));
+    // Quiet zone: the outer rows and columns stay light so a
+    // camera finds the code's edges.
+    assert!(rows[0].trim().is_empty(), "top margin: {first:?}");
+    assert!(rows[rows.len() - 1].trim().is_empty());
+    assert!(rows
+        .iter()
+        .all(|row| row.starts_with(' ') && row.ends_with(' ')));
+    // Deterministic: the same material stages the same code.
+    assert_eq!(render_pairing_qr(&material).unwrap(), first);
+    // A labeled (longer) material never shrinks the grid.
+    let labeled = format!("{material}label Pad\n");
+    let labeled_rows = render_pairing_qr(&labeled).unwrap();
+    assert!(labeled_rows.lines().count() >= rows.len());
 }
 
 /// Pairing material stays the exact two lines unless `--label`
