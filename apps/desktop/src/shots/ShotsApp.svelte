@@ -262,6 +262,9 @@ host in milliseconds instead of behind a VM boot. -->
       onRotate={async () => demoReport()}
       onSetOwner={async () => demoReport()}
       onPairingExport={async () => demoReport()}
+      onPairingMaterial={async () =>
+        ok(`device ${"a".repeat(64)}\nencryption-key ${"c".repeat(64)}\n`)
+      }
       onOpenSettings={() => {}}
     />
   </section>
@@ -290,6 +293,9 @@ host in milliseconds instead of behind a VM boot. -->
       onRotate={async () => demoReport()}
       onSetOwner={async () => demoReport()}
       onPairingExport={async () => demoReport()}
+      onPairingMaterial={async () =>
+        ok(`device ${"a".repeat(64)}\nencryption-key ${"c".repeat(64)}\n`)
+      }
       onOpenSettings={() => {}}
     />
   </section>
@@ -318,6 +324,9 @@ host in milliseconds instead of behind a VM boot. -->
       onRotate={async () => demoReport()}
       onSetOwner={async () => demoReport()}
       onPairingExport={async () => demoReport()}
+      onPairingMaterial={async () =>
+        ok(`device ${"a".repeat(64)}\nencryption-key ${"c".repeat(64)}\n`)
+      }
       onOpenSettings={() => {}}
     />
   </section>
@@ -346,6 +355,9 @@ host in milliseconds instead of behind a VM boot. -->
       onRotate={async () => demoReport()}
       onSetOwner={async () => demoReport()}
       onPairingExport={async () => demoReport()}
+      onPairingMaterial={async () =>
+        ok(`device ${"a".repeat(64)}\nencryption-key ${"c".repeat(64)}\n`)
+      }
       onOpenSettings={() => {}}
     />
   </section>
@@ -374,6 +386,9 @@ host in milliseconds instead of behind a VM boot. -->
       onRotate={async () => demoReport()}
       onSetOwner={async () => demoReport()}
       onPairingExport={async () => demoReport()}
+      onPairingMaterial={async () =>
+        ok(`device ${"a".repeat(64)}\nencryption-key ${"c".repeat(64)}\n`)
+      }
       onOpenSettings={() => {}}
     />
   </section>

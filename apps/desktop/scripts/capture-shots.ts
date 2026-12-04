@@ -131,6 +131,13 @@ const SHOTS: Shot[] = [
     button: "Remove drive…",
     viewport: true,
   },
+  {
+    section: "devices-owner",
+    file: "28-pairing-display.png",
+    menu: "More device actions",
+    item: "Write pairing material…",
+    button: "Show pairing material",
+  },
 ];
 
 function outDir(): string {
@@ -238,7 +245,12 @@ async function main(): Promise<void> {
           await page.waitForTimeout(300);
         }
         if (shot.button !== undefined) {
-          await scope.getByRole("button", { name: shot.button }).click({ timeout: 5000 }).catch(() => {});
+          // Dialogs portal outside their section, so a button
+          // inside an open dialog misses the section scope —
+          // fall back to the page in that case.
+          const scoped = scope.getByRole("button", { name: shot.button });
+          const target = (await scoped.count()) > 0 ? scoped : page.getByRole("button", { name: shot.button });
+          await target.first().click({ timeout: 5000 }).catch(() => {});
           await page.waitForTimeout(300);
         }
         if (shot.fill !== undefined) {

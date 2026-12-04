@@ -81,6 +81,7 @@ function base(overrides: Record<string, unknown> = {}) {
     onRotate: async () => null,
     onSetOwner: async () => null,
     onPairingExport: async () => null,
+    onPairingMaterial: async () => ({ ok: true, value: "" }) as never,
     ...overrides,
   };
 }

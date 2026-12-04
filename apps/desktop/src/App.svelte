@@ -36,6 +36,7 @@
     onboardingNewPassphrase,
     onboardingVerify,
     pairingExport,
+    pairingMaterial,
     pauseDrive,
     policyStatus,
     provisionCreate,
@@ -65,6 +66,7 @@
     OnboardingCommitArgs,
     OnboardingVerifyArgs,
     PairingExportArgs,
+    PairingMaterialArgs,
     ProvisionCreateArgs,
     ProvisionDeleteArgs,
     ProvisionInviteArgs,
@@ -1732,6 +1734,10 @@
               onPairingExport={(args: PairingExportArgs) =>
                 runDeviceProvision(args.driveDir, "Write pairing material", () => pairingExport(args))
               }
+              // A local read, not a provision: no membership
+              // changes, so no roster refresh and no report —
+              // the dialog renders the text itself.
+              onPairingMaterial={(args: PairingMaterialArgs) => pairingMaterial(args)}
               onOpenSettings={() => presentation.selectView("settings")}
             />
             {#if unlockRefused !== null && unlockRefused.driveDir === selectedDriveDir}

@@ -7,8 +7,8 @@
   column.
 
   Owner actions ride the existing constrained CLI adapter (invite,
-  reissue, remove, rotate, set-owner, pairing export) plus the two
-  ledger ops (record, dismiss). `can_remove` means removing *other*
+  reissue, remove, rotate, set-owner, pairing export and pairing
+  display) plus the two ledger ops (record, dismiss). `can_remove` means removing *other*
   devices; self-removal always routes to the Settings leave/delete
   flow, so the self row never offers Remove. Destructive confirms
   show the device ID prominently with the label as secondary text,
@@ -28,6 +28,7 @@
   import CopyButton from "$lib/components/copy-button.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import RowMenu from "$lib/components/row-menu.svelte";
+  import qrcode from "qrcode-generator";
   import ObservedNote from "./ObservedNote.svelte";
   import { pickSaveFile } from "$lib/ipc/files.js";
   import type { Stamped, OwnerAvailability } from "$lib/state/presentation.svelte.js";
@@ -41,6 +42,7 @@
   import type { IpcResult } from "$lib/ipc/types.js";
   import type {
     PairingExportArgs,
+    PairingMaterialArgs,
     ProvisionInviteArgs,
     ProvisionReissueArgs,
     ProvisionRemoveArgs,
@@ -54,6 +56,7 @@
     buildRotateArgs,
     buildSetOwnerArgs,
     buildPairingExportArgs,
+    buildPairingMaterialArgs,
     isPairingHex,
     type CredentialMode,
   } from "$lib/ipc/provisioning-args.js";
@@ -110,6 +113,12 @@
     onSetOwner: (args: ProvisionSetOwnerArgs) => Promise<ProvisionReport | null>;
     /** Stage this device's pairing secret and write the public material (`device pairing-request`). */
     onPairingExport: (args: PairingExportArgs) => Promise<ProvisionReport | null>;
+    /**
+     * Read this device's pairing material text for display or
+     * copy (`device pairing-request` with no `out` path). No file
+     * is written and no membership is authored.
+     */
+    onPairingMaterial: (args: PairingMaterialArgs) => Promise<IpcResult<string>>;
     /** Leave for the Settings danger row, where removal lives. Absent keeps the plain pointer. */
     onOpenSettings?: () => void;
   }
@@ -134,6 +143,7 @@
     onRotate,
     onSetOwner,
     onPairingExport,
+    onPairingMaterial,
     onOpenSettings,
   }: Props = $props();
 
@@ -353,6 +363,12 @@
     if (picked !== null) inviteOut = picked;
   }
 
+  /** Same picker for the pairing material file; manual entry stays the fallback. */
+  async function browsePairingPath(): Promise<void> {
+    const picked = await pickSaveFile("Pairing material file");
+    if (picked !== null) pairingOut = picked;
+  }
+
   async function forgetConfirmed(): Promise<void> {
     const target = forgetTarget;
     if (target === null || rowBusy !== null) return;
@@ -447,6 +463,52 @@
   let pairingWorking = $state(false);
   let pairingReport = $state<ProvisionReport | null>(null);
   let pairingError = $state<string | null>(null);
+  // Display-first pairing material: the staged public text plus
+  // its QR, shown without writing a file. The text is exactly the
+  // two lines the file flow writes (device plus encryption key);
+  // the label input below stays out-of-band, as with the file.
+  let pairingText = $state<string | null>(null);
+  let pairingShowWorking = $state(false);
+  let pairingShowError = $state<string | null>(null);
+
+  /** QR for the staged material: auto version, M tolerance, SVG
+   * for crisp display at any size. The payload is the raw
+   * material text — the same bytes the file and the paste box
+   * carry, so every channel agrees. Black modules on white in
+   * both themes with a quiet-zone margin: the contrast scanners
+   * expect. Over-long input cannot reach here (the backend
+   * bounds it), and the encoder throw stays a missing code,
+   * never a crash. */
+  const pairingQrSvg = $derived.by(() => {
+    if (pairingText === null || pairingText.trim() === "") return null;
+    try {
+      const qr = qrcode(0, "M");
+      qr.addData(pairingText);
+      qr.make();
+      return qr.createSvgTag({ scalable: true });
+    } catch {
+      return null;
+    }
+  });
+
+  async function showPairing(): Promise<void> {
+    if (pairingShowWorking) return;
+    pairingShowWorking = true;
+    pairingShowError = null;
+    pairingText = null;
+    try {
+      const result = await onPairingMaterial(buildPairingMaterialArgs(shareInput()));
+      if (result.ok) {
+        pairingText = result.value;
+      } else {
+        pairingShowError = describe(result.error);
+      }
+    } catch (failure: unknown) {
+      pairingShowError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      pairingShowWorking = false;
+    }
+  }
 
   async function exportPairing(): Promise<void> {
     if (pairingOut.trim() === "" || pairingWorking) return;
@@ -469,7 +531,7 @@
     }
   }
 
-  const busy = $derived(pending || inviteWorking || rowBusy !== null || rotateWorking || pairingWorking);
+  const busy = $derived(pending || inviteWorking || rowBusy !== null || rotateWorking || pairingWorking || pairingShowWorking);
   const visibleEntries = $derived(showAllRows ? entries : entries.slice(0, 8));
 
   /** Tab-level overflow: epoch rotation runs at once, pairing
@@ -879,7 +941,7 @@
               Browse…
             </Button>
           </div>
-          <Field.Description>Where the sealed invitation is written for delivery on another channel. Refuses where the file already exists.</Field.Description>
+          <Field.Description>Where the sealed invitation is written for delivery on another channel. Refuses where the file already exists. Sealed files travel by file transfer — they are too large for QR codes.</Field.Description>
         </Field.Field>
         {/if}
       </Field.FieldGroup>
@@ -1079,27 +1141,75 @@
   </AlertDialog.Content>
 </AlertDialog.Root>
 
-<AlertDialog.Root open={pairingOpen} onOpenChange={(open) => { if (!open) pairingOpen = false; }}>
+<AlertDialog.Root open={pairingOpen} onOpenChange={(open) => { if (!open) { pairingOpen = false; pairingText = null; pairingShowError = null; } }}>
   <AlertDialog.Content>
     <AlertDialog.Header>
-      <AlertDialog.Title>Write pairing material</AlertDialog.Title>
+      <AlertDialog.Title>Pairing material</AlertDialog.Title>
       <AlertDialog.Description>
         Two public lines (device plus encryption key, no secrets) for delivery on another channel to
-        the owner, who admits this device. Re-running returns the same key.
+        the owner, who admits this device. Show them here for copy or QR, or write them to a file
+        for the offline fallback. Re-running returns the same key.
       </AlertDialog.Description>
     </AlertDialog.Header>
+    <!-- Display-first: stage and show the material without
+      requiring a file. The text below is exactly the bytes the
+      file flow writes, so scanning, copying, or pasting all
+      agree; the label input stays out-of-band, as with the file. -->
+    <div class="flex flex-wrap items-center gap-2 py-2">
+      <Button variant="outline" size="sm" disabled={busy || !credentialsReady} onclick={() => void showPairing()}>
+        {#if pairingShowWorking}
+          <Spinner data-icon="inline-start" />
+          Staging…
+        {:else}
+          Show pairing material
+        {/if}
+      </Button>
+    </div>
+    {#if pairingText !== null}
+      <div class="flex flex-col gap-2 rounded-lg border border-border/60 px-3 py-2 sm:flex-row sm:items-start sm:gap-4">
+        <div class="min-w-0 flex-1">
+          <p class="break-all font-mono text-xs">{pairingText}</p>
+          <p class="mt-2">
+            <CopyButton text={pairingText} label="pairing material" />
+          </p>
+          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Scan the code with the newcomer's camera, or copy the text — the same bytes the file below holds.
+          </p>
+        </div>
+        {#if pairingQrSvg !== null}
+          <div class="shrink-0 rounded-lg bg-white p-2" role="img" aria-label="QR code for this device's pairing material">
+            <div class="size-36 [&>svg]:block [&>svg]:size-full">{@html pairingQrSvg}</div>
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if pairingShowError !== null}
+      <Alert.Root variant="destructive">
+        <p>{pairingShowError}</p>
+      </Alert.Root>
+    {/if}
     <Field.FieldGroup>
       <Field.Field>
         <Field.Label for="devices-pairing-out">Material file</Field.Label>
-        <Input
-          id="devices-pairing-out"
-          class="font-mono"
-          autocomplete="off"
-          spellcheck={false}
-          disabled={busy}
-          placeholder="/path/to/pairing.txt"
-          bind:value={pairingOut}
-        />
+        <div class="flex items-center gap-2">
+          <Input
+            id="devices-pairing-out"
+            class="font-mono"
+            autocomplete="off"
+            spellcheck={false}
+            disabled={busy}
+            placeholder="/path/to/pairing.txt"
+            bind:value={pairingOut}
+          />
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onclick={() => void browsePairingPath()}
+          >
+            Browse…
+          </Button>
+        </div>
         <Field.Description>Refuses where the file already exists.</Field.Description>
       </Field.Field>
       <Field.Field>
