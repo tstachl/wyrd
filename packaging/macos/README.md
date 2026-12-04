@@ -341,10 +341,28 @@ the platform limit; the CLI now refuses such a deployment before the
 owner starts, naming the path and its length. The image carries an `Applications` symlink
 to `/Applications`, so the install is one drag. It builds through
 `build-bundle.sh` in the same profile-free posture as
-`--stable-identity --sign-appex`, stages one `Wyrd.app`, creates a
-UDZO image with `hdiutil`, signs and verifies the image, and writes
+`--stable-identity --sign-appex`, stages one `Wyrd.app`, styles the
+Finder window, compresses to UDZO with `hdiutil`, signs and verifies
+the image, and writes
 `<out>.info.txt` beside it with the tested revision, bundle version,
 macOS version, identity and the deviations below.
+
+The styled layout is Bone `#ECE7DA` with the Held-chain tracery at
+4%, the thin amber `#E3A13B` drag arrow with its `INSTALL` label, and
+the install sentence in Space Grotesk over IBM Plex Mono — the same
+tokens and faces as `apps/shared/brand/`. The Finder window is
+680x480 with 128px icons pinned at fixed positions; the volume name
+is the window title. Styling needs a GUI session: the builder mounts
+a read-write image at `/Volumes/Wyrd` (refusing when that path
+already exists, so it never styles someone else's mount) and drives
+Finder with AppleScript, then detaches and compresses. The backdrop
+itself is `packaging/macos/dmg-background.png` (1360x960, staged as
+`.background/background.png`, hidden from the icon view as a
+dot-directory). Its source is `dmg-background.svg` beside it, which
+references only the shared brand fonts; regenerate the PNG with
+`packaging/macos/render-dmg-background.sh` (WebKit snapshot through
+`snapshot-webview.swift`, macOS with an Aqua session only) and commit
+both files.
 
 This is **not** a release asset. There is no Developer ID, no
 `notarytool` submission and no stapled ticket; the release `.dmg`

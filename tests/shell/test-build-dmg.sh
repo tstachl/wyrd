@@ -77,20 +77,48 @@ match 'ditto "$APP" "$STAGE/Wyrd.app"' "$DMG_CODE" \
   || die "the image must stage one Wyrd.app"
 match '/bin/ln -s /Applications "$STAGE/Applications"' "$DMG_CODE" \
   || die "the image needs an Applications drop target"
-match 'hdiutil create -volname Wyrd -srcfolder "$STAGE"' "$DMG_CODE" \
-  || die "hdiutil must create the image from the staged folder only"
-match 'IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX")' "$DMG_CODE" \
-  || die "the image needs a directory outside -srcfolder"
-match 'IMAGE="$IMAGE_DIR/Wyrd.dmg"' "$DMG_CODE" \
-  || die "the image path is not outside the source folder"
-match '-format UDZO -ov "$IMAGE"' "$DMG_CODE" \
-  || die "the image format is not pinned to the sibling path"
+match 'BACKGROUND="$HERE/dmg-background.png"' "$DMG_CODE" \
+  || die "the styled backdrop is not pinned beside the builder"
+match 'mkdir -p "$STAGE/.background"' "$DMG_CODE" \
+  || die "the backdrop is not staged outside the icon view"
+match 'cp "$BACKGROUND" "$STAGE/.background/background.png"' "$DMG_CODE" \
+  || die "the backdrop is not copied into the image"
+match 'DMG background missing' "$DMG_CODE" \
+  || die "a missing backdrop is not refused clearly"
+match '/Volumes/Wyrd already exists' "$DMG_CODE" \
+  || die "a stale Wyrd mount is not refused before styling"
+match '-format UDRW -ov "$RW"' "$DMG_CODE" \
+  || die "styling does not go through a read-write image"
+match 'hdiutil attach -nobrowse -readwrite "$RW"' "$DMG_CODE" \
+  || die "the read-write image is not mounted"
+match 'hdiutil detach /Volumes/Wyrd' "$DMG_CODE" \
+  || die "the styled image is never detached"
+match 'hdiutil convert "$RW" -format UDZO' "$DMG_CODE" \
+  || die "the styled image is not compressed to UDZO"
+match 'background picture of viewOptions' "$DMG_CODE" \
+  || die "the Finder background picture is not set"
+match 'position of item "Wyrd.app"' "$DMG_CODE" \
+  || die "the Wyrd.app icon position is not pinned"
+match 'position of item "Applications"' "$DMG_CODE" \
+  || die "the Applications icon position is not pinned"
+match 'set icon size of viewOptions to 128' "$DMG_CODE" \
+  || die "the Finder icon size is not pinned"
+match 'IMAGE_DIR=""' "$DMG_CODE" \
+  || die "the image directory is not predeclared for the trap"
+match 'hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf "$STAGE" "$IMAGE_DIR"' "$DMG_CODE" \
+  || die "the trap must detach the mount and remove both temporary directories"
+nomatch 'hdiutil create -volname Wyrd -srcfolder "$STAGE"' "$DMG_CODE" \
+  || die "a direct -srcfolder UDZO records no icon positions or backdrop"
+match 'RW="$IMAGE_DIR/Wyrd-rw.dmg"' "$DMG_CODE" \
+  || die "the read-write image is not beside the final image"
+match 'hdiutil convert "$RW" -format UDZO' "$DMG_CODE" \
+  || die "the styled image is not compressed to UDZO"
+match '-o "$IMAGE"' "$DMG_CODE" \
+  || die "the compressed image is not written to the sibling path"
 nomatch '-ov "$STAGE/Wyrd.dmg"' "$DMG_CODE" \
   || die "an output inside -srcfolder fails with a misleading ENOSPC"
-match 'trap '\''rm -rf "$STAGE" "$IMAGE_DIR"'\''' "$DMG_CODE" \
-  || die "both temporary directories must be cleaned up"
 INIT_LINE=$(grep -n -F -- 'IMAGE_DIR=""' <<<"$DMG_CODE" | cut -d: -f1)
-TRAP_LINE=$(grep -n -F -- "trap 'rm -rf \"\$STAGE\" \"\$IMAGE_DIR\"'" <<<"$DMG_CODE" | cut -d: -f1)
+TRAP_LINE=$(grep -n -F -- 'rm -rf "$STAGE" "$IMAGE_DIR"' <<<"$DMG_CODE" | cut -d: -f1)
 IMAGE_MKDIR_LINE=$(grep -n -F -- 'wyrd-dmg-image.XXXXXX' <<<"$DMG_CODE" | cut -d: -f1)
 [ -n "$INIT_LINE" ] && [ -n "$TRAP_LINE" ] && [ -n "$IMAGE_MKDIR_LINE" ] \
   || die "cannot locate the image-dir init, trap or mktemp lines"
@@ -157,9 +185,33 @@ match 'build-dmg.sh' "$README_TEXT" \
   || die "the README must document the rehearsal image"
 match 'quarantined' "$README_TEXT" \
   || die "the README must record the Gatekeeper deviation"
+match 'dmg-background' "$README_TEXT" \
+  || die "the README must document the styled backdrop"
+match 'render-dmg-background.sh' "$README_TEXT" \
+  || die "the README must name the backdrop renderer"
 match 'tests/shell/test-build-dmg.sh' "$(cat "$WORKFLOW")" \
   || die "this test must be wired into CI"
 pass "documentation and CI wiring are present"
+
+BG_SVG="$ROOT/packaging/macos/dmg-background.svg"
+BG_PNG="$ROOT/packaging/macos/dmg-background.png"
+RENDER="$ROOT/packaging/macos/render-dmg-background.sh"
+SNAPSHOT="$ROOT/packaging/macos/snapshot-webview.swift"
+[[ -f "$BG_SVG" ]] || die "the backdrop source is missing"
+[[ -f "$BG_PNG" ]] || die "the rendered backdrop is missing"
+[[ -f "$RENDER" && -x "$RENDER" ]] || die "the backdrop renderer is missing or not executable"
+bash -n "$RENDER" || die "the backdrop renderer has a syntax error"
+[[ -f "$SNAPSHOT" ]] || die "the WebKit snapshot helper is missing"
+match 'ECE7DA' "$(cat "$BG_SVG")" || die "the backdrop source misses the Bone token"
+match 'E3A13B' "$(cat "$BG_SVG")" || die "the backdrop source misses the Amber token"
+match 'space-grotesk.woff2' "$(cat "$BG_SVG")" || die "the backdrop source does not use the brand font"
+if command -v file >/dev/null 2>&1; then
+    match '1360 x 960' "$(file --brief "$BG_PNG")" \
+        || die "the rendered backdrop is not 1360x960"
+    pass "the backdrop source, renderer and 1360x960 PNG are present"
+else
+    pass "the backdrop source and renderer are present (no file(1) for dimensions)"
+fi
 
 HELP="$(bash "$DMG" --help)"
 match 'Usage: build-dmg.sh' "$HELP" \
