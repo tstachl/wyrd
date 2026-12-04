@@ -87,8 +87,8 @@ match 'DMG background missing' "$DMG_CODE" \
   || die "a missing backdrop is not refused clearly"
 match '/Volumes/Wyrd already exists' "$DMG_CODE" \
   || die "a stale Wyrd mount is not refused before styling"
-match '-format UDRW -ov "$RW"' "$DMG_CODE" \
-  || die "styling does not go through a read-write image"
+match '-size "${RW_MB}m" -volname Wyrd' "$DMG_CODE" \
+  || die "styling does not size a blank read-write image"
 match 'hdiutil attach -nobrowse -readwrite "$RW"' "$DMG_CODE" \
   || die "the read-write image is not mounted"
 match 'hdiutil detach /Volumes/Wyrd' "$DMG_CODE" \

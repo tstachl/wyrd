@@ -222,7 +222,7 @@ fi
 NEED_MB=$(/usr/bin/du -sm "$STAGE" | cut -f1)
 RW_MB=$((NEED_MB + 120))
 /usr/bin/hdiutil create -size "${RW_MB}m" -volname Wyrd \
-    -fs HFS+ -format UDRW -ov "$RW" \
+    -fs HFS+ -ov "$RW" \
     || die "hdiutil could not create the read-write image."
 /usr/bin/hdiutil attach -nobrowse -readwrite "$RW" >/dev/null \
     || die "hdiutil could not mount the read-write image."
