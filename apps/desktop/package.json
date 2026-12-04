@@ -7,8 +7,10 @@
   "scripts": {
     "dev": "vite build --watch",
     "build": "vite build",
+    "build:shots": "vite build --config vite.shots.config.ts",
     "dev:ui": "vite",
     "preview": "vite preview",
+    "preview:shots": "vite preview --outDir dist-shots --port 8123 --strictPort",
     "test": "bun test --isolate --preload ./test-setup.ts",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
   },
