@@ -11,7 +11,7 @@ a new dependency; `../contracts/trust.md`, `../contracts/object-model.md`,
 conflict with this note. Target: normative contract language at the v0.8
 protocol compatibility and security freeze (`ROADMAP.md`, v0.8).
 
-Readiness of this note, in three parts that must not be collapsed:
+Readiness of this note, in four parts that must not be collapsed:
 
 - **Architecture accepted (proposed):** Wyrd pursues PQ migration without
   changing its content-addressing model or rewriting history.
@@ -23,12 +23,13 @@ Readiness of this note, in three parts that must not be collapsed:
   language; retrospective semantics are specified. The provenance
   mechanism is the must-resolve item before this architecture is
   called complete.
-- **Crypto-agility target specified (proposed):** after the v0.8 freeze,
-  a compromised algorithm is replaced by vendoring an audited
-  implementation, adding one suite-registry row, and flipping a config
-  value — no format change, no re-admission (identity excepted), no
-  flag day. The five pre-freeze enablers below are the work that makes
-  this true; without them the swap is a migration, not a config change.
+- **Migration architecture specified (proposed):** after the v0.8
+  freeze, a compromised algorithm is replaced through the fastest
+  correct path per component — new suite id, audited implementation,
+  recipient re-keying where needed, epoch rotation — with old
+  constructions staying readable. The five pre-freeze enablers below
+  are the work that makes this fast; without them the migration is a
+  redesign, not a rotation.
 - **Implementation deferred:** until the v0.8 contract freeze and the T11
   dependency requirements are satisfied.
 
@@ -42,8 +43,8 @@ Done means: suite identifiers, key types, downgrade-resistant
 negotiation, and epoch-scoped suite introduction are pinned in the
 contracts; old classical-only envelopes stay readable under their
 declared semantics; new envelopes cannot silently downgrade; the
-config-file swap target is specified with its five pre-freeze
-enablers; and no post-quantum dependency has landed until an audited
+per-component migration paths are specified with their five
+pre-freeze enablers; and no post-quantum dependency has landed until an audited
 implementation satisfies T11 (`../contracts/trust.md`).
 
 ## Threat model
@@ -257,10 +258,11 @@ is the must-resolve item before this architecture is called complete.
   capability, or a selection below either participant's floor fails
   closed. Capability-based negotiation never authorizes security
   downgrade: suite advertisement alone is not a security property.
-- New constructions arrive with new epochs and new envelope versions;
-  old epochs keep their construction (upgrade invariant 7). Envelope
-  versioning follows the existing `SEAL_VERSION` / `ROTATION_VERSION` /
-  `CONTROL_VERSION` pattern. The registry below is narrow — one table
+- New constructions arrive with new epochs and new suite versions;
+  old epochs keep their construction (upgrade invariant 7). The suite
+  identifier is the construction version; envelope framing versions
+  (`SEAL_VERSION` / `ROTATION_VERSION` / `CONTROL_VERSION`) name only
+  the layout. The registry below is narrow — one table
   from suite id to constructors — not a dynamic plugin framework.
 - Framing version handles layout; the suite selects the construction.
   All algorithm-variable material (KEM keys and ciphertexts, nonces,
@@ -292,22 +294,32 @@ multiply across every transition, snapshot, invitation, and
 per-recipient wrap. The v1 design measures bytes per artifact,
 verification time, and constrained-transport impact before freezing.
 
-## Crypto agility: the config-file swap target
+## Crypto agility: the fastest correct migration
 
-After the v0.8 freeze, responding to a compromised algorithm is
-exactly this, and nothing else:
+After the v0.8 freeze, replacing a compromised algorithm follows the
+fastest path that is still correct — per component, with no shortcuts
+through trust. The shared machinery is:
 
 1. Vendor an audited implementation crate (T11 unchanged).
 2. Add one row to the suite registry: id to KEM, AEAD, KDF, contexts,
-   parameters.
-3. Flip `mint_suite` in config; rotate epochs so new material uses it.
-4. Old code paths stay to read history (upgrade invariant 8). No
-   format change, no re-admission (identity excepted below), no flag
-   day.
+   parameters. The registry only grows after the freeze; removing a
+   suite is a separate migration with its own acceptance.
+3. Ship the new construction behind the existing traits (`Kem`,
+   `Aead`, `Signer`) so call sites do not change.
+4. Provision recipient keys where the component needs them (key
+   establishment below — a registry row alone seals nothing).
+5. Rotate epochs so new material uses the new suite. Old code paths
+   stay to read history (upgrade invariants 3 and 8).
 
-The honest semantics: a swap changes only what is minted. Reads are
-append-only — an old suite can be distrusted (checkpoints, above) but
-never unread. The config therefore carries three knobs, not one:
+Versioning rule, used by every path below: the suite identifier is
+the construction version and rides authenticated in every envelope
+(header plus AAD or signed preimage); the framing version names only
+the layout. A new suite inside existing framing needs no framing
+bump — that is what length-prefixed fields buy. A layout change
+takes a framing bump under the existing pattern. Unknown suite ids
+fail closed on old code; old suites stay readable on new code.
+
+The config steers the migration but does not complete it:
 
 ```toml
 [crypto]
@@ -316,10 +328,18 @@ read_suites = ["wyrd-suite-1"]    # accepted for open and verify; history stays 
 min_mint_suite = "wyrd-suite-1"   # floor for newly accepted epochs (distinct from reads)
 ```
 
-Without the third knob, "stop minting" and "stop trusting" collapse
-into one setting, and operators cannot tell them apart. The registry
-only grows after the freeze: adding a suite is a config-level event;
-removing one is a separate migration with its own acceptance.
+- `mint_suite` selects the construction for newly minted envelopes.
+- `read_suites` lists what opens and verifies; history stays
+  readable.
+- `min_mint_suite` floors newly accepted epochs. Comparison uses the
+  registry's maintainer-declared security rank, not string or
+  insertion order; an unknown floor value fails closed. Ranks are
+  proposed here and normative at v0.8.
+
+A migration changes only what is minted. Reads are append-only — an
+old suite can be distrusted (checkpoints, above) but never unread.
+"Stop minting" and "stop trusting" stay distinct settings, so
+operators cannot confuse them.
 
 ### The five pre-freeze enablers
 
@@ -377,15 +397,30 @@ After the freeze, introducing any of them is itself a compat event.
    note already sketches. Without this, no KEM swap is possible at
    all.
 
-### What the swap covers, and what it does not
+### What each component migration takes
 
-- **Symmetric AEAD: a focused project.** The funnel exists; the work
-  is parameterizing nonce sizes and contexts. Days to weeks once the
-  framing enabler lands.
-- **Key establishment: a designed multi-envelope migration.** New
-  envelope versions with parallel parse paths and dual-wrap
-  transition, plus negotiation (enabler 4) and the T11 audit gate.
-  The P2 scope is correct as drawn.
+- **Symmetric AEAD: parameterize and rotate.** The funnel exists
+  (`wyrd-sync/src/keys/aead.rs`); the work is parameterizing nonce
+  sizes and per-suite contexts. New suite id, same framing, epoch
+  rotation. No recipient action: epoch secret agreement is local
+  derivation, not a key exchange. Days to weeks once the framing
+  enabler lands.
+- **Key establishment: the full drill.** New suite id in existing
+  framing (length-prefixing removes the framing bump), with parallel
+  code paths for both suites during transition:
+  1. Recipients generate new-suite keys and register them through
+     authenticated admission or registration — bound to the existing
+     `DeviceId`, no re-admission of identity. Nothing seals until
+     this lands: there must be something to seal to.
+  2. The owner dual-wraps new epoch material to both old and new
+     recipient keys while the membership is mixed.
+  3. `mint_suite` flips; new epochs seal to new keys only.
+  4. Classical-only recipients stop being eligible for new epochs at
+     the declared point — an explicit rule, not silent exclusion.
+     They keep reading old epochs under existing semantics.
+  Old suites stay readable; old code fails closed on the new suite
+  id. This is the expensive path, and the P2 scope is drawn around
+  it.
 - **Identity and signatures: a trust migration, never a swap.**
   `DeviceId` is secp256k1 plus Nostr, and 64-byte signatures are
   structural in transition encoding and validation. A PQ identity is
@@ -426,10 +461,14 @@ When implementation lands, it demonstrates, at minimum:
 - `layer_contracts` and T11 gates green; no wire bytes outside the
   pinned surface.
 - Agility acceptance: the mint, read, and minimum-mint triple is
-  honored — a swap changes minting only, never readability; a new
-  suite inside existing framing decodes without a framing bump while
-  old code fails closed on its unknown suite id; stripped suite ids
-  (header or capability-advertisement) fail rather than fall back;
+  honored — a migration changes minting only, never readability; a
+  new suite inside existing framing decodes without a framing bump
+  while old code fails closed on its unknown suite id; stripped suite
+  ids (header or capability-advertisement) fail rather than fall
+  back; new epochs refuse recipients with no registered key for the
+  suite instead of sealing to nothing; mixed classical/PQ
+  memberships deliver under explicit rules, never silent downgrade;
+  malformed or over-ceiling length-prefixed material fails closed;
   and the registry grows without removing old rows.
 
 ## Staging
@@ -437,7 +476,7 @@ When implementation lands, it demonstrates, at minimum:
 | Phase | Deliverable | Constraint |
 |---|---|---|
 | Now | This note + substrate inventory as code | Docs and tests only; no v0 changes |
-| v0.8 freeze | Normative suite/negotiation/checkpoint language in `trust.md` + `upgrade-contract.md`, including the five agility enablers: authenticated suite ids, length-prefixed framing, registry plus traits, negotiation floors, multi-key registration, mailbox framing | Contracts change, v0 envelopes don't |
+| v0.8 freeze | Normative suite/negotiation/checkpoint language in `trust.md` + `upgrade-contract.md`, including the agility enablers: authenticated suite ids, length-prefixed framing, registry plus traits, negotiation floors, multi-key registration, and mailbox framing | Contracts change, v0 envelopes don't |
 | Before v1.0 | Hybrid envelopes + hybrid authorization, interop + overhead evidence | Only behind audited implementations (T11) |
 | Post-v1.0 | Existing-data migration and classical retirement | Explicit re-encryption strategy; honest retrospective promise |
 
