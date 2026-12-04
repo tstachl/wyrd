@@ -195,7 +195,7 @@ fi
 STAGE=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg.XXXXXX") \
     || die "cannot create a staging directory."
 IMAGE_DIR=""
-trap '/usr/bin/hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
+trap 'rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
 IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX") \
     || die "cannot create an image directory."
 IMAGE="$IMAGE_DIR/Wyrd.dmg"
@@ -219,6 +219,9 @@ cp "$BACKGROUND" "$STAGE/.background/background.png"
 if [ -e /Volumes/Wyrd ]; then
     die "/Volumes/Wyrd already exists; detach it before styling (the Finder window title is the volume name)."
 fi
+# Arm the detach only now: the stale-mount refusal above exits through
+# the plainer trap, so a refused run never touches someone else's mount.
+trap '/usr/bin/hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
 NEED_MB=$(/usr/bin/du -sm "$STAGE" | cut -f1)
 RW_MB=$((NEED_MB + 120))
 /usr/bin/hdiutil create -size "${RW_MB}m" -volname Wyrd \
@@ -255,6 +258,13 @@ tell application "Finder"
 end tell
 APPLESCRIPT
 sleep 3
+# Fail closed on a slow Finder: without a freshly written .DS_Store
+# the convert below would embalm an unstyled window, and neither
+# codesign nor hdiutil verify can tell. The trap still detaches.
+[ -s /Volumes/Wyrd/.DS_Store ] \
+    || die "Finder did not record the styled view; detach /Volumes/Wyrd if it is still mounted."
+[ -s /Volumes/Wyrd/.background/background.png ] \
+    || die "the staged backdrop is missing from the read-write image."
 /usr/bin/hdiutil detach /Volumes/Wyrd >/dev/null \
     || die "hdiutil could not detach the styled image; detach /Volumes/Wyrd and retry."
 /usr/bin/hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$IMAGE" \

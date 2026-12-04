@@ -356,9 +356,11 @@ is the window title. Styling needs a GUI session: the builder mounts
 a read-write image at `/Volumes/Wyrd` (refusing when that path
 already exists, so it never styles someone else's mount) and drives
 Finder with AppleScript, then detaches and compresses. The backdrop
-itself is `packaging/macos/dmg-background.png` (1360x960, staged as
-`.background/background.png`, hidden from the icon view as a
-dot-directory). Its source is `dmg-background.svg` beside it, which
+itself is `packaging/macos/dmg-background.png` (1360x960 at 144dpi,
+staged as `.background/background.png`, hidden from the icon view as
+a dot-directory). The density mark is load-bearing: Finder maps
+background pixels to points, so a 72dpi re-export draws double size
+with the arrow and footer out of frame. Its source is `dmg-background.svg` beside it, which
 references only the shared brand fonts; regenerate the PNG with
 `packaging/macos/render-dmg-background.sh` (WebKit snapshot through
 `snapshot-webview.swift`, macOS with an Aqua session only) and commit

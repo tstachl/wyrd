@@ -105,8 +105,14 @@ match 'set icon size of viewOptions to 128' "$DMG_CODE" \
   || die "the Finder icon size is not pinned"
 match 'IMAGE_DIR=""' "$DMG_CODE" \
   || die "the image directory is not predeclared for the trap"
+match 'trap '"'"'rm -rf "$STAGE" "$IMAGE_DIR"'"'"'' "$DMG_CODE" \
+  || die "the refusal path must clean only the temporary directories"
 match 'hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf "$STAGE" "$IMAGE_DIR"' "$DMG_CODE" \
-  || die "the trap must detach the mount and remove both temporary directories"
+  || die "the styling trap must detach the mount and remove both temporary directories"
+match '/Volumes/Wyrd/.DS_Store' "$DMG_CODE" \
+  || die "the styled view is not asserted before compression"
+match '/Volumes/Wyrd/.background/background.png' "$DMG_CODE" \
+  || die "the staged backdrop is not asserted before compression"
 nomatch 'hdiutil create -volname Wyrd -srcfolder "$STAGE"' "$DMG_CODE" \
   || die "a direct -srcfolder UDZO records no icon positions or backdrop"
 match 'RW="$IMAGE_DIR/Wyrd-rw.dmg"' "$DMG_CODE" \
@@ -118,13 +124,18 @@ match '-o "$IMAGE"' "$DMG_CODE" \
 nomatch '-ov "$STAGE/Wyrd.dmg"' "$DMG_CODE" \
   || die "an output inside -srcfolder fails with a misleading ENOSPC"
 INIT_LINE=$(grep -n -F -- 'IMAGE_DIR=""' <<<"$DMG_CODE" | cut -d: -f1)
-TRAP_LINE=$(grep -n -F -- 'rm -rf "$STAGE" "$IMAGE_DIR"' <<<"$DMG_CODE" | cut -d: -f1)
+TRAP1_LINE=$(grep -n -F -- "trap 'rm -rf \"\$STAGE\" \"\$IMAGE_DIR\"'" <<<"$DMG_CODE" | cut -d: -f1)
 IMAGE_MKDIR_LINE=$(grep -n -F -- 'wyrd-dmg-image.XXXXXX' <<<"$DMG_CODE" | cut -d: -f1)
-[ -n "$INIT_LINE" ] && [ -n "$TRAP_LINE" ] && [ -n "$IMAGE_MKDIR_LINE" ] \
-  || die "cannot locate the image-dir init, trap or mktemp lines"
-[ "$INIT_LINE" -lt "$TRAP_LINE" ] && [ "$TRAP_LINE" -lt "$IMAGE_MKDIR_LINE" ] \
-  || die "the trap must be installed before the second mktemp"
-pass "cleanup trap precedes the second allocation"
+STALE_LINE=$(grep -n -F -- '/Volumes/Wyrd already exists' <<<"$DMG_CODE" | cut -d: -f1)
+TRAP2_LINE=$(grep -n -F -- 'hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf' <<<"$DMG_CODE" | cut -d: -f1)
+[ -n "$INIT_LINE" ] && [ -n "$TRAP1_LINE" ] && [ -n "$IMAGE_MKDIR_LINE" ] \
+    && [ -n "$STALE_LINE" ] && [ -n "$TRAP2_LINE" ] \
+  || die "cannot locate the trap, stale-check or mktemp lines"
+[ "$INIT_LINE" -lt "$TRAP1_LINE" ] && [ "$TRAP1_LINE" -lt "$IMAGE_MKDIR_LINE" ] \
+  || die "the plain trap must be installed before the second mktemp"
+[ "$IMAGE_MKDIR_LINE" -lt "$STALE_LINE" ] && [ "$STALE_LINE" -lt "$TRAP2_LINE" ] \
+  || die "the detach trap must arm only after the stale-mount refusal"
+pass "the refusal path never detaches; styling arms the detach after"
 match 'mv -f -- "$IMAGE" "$OUT"' "$DMG_CODE" \
   || die "the verified image must be moved to the output"
 match 'codesign --force --sign "$IDENTITY" "$IMAGE"' "$DMG_CODE" \
@@ -187,6 +198,8 @@ match 'quarantined' "$README_TEXT" \
   || die "the README must record the Gatekeeper deviation"
 match 'dmg-background' "$README_TEXT" \
   || die "the README must document the styled backdrop"
+match '144dpi' "$README_TEXT" \
+  || die "the README must name the load-bearing density mark"
 match 'render-dmg-background.sh' "$README_TEXT" \
   || die "the README must name the backdrop renderer"
 match 'tests/shell/test-build-dmg.sh' "$(cat "$WORKFLOW")" \
@@ -204,6 +217,8 @@ bash -n "$RENDER" || die "the backdrop renderer has a syntax error"
 [[ -f "$SNAPSHOT" ]] || die "the WebKit snapshot helper is missing"
 match 'pHYs' "$(cat "$RENDER")" || die "the renderer does not mark Retina density"
 match '5669' "$(cat "$RENDER")" || die "the renderer misses the 144dpi density"
+nomatch 'ibm-plex-mono-400' "$(cat "$RENDER")" \
+  || die "the renderer stages a font the source never references"
 match 'ECE7DA' "$(cat "$BG_SVG")" || die "the backdrop source misses the Bone token"
 match 'E3A13B' "$(cat "$BG_SVG")" || die "the backdrop source misses the Amber token"
 match 'space-grotesk.woff2' "$(cat "$BG_SVG")" || die "the backdrop source does not use the brand font"

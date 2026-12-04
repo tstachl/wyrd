@@ -54,7 +54,7 @@ for TOOL in /usr/bin/mktemp /usr/bin/sips /usr/bin/swift; do
 done
 SVG="$HERE/dmg-background.svg"
 [ -f "$SVG" ] || die "background source missing: $SVG"
-for FONT in space-grotesk.woff2 ibm-plex-mono-400.woff2 ibm-plex-mono-500.woff2; do
+for FONT in space-grotesk.woff2 ibm-plex-mono-500.woff2; do
     [ -f "$ROOT/apps/shared/brand/fonts/$FONT" ] \
         || die "brand font missing: apps/shared/brand/fonts/$FONT"
 done
@@ -76,7 +76,6 @@ trap 'rm -rf "$STAGE"' EXIT HUP INT TERM
 mkdir -p "$STAGE/fonts"
 cp "$SVG" "$STAGE/dmg-background.svg"
 cp "$ROOT/apps/shared/brand/fonts/space-grotesk.woff2" \
-    "$ROOT/apps/shared/brand/fonts/ibm-plex-mono-400.woff2" \
     "$ROOT/apps/shared/brand/fonts/ibm-plex-mono-500.woff2" \
     "$STAGE/fonts/"
 
