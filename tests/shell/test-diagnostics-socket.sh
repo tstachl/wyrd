@@ -25,7 +25,7 @@ RUST_CMD="$ROOT/crates/wyrd-desktop/src/commands/mod.rs"
 RESULTS="$ROOT/apps/desktop/src/lib/ipc/results.ts"
 OPS="$ROOT/apps/desktop/src/lib/ipc/operations.ts"
 CARD="$ROOT/apps/desktop/src/lib/views/DiagnosticsCard.svelte"
-SETTINGS="$ROOT/apps/desktop/src/lib/views/SettingsView.svelte"
+UNAVAILABLE="$ROOT/apps/desktop/src/lib/views/UnavailableView.svelte"
 APP="$ROOT/apps/desktop/src/App.svelte"
 PRESENT="$ROOT/apps/desktop/src/lib/state/presentation.svelte.ts"
 CONTRACT="$ROOT/docs/contracts/trust.md"
@@ -101,8 +101,8 @@ need 'socketResolution.drive_id' "$CARD" \
     "frontend: registry drive id not shown"
 need 'No identity, passphrase, ciphertext or file content is included.' "$CARD" \
     "frontend: no-secret disclosure missing"
-need 'socketResolution' "$SETTINGS" \
-    "frontend: settings view does not pass the resolution"
+need 'socketResolution' "$UNAVAILABLE" \
+    "frontend: unavailable overlay does not pass the resolution"
 need 'refreshSocketResolution' "$APP" \
     "frontend: app does not read the resolution"
 need 'storeSocketResolution' "$PRESENT" \
