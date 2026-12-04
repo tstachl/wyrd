@@ -199,14 +199,76 @@ trap 'rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
 IMAGE_DIR=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/wyrd-dmg-image.XXXXXX") \
     || die "cannot create an image directory."
 IMAGE="$IMAGE_DIR/Wyrd.dmg"
+RW="$IMAGE_DIR/Wyrd-rw.dmg"
+# The styled Finder backdrop: Bone with Held-chain tracery, the amber
+# drag arrow and the install sentence in the brand voices. The PNG is
+# derived and checked in; its source is dmg-background.svg beside it.
+BACKGROUND="$HERE/dmg-background.png"
+[ -f "$BACKGROUND" ] || die "DMG background missing: $BACKGROUND (regenerate with packaging/macos/render-dmg-background.sh)."
 /usr/bin/ditto "$APP" "$STAGE/Wyrd.app"
 # The drag target, so the install needs no second Finder window. The
 # decided bundle layout stays one app; this symlink is just the drop
 # point beside it.
+mkdir -p "$STAGE/.background"
+cp "$BACKGROUND" "$STAGE/.background/background.png"
 /bin/ln -s /Applications "$STAGE/Applications"
-/usr/bin/hdiutil create -volname Wyrd -srcfolder "$STAGE" \
-    -format UDZO -ov "$IMAGE" \
-    || die "hdiutil could not create the image."
+# Style through a read-write image: a direct -srcfolder UDZO records
+# neither icon positions nor the background picture. The window title
+# is the volume name, so a stale Wyrd mount would style the wrong
+# disk: refuse instead of detaching someone else's volume.
+if [ -e /Volumes/Wyrd ]; then
+    die "/Volumes/Wyrd already exists; detach it before styling (the Finder window title is the volume name)."
+fi
+# Arm the detach only now: the stale-mount refusal above exits through
+# the plainer trap, so a refused run never touches someone else's mount.
+trap '/usr/bin/hdiutil detach /Volumes/Wyrd >/dev/null 2>&1 || true; rm -rf "$STAGE" "$IMAGE_DIR"' EXIT HUP INT TERM
+NEED_MB=$(/usr/bin/du -sm "$STAGE" | cut -f1)
+RW_MB=$((NEED_MB + 120))
+/usr/bin/hdiutil create -size "${RW_MB}m" -volname Wyrd \
+    -fs HFS+ -ov "$RW" \
+    || die "hdiutil could not create the read-write image."
+/usr/bin/hdiutil attach -nobrowse -readwrite "$RW" >/dev/null \
+    || die "hdiutil could not mount the read-write image."
+/usr/bin/ditto "$STAGE" /Volumes/Wyrd \
+    || die "could not stage the bundle into the read-write image."
+/usr/bin/osascript <<'APPLESCRIPT' \
+    || die "Finder styling failed; detach /Volumes/Wyrd if it is still mounted."
+tell application "Finder"
+    tell disk "Wyrd"
+        open
+        delay 1
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set bounds of container window to {200, 120, 880, 600}
+        set viewOptions to icon view options of container window
+        set arrangement of viewOptions to not arranged
+        set icon size of viewOptions to 128
+        set text size of viewOptions to 13
+        set label position of viewOptions to bottom
+        set background picture of viewOptions to POSIX file "/Volumes/Wyrd/.background/background.png" as alias
+        set position of item "Wyrd.app" of container window to {170, 205}
+        set position of item "Applications" of container window to {510, 205}
+        close
+        open
+        delay 2
+        close
+    end tell
+    delay 1
+end tell
+APPLESCRIPT
+sleep 3
+# Fail closed on a slow Finder: without a freshly written .DS_Store
+# the convert below would embalm an unstyled window, and neither
+# codesign nor hdiutil verify can tell. The trap still detaches.
+[ -s /Volumes/Wyrd/.DS_Store ] \
+    || die "Finder did not record the styled view; detach /Volumes/Wyrd if it is still mounted."
+[ -s /Volumes/Wyrd/.background/background.png ] \
+    || die "the staged backdrop is missing from the read-write image."
+/usr/bin/hdiutil detach /Volumes/Wyrd >/dev/null \
+    || die "hdiutil could not detach the styled image; detach /Volumes/Wyrd and retry."
+/usr/bin/hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$IMAGE" \
+    || die "hdiutil could not compress the styled image."
 # Signing the image gives a verifiable signature on the artifact. It is
 # not a notarization ticket and does not change Gatekeeper's verdict.
 wyrd_require_unambiguous_identity "$IDENTITY" || die "ambiguous signing identity $IDENTITY."

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="960" viewBox="0 0 1360 960">
+  <!--
+    Wyrd DMG background (2x for a 680x480 Finder window).
+    Render with packaging/macos/render-dmg-background.sh into
+    dmg-background.png; never hand-edit the PNG.
+    Hex literals mirror apps/shared/brand/tokens.json
+    (Ink #121614, Bone #ECE7DA, Amber #E3A13B, Smoke #4A4F4B).
+    Type comes from the shared brand source (staged beside this
+    file at render time): Space Grotesk for the human voice,
+    IBM Plex Mono for the technical label. No second font copy.
+  -->
+  <style>
+    @font-face { font-family: 'WyrdGrotesk'; src: url('fonts/space-grotesk.woff2') format('woff2'); font-weight: 400 700; }
+    @font-face { font-family: 'WyrdMono'; src: url('fonts/ibm-plex-mono-500.woff2') format('woff2'); font-weight: 500; }
+  </style>
+  <rect width="1360" height="960" fill="#ECE7DA"/>
+
+  <!-- Held-chain tracery: the true 3-node W, oversized and clipped,
+       Ink at 4%. Symmetric about the window centre; the middle peak
+       frames the arrow, the outer peaks anchor the icon columns. -->
+  <g stroke="#121614" stroke-opacity="0.04" fill="none" stroke-width="10"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M115 60 L397.5 1114 L680 60 L962.5 1114 L1245 60"/>
+  </g>
+  <g fill="#121614" fill-opacity="0.04">
+    <circle cx="115" cy="60" r="26"/>
+    <circle cx="680" cy="60" r="26"/>
+    <circle cx="1245" cy="60" r="26"/>
+  </g>
+
+  <!-- Drag affordance: thin amber arrow with a mono label. -->
+  <g stroke="#E3A13B" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M600 380 L745 380"/>
+    <path d="M715 352 L745 380 L715 408"/>
+  </g>
+  <text x="680" y="448" font-family="WyrdMono, monospace" font-weight="500" font-size="25"
+        letter-spacing="6" text-anchor="middle" fill="#E3A13B">INSTALL</text>
+
+  <!-- Footer: hairline plus the install sentence in the brand voices. -->
+  <rect x="140" y="660" width="1080" height="2" fill="#4A4F4B" fill-opacity="0.5"/>
+  <text x="680" y="772" font-family="WyrdGrotesk, sans-serif" font-weight="600" font-size="46"
+        text-anchor="middle" fill="#121614">Drag Wyrd to Applications</text>
+  <text x="680" y="828" font-family="WyrdGrotesk, sans-serif" font-weight="400" font-size="29"
+        text-anchor="middle" fill="#4A4F4B">Your data. Its own history.</text>
+</svg>
