@@ -17,16 +17,19 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
 import StatusView from "./StatusView.svelte";
-import type {
-  Served,
-  WireFreshness,
-  WireLiveness,
-  WirePolicyStatus,
-  WireSyncStatus,
-} from "$lib/ipc/results.js";
+import {
+  AUTHOR_A,
+  AUTHOR_B,
+  freshness,
+  HEAD_A,
+  HEAD_B,
+  liveness,
+  observe,
+  statusSnapshot,
+} from "../../shots/fixtures.js";
+import type { Served, WirePolicyStatus } from "$lib/ipc/results.js";
 import type { IpcResult } from "$lib/ipc/types.js";
 import type { PolicyCounts } from "$lib/ipc/operations.js";
-import type { StatusSnapshot } from "$lib/state/presentation.svelte.js";
 
 beforeAll(async () => {
   await GlobalRegistrator.register();
@@ -40,85 +43,10 @@ afterEach(async () => {
   cleanup();
 });
 
-const AUTHOR_A = "a".repeat(64);
-const AUTHOR_B = "b".repeat(64);
-const HEAD_A = "c".repeat(64);
-const HEAD_B = "d".repeat(64);
-
-function observe(overrides: Partial<WireSyncStatus> = {}): WireSyncStatus {
-  return {
-    tip: { epoch: 3, transition_id: "e".repeat(64), members_root: "f0".repeat(32), owners_root: "f1".repeat(32), readers_root: "f2".repeat(32) },
-    held_epochs: [3],
-    obligations: { announcements: [], transitions: [], capabilities: [] },
-    totals: {
-      announcements_queued: 0,
-      announcements_delivered: 0,
-      transitions_queued: 0,
-      transitions_delivered: 0,
-      capabilities_queued: 0,
-      capabilities_delivered: 0,
-    },
-    live_heads: [{ id: HEAD_A, epoch: 3, author: AUTHOR_A }],
-    head_classes: {
-      eligible: 1,
-      canonical_history: 0,
-      superseded: 0,
-      stranded: 0,
-      voided: 0,
-      pending: 0,
-      rejected: 0,
-    },
-    mailbox: { configured_relays: 1 },
-    known_members: 2,
-    peers: [{ handle: 1, peer: AUTHOR_B, pending: 0 }],
-    queue: { outbox: 0, carries: 0, fetch: 0 },
-    reconciliation: {
-      statements_received: 0,
-      transitions_reconciled: 0,
-      capabilities_reconciled: 0,
-      announcements_reconciled: 0,
-    },
-    convergence: { converged: true, pending_heads: 0, unfetchable_heads: 0 },
-    materialization: { pinned: 0, cached: 0, local_objects: 5 },
-    durability: "Published",
-    ...overrides,
-  };
-}
-
-function liveness(): WireLiveness {
-  return {
-    health: {
-      stream_alive: true,
-      connected_relays: 1,
-      total_relays: 1,
-      saturation_recoveries: 0,
-      supervisor_ticks: 10,
-      relay_attached: true,
-      stream_recovery_attempts: 0,
-      relay_recovery_attempts: 0,
-      closed_subscriptions: 0,
-    },
-    report: null,
-    passes: 4,
-    paused: false,
-  };
-}
-
-function freshness(state: WireFreshness["state"] = "FreshNonEmpty"): WireFreshness {
-  return { state, revision: 7, generation: 2 };
-}
-
-function snapshot(
-  observeState: WireSyncStatus = observe(),
-  freshnessState: WireFreshness["state"] = "FreshNonEmpty",
-): StatusSnapshot {
-  return { observe: observeState, liveness: liveness(), freshness: freshness(freshnessState) };
-}
-
 function props(overrides: Record<string, unknown> = {}) {
   const ok = <T>(value: T): Promise<IpcResult<T>> => Promise.resolve({ ok: true, value });
   return {
-    snapshot: { data: snapshot(), observedAtMs: Date.now() },
+    snapshot: { data: statusSnapshot(), observedAtMs: Date.now() },
     availability: "available" as const,
     pending: false,
     error: null,
@@ -152,7 +80,7 @@ test("no observation renders nothing from memory", async () => {
 test("the first-run card points at the share form, never a verdict", async () => {
   const first = observe({ known_members: 1, peers: [], live_heads: [] });
   const { queryByText } = render(StatusView, {
-    props: props({ snapshot: { data: snapshot(first, "FreshEmpty"), observedAtMs: 1 } }),
+    props: props({ snapshot: { data: statusSnapshot(first, "FreshEmpty"), observedAtMs: 1 } }),
   });
   await tick();
   expect(queryByText("This is a new drive")).not.toBeNull();
@@ -177,7 +105,7 @@ test("two eligible heads name each authoring branch", async () => {
     ],
   });
   render(StatusView, {
-    props: props({ snapshot: { data: snapshot(diverged), observedAtMs: 1 } }),
+    props: props({ snapshot: { data: statusSnapshot(diverged), observedAtMs: 1 } }),
   });
   await tick();
   expect(document.body.textContent).toContain("Diverged");
@@ -192,7 +120,7 @@ test("pending heads make no claim either way", async () => {
     convergence: { converged: false, pending_heads: 1, unfetchable_heads: 0 },
   });
   render(StatusView, {
-    props: props({ snapshot: { data: snapshot(incomplete), observedAtMs: 1 } }),
+    props: props({ snapshot: { data: statusSnapshot(incomplete), observedAtMs: 1 } }),
   });
   await tick();
   expect(document.body.textContent).toContain("Incomplete — no claim");
