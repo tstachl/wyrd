@@ -28,7 +28,7 @@
   import CopyButton from "$lib/components/copy-button.svelte";
   import InfoHint from "$lib/components/info-hint.svelte";
   import RowMenu from "$lib/components/row-menu.svelte";
-  import qrcode from "qrcode-generator";
+  import qrcode from "$lib/vendor/qrcode-generator.mjs";
   import ObservedNote from "./ObservedNote.svelte";
   import { pickSaveFile } from "$lib/ipc/files.js";
   import type { Stamped, OwnerAvailability } from "$lib/state/presentation.svelte.js";

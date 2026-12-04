@@ -11,7 +11,7 @@
 // Run: `bun run test` from `apps/desktop/`.
 
 import { expect, test } from "bun:test";
-import qrcode from "qrcode-generator";
+import qrcode from "../vendor/qrcode-generator.mjs";
 
 /** The desktop pairing display never carries a label line. */
 function material(): string {
