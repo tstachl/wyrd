@@ -585,10 +585,13 @@ pub(crate) enum DeviceAction {
     Keys,
     /// Stage this device's pairing secret and write the public
     /// pairing material (device plus encryption key, no secrets) for
-    /// the owner. Re-running returns the same key.
+    /// the owner. Re-running returns the same key. With no `out`
+    /// path the material prints to stdout instead of a file — the
+    /// same bytes, for display or copy on another channel.
     PairingRequest {
-        /// Where to write the pairing material.
-        out: PathBuf,
+        /// Where to write the pairing material. Omitted prints it
+        /// to stdout instead of writing a file.
+        out: Option<PathBuf>,
         /// Optional self-chosen device name, display-only text for
         /// the owner's roster. Stripped of control and bidirectional
         /// characters, truncated to 64 chars; empty after stripping

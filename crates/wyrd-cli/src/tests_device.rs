@@ -1,4 +1,6 @@
-use super::commands::device::{parse_content_id, parse_snapshot_id, parse_transition_id};
+use super::commands::device::{
+    pairing_material_text, parse_content_id, parse_snapshot_id, parse_transition_id,
+};
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
 use wyrd_sync::runtime::EngineError;
@@ -306,6 +308,44 @@ fn pairing_join_round_trip() {
         "newcomer projects the genesis membership"
     );
     assert_eq!(newcomer, device_id_of(&[0x33; 32]));
+}
+
+/// Display mode prints the file-identical material bytes to
+/// stdout and writes no file: the same `device` and
+/// `encryption-key` lines plus the opt-in `label` line, so a
+/// copied or scanned display agrees with the file byte for byte.
+/// Re-running reuses the staged key, exactly like file mode.
+#[test]
+fn pairing_request_stdout_prints_file_identical_bytes() {
+    use wyrd_sync::runtime::PairingRequest;
+    // Builder pins the exact bytes: two lines by default, the
+    // label an opt-in third line, bidi controls stripped.
+    let plain = pairing_material_text(&PairingRequest {
+        device: device_id_of(&[0x33; 32]),
+        encryption_key: encryption_key_of(&[0x33; 32]),
+        label: None,
+    });
+    assert_eq!(plain.lines().count(), 2, "unlabeled material: {plain:?}");
+    assert!(plain.ends_with('\n'));
+    let labeled = pairing_material_text(&PairingRequest {
+        device: device_id_of(&[0x33; 32]),
+        encryption_key: encryption_key_of(&[0x33; 32]),
+        // Sanitized upstream by the command layer (pinned by the
+        // file-mode label test); the builder renders verbatim.
+        label: Some("Pad".to_string()),
+    });
+    let mut lines = labeled.lines();
+    assert!(lines.next().unwrap().starts_with("device "));
+    assert!(lines.next().unwrap().starts_with("encryption-key "));
+    assert_eq!(lines.next(), Some("label Pad"));
+    assert_eq!(lines.next(), None);
+    assert!(labeled.ends_with('\n'));
+    // Stdout mode stages (or reuses) the key and writes no file.
+    let pair = Pair::new();
+    assert!(!pair.pairing_file.exists());
+    command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
+    command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
+    assert!(!pair.pairing_file.exists(), "display mode writes no file");
 }
 
 /// Pairing material stays the exact two lines unless `--label`

@@ -12,6 +12,23 @@ use wyrd_format::{DeviceEncryptionKey, DeviceId, DriveId, SnapshotId, Transition
 use wyrd_sync::control::SealedBootstrap;
 use wyrd_sync::keys::DeviceIdentitySecret;
 use wyrd_sync::runtime::{Engine, JoinExpectation};
+/// The public pairing material text: the exact bytes the file
+/// holds and stdout mode prints — the `device` and
+/// `encryption-key` lines plus the opt-in `label` line. Old
+/// readers that grep the first two lines ignore the third by
+/// construction; the shape pins in `tests_device`.
+pub(crate) fn pairing_material_text(pairing: &wyrd_sync::runtime::PairingRequest) -> String {
+    let mut material = format!(
+        "device {}\nencryption-key {}\n",
+        pairing.device, pairing.encryption_key
+    );
+    if let Some(name) = &pairing.label {
+        use std::fmt::Write as _;
+        let _ = writeln!(material, "label {name}");
+    }
+    material
+}
+
 /// Pair this device with a drive over the keystore: identify it,
 /// stage pairing material, or join from a sealed invitation. Like
 /// `member`, everything here is offline — files in, files out.
@@ -72,23 +89,24 @@ pub(crate) fn device_with_control(
                 // cannot disagree about what was named.
                 let mut pairing = pairing;
                 pairing.label = label.clone();
-                let mut material = format!(
-                    "device {}\nencryption-key {}\n",
-                    pairing.device, pairing.encryption_key
-                );
-                if let Some(name) = &pairing.label {
-                    use std::fmt::Write as _;
-                    let _ = writeln!(material, "label {name}");
+                let material = pairing_material_text(&pairing);
+                match out {
+                    // Display mode: the same bytes the file would
+                    // hold, printed for copy or QR on another
+                    // channel. Public material only — never a secret.
+                    None => print!("{material}"),
+                    Some(path) => {
+                        fs::write(&path, &material).map_err(|source| CliError::Io {
+                            path: path.clone(),
+                            source,
+                        })?;
+                        println!(
+                            "pairing material for {} -> {}",
+                            pairing.device,
+                            path.display()
+                        );
+                    }
                 }
-                fs::write(&out, material).map_err(|source| CliError::Io {
-                    path: out.clone(),
-                    source,
-                })?;
-                println!(
-                    "pairing material for {} -> {}",
-                    pairing.device,
-                    out.display()
-                );
                 Ok(())
             },
         ),
