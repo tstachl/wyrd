@@ -79,8 +79,8 @@ pub use provision::{
     ProvisionServiceStartArgs,
 };
 pub use sharing::{
-    pairing_export, provision_invite, provision_reissue, PairingExportArgs, ProvisionInviteArgs,
-    ProvisionReissueArgs, SharingCredentials,
+    pairing_export, pairing_material, provision_invite, provision_reissue, PairingExportArgs,
+    PairingMaterialArgs, ProvisionInviteArgs, ProvisionReissueArgs, SharingCredentials,
 };
 pub use unlock::{drive_lock, drive_unlock, DriveLockArgs, DriveUnlockArgs};
 
@@ -796,6 +796,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
         sharing::provision_invite,
         sharing::provision_reissue,
         sharing::pairing_export,
+        sharing::pairing_material,
         export::drive_export,
         provision::provision_reconfigure,
         provision::provision_service_start,

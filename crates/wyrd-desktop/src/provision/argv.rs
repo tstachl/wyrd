@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 use super::{
     DeleteRequest, DriveExportRequest, InviteRequest, LeaveRequest, MemberReadRequest,
-    MemberReadView, PairingExportRequest, ProvisionRequest, ReconfigureRequest, ReissueRequest,
-    RemoveRequest, RotateRequest, ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest,
-    SetOwnerRequest, UnlockRequest,
+    MemberReadView, PairingExportRequest, PairingMaterialRequest, ProvisionRequest,
+    ReconfigureRequest, ReissueRequest, RemoveRequest, RotateRequest, ServiceDisableRequest,
+    ServiceEnableRequest, ServiceStartRequest, SetOwnerRequest, UnlockRequest,
 };
 
 /// Where one lifecycle operation reads the drive credential:
@@ -478,6 +478,20 @@ pub fn pairing_export_argv(request: &PairingExportRequest) -> Result<Vec<OsStrin
     push_credential_flags(&mut argv, &request.credentials, false)?;
     argv.push("pairing-request".into());
     argv.push(request.out.as_os_str().to_owned());
+    Ok(argv)
+}
+
+/// Pure argv builder for display-mode `device pairing-request`:
+/// the same staging call with no `out` path, so the CLI prints
+/// the public material to stdout instead of writing a file. No
+/// claim check: nothing is written. Mirrors
+/// `crates/wyrd-cli/src/args.rs` (`DeviceAction::PairingRequest`
+/// with `out: None`). Same credential placement as
+/// [`pairing_export_argv`]. Seeds refuse.
+pub fn pairing_material_argv(request: &PairingMaterialRequest) -> Result<Vec<OsString>, String> {
+    let mut argv: Vec<OsString> = vec!["device".into(), request.drive_dir.as_os_str().to_owned()];
+    push_credential_flags(&mut argv, &request.credentials, false)?;
+    argv.push("pairing-request".into());
     Ok(argv)
 }
 

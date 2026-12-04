@@ -1909,6 +1909,34 @@ fn pairing_export_argv_names_the_destination() {
     );
 }
 
+/// Display mode renders the same device verb with no destination:
+/// nothing is written, so there is nothing to claim — the public
+/// material prints to stdout instead of a file.
+#[test]
+fn pairing_material_argv_omits_the_destination() {
+    let request = PairingMaterialRequest {
+        drive_dir: PathBuf::from("/drives/alpha"),
+        credentials: share_credentials(),
+    };
+    let argv = pairing_material_argv(&request).unwrap();
+    let rendered: Vec<String> = argv
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        rendered,
+        vec![
+            "device",
+            "/drives/alpha",
+            "--identity-file",
+            "/keys/identity",
+            "--passphrase-file",
+            "/keys/passphrase",
+            "pairing-request",
+        ]
+    );
+}
+
 /// A respawn failure after a commit never reads success: the
 /// restart is named with the unlock recovery, and the committed
 /// fact survives inside `operation`.
