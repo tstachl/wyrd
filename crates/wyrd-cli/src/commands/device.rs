@@ -12,6 +12,47 @@ use wyrd_format::{DeviceEncryptionKey, DeviceId, DriveId, SnapshotId, Transition
 use wyrd_sync::control::SealedBootstrap;
 use wyrd_sync::keys::DeviceIdentitySecret;
 use wyrd_sync::runtime::{Engine, JoinExpectation};
+/// The public pairing material text: the exact bytes the file
+/// holds and stdout mode prints — the `device` and
+/// `encryption-key` lines plus the opt-in `label` line. Old
+/// readers that grep the first two lines ignore the third by
+/// construction; the shape pins in `tests_device`.
+pub(crate) fn pairing_material_text(pairing: &wyrd_sync::runtime::PairingRequest) -> String {
+    let mut material = format!(
+        "device {}\nencryption-key {}\n",
+        pairing.device, pairing.encryption_key
+    );
+    if let Some(name) = &pairing.label {
+        use std::fmt::Write as _;
+        let _ = writeln!(material, "label {name}");
+    }
+    material
+}
+
+/// Write the staging result: the material to `out`, or the exact
+/// same bytes to `writer` in display mode. Split for test — the
+/// byte contract pins on the writer, never on captured process
+/// output, so a future status line cannot silently pollute the
+/// display payload. Public material only, either channel.
+pub(crate) fn emit_pairing_material<W: std::io::Write>(
+    writer: &mut W,
+    out: Option<&PathBuf>,
+    material: &str,
+) -> Result<(), CliError> {
+    match out {
+        None => {
+            std::io::Write::write_all(writer, material.as_bytes()).map_err(|source| CliError::Io {
+                path: PathBuf::from("<stdout>"),
+                source,
+            })
+        }
+        Some(path) => fs::write(path, material).map_err(|source| CliError::Io {
+            path: path.clone(),
+            source,
+        }),
+    }
+}
+
 /// Pair this device with a drive over the keystore: identify it,
 /// stage pairing material, or join from a sealed invitation. Like
 /// `member`, everything here is offline — files in, files out.
@@ -72,23 +113,15 @@ pub(crate) fn device_with_control(
                 // cannot disagree about what was named.
                 let mut pairing = pairing;
                 pairing.label = label.clone();
-                let mut material = format!(
-                    "device {}\nencryption-key {}\n",
-                    pairing.device, pairing.encryption_key
-                );
-                if let Some(name) = &pairing.label {
-                    use std::fmt::Write as _;
-                    let _ = writeln!(material, "label {name}");
+                let material = pairing_material_text(&pairing);
+                emit_pairing_material(&mut std::io::stdout().lock(), out.as_ref(), &material)?;
+                if let Some(path) = &out {
+                    println!(
+                        "pairing material for {} -> {}",
+                        pairing.device,
+                        path.display()
+                    );
                 }
-                fs::write(&out, material).map_err(|source| CliError::Io {
-                    path: out.clone(),
-                    source,
-                })?;
-                println!(
-                    "pairing material for {} -> {}",
-                    pairing.device,
-                    out.display()
-                );
                 Ok(())
             },
         ),

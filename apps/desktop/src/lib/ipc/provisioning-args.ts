@@ -12,6 +12,7 @@ import type {
   DriveExportArgs,
   MemberReadView,
   PairingExportArgs,
+  PairingMaterialArgs,
   ProvisionCreateArgs,
   ProvisionDeleteArgs,
   ProvisionInviteArgs,
@@ -287,6 +288,21 @@ export function buildPairingExportArgs(input: {
     ...sharingCredentials(input),
     out: input.out,
   };
+}
+
+/**
+ * One pairing-display payload: only the credential reference. No
+ * destination — the CLI prints the material to stdout instead of a
+ * file, and the adapter returns the text for display or copy.
+ */
+export function buildPairingMaterialArgs(input: {
+  driveDir: string;
+  credentialMode: CredentialMode;
+  storeAccount: string | null;
+  identityFile: string | null;
+  passphraseFile: string | null;
+}): PairingMaterialArgs {
+  return sharingCredentials(input);
 }
 
 /**

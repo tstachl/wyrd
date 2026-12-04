@@ -264,3 +264,77 @@ pub async fn pairing_export<R: Runtime>(
     )
     .await
 }
+
+/// Read this device's pairing material text for display or copy:
+/// the same staging call the file export makes, through the
+/// installed CLI in display mode (`device pairing-request` with no
+/// `out` path). No file is written and no membership is authored.
+/// A local query, not lifecycle: the answer is the public text
+/// itself, shape-checked fail-closed by the runner. The blocking
+/// CLI run stays off the async runtime behind a `spawn_blocking`
+/// hop, like the local-query exchange does.
+///
+/// No per-drive flight: staging is idempotent (re-running returns
+/// the same key) and race-safe, the secret never leaves the
+/// keystore, and the call holds no lock — a concurrent Show and
+/// Write stage the same material twice instead of contending.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingMaterialArgs {
+    /// Shared credential reference: paths, never contents.
+    #[serde(flatten)]
+    pub credentials: SharingCredentials,
+}
+
+/// Read this device's pairing material text through the installed
+/// CLI in display mode (`device pairing-request` with no `out`
+/// path), then return the public text for display or copy.
+#[tauri::command]
+pub async fn pairing_material<R: Runtime>(
+    app: AppHandle<R>,
+    args: PairingMaterialArgs,
+) -> Result<String, crate::BackendError> {
+    use tauri::Manager;
+    use wyrd_owner_client::{WireError, WireErrorCode};
+    let bin = {
+        let state = app.state::<crate::AppState>();
+        match state.cli_bin() {
+            Ok(bin) => bin,
+            Err(reason) => {
+                return Err(crate::BackendError::Incompatible { detail: reason });
+            }
+        }
+    };
+    let credentials = match credential_source(
+        args.credentials.credential_backend.clone(),
+        args.credentials.credential_account.clone(),
+        args.credentials.identity_file.clone(),
+        args.credentials.passphrase_file.clone(),
+        false,
+    ) {
+        Ok(source) => source,
+        Err(reason) => {
+            return Err(crate::BackendError::Refused {
+                error: WireError {
+                    code: WireErrorCode::Malformed,
+                    message: reason,
+                },
+            });
+        }
+    };
+    let request = crate::provision::PairingMaterialRequest {
+        drive_dir: std::path::PathBuf::from(args.credentials.drive_dir.clone()),
+        credentials,
+    };
+    match tauri::async_runtime::spawn_blocking(move || {
+        crate::provision::run_pairing_material(&bin, &request, crate::provision::PROVISION_TIMEOUT)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(join) => Err(crate::BackendError::Unconfirmed {
+            op: "pairing_material".to_string(),
+            detail: join.to_string(),
+        }),
+    }
+}

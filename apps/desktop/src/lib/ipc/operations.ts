@@ -511,6 +511,20 @@ export function pairingExport(args: PairingExportArgs): Promise<ProvisionReport>
 }
 
 /**
+ * Read this device's pairing material text through the installed
+ * CLI in display mode (`device pairing-request` with no `out`
+ * path): stages (or reuses) the secret and returns the two public
+ * lines for display or copy. No file is written and no membership
+ * is authored. Refusals follow the owner taxonomy (`describe`
+ * renders them); the text itself is public, never a secret.
+ */
+export interface PairingMaterialArgs extends SharingCredentials {}
+
+export function pairingMaterial(args: PairingMaterialArgs): Promise<IpcResult<string>> {
+  return invokeCommand<string>("pairing_material", { args });
+}
+
+/**
  * Export one drive's namespace through the installed CLI
  * (`export`), then re-observe. `out` must not exist or must be
  * empty — a populated destination refuses before any process

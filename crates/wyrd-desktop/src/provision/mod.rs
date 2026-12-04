@@ -41,14 +41,14 @@ mod unlock;
 
 pub use argv::{
     bootstrap_argv, delete_argv, drive_export_argv, invite_argv, leave_argv, member_read_argv,
-    pairing_export_argv, reconfigure_argv, reissue_argv, remove_argv, rotate_argv,
-    service_disable_argv, service_enable_argv, service_start_argv, set_owner_argv, unlock_argv,
-    CredentialSource, SeedFiles,
+    pairing_export_argv, pairing_material_argv, reconfigure_argv, reissue_argv, remove_argv,
+    rotate_argv, service_disable_argv, service_enable_argv, service_start_argv, set_owner_argv,
+    unlock_argv, CredentialSource, SeedFiles,
 };
 pub use lifecycle::{
     run_bootstrap, run_delete, run_drive_export, run_invite, run_leave, run_member_read,
-    run_pairing_export, run_reconfigure, run_reissue, run_remove, run_rotate, run_service_disable,
-    run_service_enable, run_service_start, run_set_owner,
+    run_pairing_export, run_pairing_material, run_reconfigure, run_reissue, run_remove, run_rotate,
+    run_service_disable, run_service_enable, run_service_start, run_set_owner,
 };
 pub use process::{
     bundled_cli_path, check_cli_version, desktop_build_version, parse_build_info, resolve_cli_bin,
@@ -286,6 +286,21 @@ pub struct PairingExportRequest {
     /// refused before any process spawns: the CLI itself would
     /// overwrite it silently, so the adapter refuses first.
     pub out: PathBuf,
+}
+
+/// Read this device's pairing material text without writing a
+/// file: the same staging call as [`PairingExportRequest`] with
+/// the CLI printing to stdout instead. Two public lines (device
+/// plus encryption key, no secrets), bounded and shape-checked
+/// by the runner — display or copy only, never a secret, never
+/// membership.
+#[derive(Debug, Clone)]
+pub struct PairingMaterialRequest {
+    /// Directory holding the drive's keystore and object store.
+    pub drive_dir: PathBuf,
+    /// Where the CLI reads the drive credential: files, or one OS
+    /// credential-store item. Seeds never apply.
+    pub credentials: CredentialSource,
 }
 
 /// Materialize the drive's namespace to a plain directory tree

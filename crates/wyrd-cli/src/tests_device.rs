@@ -1,4 +1,7 @@
-use super::commands::device::{parse_content_id, parse_snapshot_id, parse_transition_id};
+use super::commands::device::{
+    emit_pairing_material, pairing_material_text, parse_content_id, parse_snapshot_id,
+    parse_transition_id,
+};
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
 use wyrd_sync::runtime::EngineError;
@@ -306,6 +309,40 @@ fn pairing_join_round_trip() {
         "newcomer projects the genesis membership"
     );
     assert_eq!(newcomer, device_id_of(&[0x33; 32]));
+}
+
+/// Display mode prints the file-identical material bytes to
+/// stdout and writes no file: the same `device` and
+/// `encryption-key` lines plus the opt-in `label` line, so a
+/// copied or scanned display agrees with the file byte for byte.
+/// Re-running reuses the staged key, exactly like file mode.
+#[test]
+fn pairing_request_stdout_prints_file_identical_bytes() {
+    use wyrd_sync::runtime::PairingRequest;
+    // Builder pins the exact bytes: two lines, trailing newline.
+    // The label shape pins in the file-mode test below.
+    let plain = pairing_material_text(&PairingRequest {
+        device: device_id_of(&[0x33; 32]),
+        encryption_key: encryption_key_of(&[0x33; 32]),
+        label: None,
+    });
+    assert_eq!(plain.lines().count(), 2, "unlabeled material: {plain:?}");
+    assert!(plain.ends_with('\n'));
+    // The emitter writes those exact bytes to either channel: a
+    // future status line rides `println!`, never the payload.
+    let mut display = Vec::new();
+    emit_pairing_material(&mut display, None, &plain).unwrap();
+    assert_eq!(display, plain.as_bytes());
+    let dir = TempDir::new();
+    let out = dir.0.join("pairing");
+    emit_pairing_material(&mut Vec::new(), Some(&out), &plain).unwrap();
+    assert_eq!(std::fs::read(&out).unwrap(), plain.as_bytes());
+    // Stdout mode stages (or reuses) the key and writes no file.
+    let pair = Pair::new();
+    assert!(!pair.pairing_file.exists());
+    command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
+    command(pair.newcomer_device(vec!["pairing-request".into()])).unwrap();
+    assert!(!pair.pairing_file.exists(), "display mode writes no file");
 }
 
 /// Pairing material stays the exact two lines unless `--label`

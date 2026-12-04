@@ -527,7 +527,9 @@ next mounted sync, not here.
 - `pairing-request <out>`: stage this device's pairing secret and
   write the public pairing material (device plus encryption key, no
   secrets) to `<out>` for the owner. Re-running returns the same
-  key: the owner may already have admitted it.
+  key: the owner may already have admitted it. With no `out` path
+  the same bytes print to stdout instead of a file, for display
+  or copy on another channel.
 - `join <invitation> [--expected-owner HEX] [--expected-drive HEX]
   [--expected-genesis HEX]`: join from the owner's sealed invitation.
   Member custody persists before the accept commits, so the device

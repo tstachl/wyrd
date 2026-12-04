@@ -8,16 +8,18 @@ use std::time::Duration;
 
 use super::argv::{
     bootstrap_argv, delete_argv, drive_export_argv, invite_argv, leave_argv, member_read_argv,
-    pairing_export_argv, reconfigure_argv, reissue_argv, remove_argv, rotate_argv,
-    service_disable_argv, service_enable_argv, service_start_argv, set_owner_argv,
+    pairing_export_argv, pairing_material_argv, reconfigure_argv, reissue_argv, remove_argv,
+    rotate_argv, service_disable_argv, service_enable_argv, service_start_argv, set_owner_argv,
 };
 use super::process::{check_cli_version, map_exit_output, run_cli};
 use super::{
     DeleteRequest, DriveExportRequest, InviteRequest, LeaveRequest, MemberReadRequest,
-    PairingExportRequest, ProvisionOutcome, ProvisionRequest, ProvisionResult, ReconfigureRequest,
-    ReissueRequest, RemoveRequest, RotateRequest, ServiceDisableRequest, ServiceEnableRequest,
-    ServiceStartRequest, SetOwnerRequest,
+    PairingExportRequest, PairingMaterialRequest, ProvisionOutcome, ProvisionRequest,
+    ProvisionResult, ReconfigureRequest, ReissueRequest, RemoveRequest, RotateRequest,
+    ServiceDisableRequest, ServiceEnableRequest, ServiceStartRequest, SetOwnerRequest,
 };
+use crate::BackendError;
+use wyrd_owner_client::{WireError, WireErrorCode};
 
 /// Run one `bootstrap` provisioning through the version-matched CLI:
 /// version check first (hard failure on mismatch), then the structured
@@ -438,4 +440,127 @@ pub fn run_pairing_export(
     };
     let output = run_cli(cli_bin, &argv, None, timeout);
     map_exit_output(&output)
+}
+
+/// The pairing material text is public (device plus encryption
+/// key, no secrets), so over-long stdout is refused rather than
+/// truncated: a cut-off display would not match the file.
+const MAX_PAIRING_MATERIAL_BYTES: usize = 512;
+
+/// Read this device's pairing material text through the
+/// version-matched CLI in display mode (no `out` path): stages (or
+/// reuses) the pairing secret and returns the public text for
+/// display or copy. No file is written and no membership is
+/// authored. Stdout is shape-checked fail-closed — an unexpected
+/// shape refuses as incompatible instead of displaying text the
+/// owner cannot admit with.
+pub fn run_pairing_material(
+    cli_bin: &Path,
+    request: &PairingMaterialRequest,
+    timeout: Duration,
+) -> Result<String, BackendError> {
+    let bin = match check_cli_version(cli_bin, timeout) {
+        Ok(bin) => bin,
+        Err(ProvisionResult::VersionMismatch { reason }) => {
+            return Err(BackendError::Incompatible { detail: reason });
+        }
+        Err(other) => {
+            return Err(BackendError::Unconfirmed {
+                op: "pairing_material".to_string(),
+                detail: format!("version check gave no terminal answer: {other:?}"),
+            });
+        }
+    };
+    let argv = match pairing_material_argv(request) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return Err(BackendError::Refused {
+                error: WireError {
+                    code: WireErrorCode::Malformed,
+                    message: reason,
+                },
+            });
+        }
+    };
+    let output = run_cli(&bin, &argv, None, timeout);
+    if output.timed_out || output.code.is_none() {
+        return Err(BackendError::Unconfirmed {
+            op: "pairing_material".to_string(),
+            detail: output.stderr.clone(),
+        });
+    }
+    if !output.status_success {
+        return Err(BackendError::Refused {
+            error: WireError {
+                code: WireErrorCode::Malformed,
+                message: format!("pairing material refused: {}", output.stderr.trim()),
+            },
+        });
+    }
+    let text = output.stdout.clone();
+    if !pairing_material_text_valid(&text) {
+        return Err(BackendError::Incompatible {
+            detail: "pairing material had an unexpected shape".to_string(),
+        });
+    }
+    Ok(text)
+}
+
+/// Fail-closed shape check for display-mode stdout: exactly the
+/// two public lines the desktop file flow writes (the desktop
+/// never passes a label, so a third line is unexpected here),
+/// with the same 64-hex payload check the invite path applies —
+/// a non-hex display would fail later at admit instead of
+/// refusing here. Bounded so an over-long display refuses whole
+/// instead of cutting off mid-line.
+fn pairing_material_text_valid(text: &str) -> bool {
+    if text.len() > MAX_PAIRING_MATERIAL_BYTES {
+        return false;
+    }
+    let mut lines = text.lines();
+    match (lines.next(), lines.next(), lines.next()) {
+        (Some(device), Some(key), None) => {
+            let device = device.strip_prefix("device ").unwrap_or("");
+            let key = key.strip_prefix("encryption-key ").unwrap_or("");
+            super::argv::validate_public_hex("device", device).is_ok()
+                && super::argv::validate_public_hex("encryption-key", key).is_ok()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod display_shape_tests {
+    use super::pairing_material_text_valid;
+
+    /// Display accepts exactly the two public lines the desktop
+    /// file flow writes: a missing line, a third line, swapped
+    /// prefixes, and over-long stdout all refuse whole instead of
+    /// showing a cut-off or forged display.
+    #[test]
+    fn display_mode_accepts_only_the_two_line_material() {
+        let device = "device ".to_string() + &"b".repeat(64);
+        let key = "encryption-key ".to_string() + &"c".repeat(64);
+        assert!(pairing_material_text_valid(&format!("{device}\n{key}\n")));
+        assert!(pairing_material_text_valid(&format!("{device}\n{key}")));
+        assert!(!pairing_material_text_valid(&format!("{device}\n")));
+        assert!(!pairing_material_text_valid(""));
+        assert!(!pairing_material_text_valid(&format!(
+            "{device}\n{key}\nlabel Field laptop\n"
+        )));
+        assert!(!pairing_material_text_valid(&format!("{key}\n{device}\n")));
+        assert!(!pairing_material_text_valid(
+            "not material at all\nnor this\n"
+        ));
+        // Prefixes alone do not admit: payloads stay 64 hex chars.
+        assert!(!pairing_material_text_valid(
+            "device zzz\nencryption-key yyy\n"
+        ));
+        assert!(!pairing_material_text_valid(&format!(
+            "device {}\nencryption-key {}\n",
+            "b".repeat(63),
+            "c".repeat(64)
+        )));
+        assert!(!pairing_material_text_valid(&"x".repeat(513)));
+    }
 }

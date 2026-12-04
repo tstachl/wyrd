@@ -76,6 +76,19 @@ test("epoch and pairing live in the More menu, never as standing cards", () => {
   expect(view).not.toContain('label="Credential backend"');
 });
 
+test("the pairing dialog shows before it writes, with copy and a code", () => {
+  // Display-first: staging shows the public text without
+  // requiring a file; the file stays the offline fallback.
+  expect(view).toContain("Show pairing material");
+  expect(view).toContain('label="pairing material"');
+  expect(view).toContain("QR code for this device's pairing material");
+  expect(view).toContain("Scan the code with the owner's camera, or copy the text");
+  expect(view).toContain("onPairingMaterial");
+  // The sealed invitation has no code: binary kilobytes do not
+  // fit a scannable QR, so it travels by file transfer only.
+  expect(view).toContain("too large for QR codes");
+});
+
 test("the add-device stepper names its three steps and gates on pairing hex", () => {
   expect(view).toContain("Add a device");
   expect(view).toContain("Paste pairing material");
