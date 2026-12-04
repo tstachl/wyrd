@@ -12,6 +12,8 @@ host in milliseconds instead of behind a VM boot. -->
   import StatusView from "$lib/views/StatusView.svelte";
   import DevicesView from "$lib/views/DevicesView.svelte";
   import SettingsView from "$lib/views/SettingsView.svelte";
+  import ProvisioningView from "$lib/views/ProvisioningView.svelte";
+  import AdoptDriveView from "$lib/views/AdoptDriveView.svelte";
   import type { IpcResult } from "$lib/ipc/types.js";
   import type {
     RecordedInvitation,
@@ -20,6 +22,9 @@ host in milliseconds instead of behind a VM boot. -->
     WirePolicyStatus,
   } from "$lib/ipc/results.js";
   import {
+    demoExternalDrive,
+    demoKeys,
+    demoOnboarding,
     demoReport,
     lockedSession,
     missingService,
@@ -471,6 +476,109 @@ host in milliseconds instead of behind a VM boot. -->
       session={{ state: "unlocked", detail: "open" }}
       onRestartService={async () => null}
       onRefreshDrives={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="settings-identity" aria-label="Settings, device identity" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Settings — device identity repair section</h2>
+    <SettingsView
+      driveDir="/drives/alpha"
+      driveName="alpha"
+      snapshot={{ data: settingsConfigured(), observedAtMs: Date.now() }}
+      credentialReference={storeCredentials}
+      pending={false}
+      transportNotice={null}
+      identityFile={null}
+      passphraseFile={null}
+      onRefresh={() => {}}
+      onLeave={neverReport}
+      onDelete={neverReport}
+      onDriveExport={neverReport}
+      onApply={async (_update: SparseUpdateArgs) => ({
+        result: { result: "applied", detail: "saved" },
+        observed: { state: "nofile", path: "/x/settings.json" },
+      })}
+      session={{ state: "unlocked", detail: "open" }}
+      onRestartService={async () => null}
+      onRefreshDrives={() => {}}
+      identityDefaults={demoKeys}
+      identityDetail="The last identity check completed without finding a problem."
+      onIdentityVerify={async () => demoOnboarding()}
+      onIdentityAdopt={async () => demoOnboarding()}
+      onIdentityAdopted={() => {}}
+      onIdentityCreateNew={() => {}}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="add-drive-first-run" aria-label="Add drive, first run" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Add drive — first run, identity step above the decision</h2>
+    <ProvisioningView
+      pending={false}
+      initialIdentityFile={null}
+      initialPassphraseFile={null}
+      initialMode="create"
+      identityStep={{
+        defaults: demoKeys,
+        verified: null,
+        fixMode: false,
+        onNewPassphrase: async () => demoOnboarding("correct horse battery staple"),
+        onCommit: async () => demoOnboarding(),
+        onVerify: async () => demoOnboarding(),
+        onAdopt: async () => demoOnboarding(),
+        onReveal: async () => true,
+        onIdentityReady: () => {},
+        onCreateNew: () => {},
+      }}
+      onCreate={neverReport}
+      onJoin={neverReport}
+      onDone={() => {}}
+      onBack={null}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="add-drive-fix" aria-label="Add drive, fix half-present identity" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Add drive — half-present identity, adopt or start over</h2>
+    <ProvisioningView
+      pending={false}
+      initialIdentityFile={null}
+      initialPassphraseFile={null}
+      initialMode="create"
+      identityStep={{
+        defaults: { ...demoKeys, identity_exists: true },
+        verified: null,
+        fixMode: true,
+        onNewPassphrase: async () => demoOnboarding(),
+        onCommit: async () => demoOnboarding(),
+        onVerify: async () => demoOnboarding(),
+        onAdopt: async () => demoOnboarding(),
+        onReveal: async () => true,
+        onIdentityReady: () => {},
+        onCreateNew: () => {},
+      }}
+      onCreate={neverReport}
+      onJoin={neverReport}
+      onDone={() => {}}
+      onBack={null}
+    />
+  </section>
+
+  <Separator />
+
+  <section id="adopt-drive" aria-label="Adopt external drive" class="flex flex-col gap-3">
+    <h2 class="text-lg font-semibold">Adopt — drive found outside the shell</h2>
+    <AdoptDriveView
+      defaults={demoKeys}
+      externalDrive={demoExternalDrive}
+      pending={false}
+      onVerify={async () => demoOnboarding()}
+      onAdopt={async () => demoOnboarding()}
+      onDone={() => {}}
     />
   </section>
 </div>

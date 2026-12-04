@@ -13,6 +13,9 @@ import type {
   CredentialReference,
   DriveSettingsState,
   DriveView,
+  ExternalDriveView,
+  KeyDefaults,
+  OnboardingReport,
   ProvisionReport,
   RegistryState,
   ServiceState,
@@ -225,6 +228,32 @@ export function demoReport(detail = "exit 0, drive still listed"): ProvisionRepo
     result: { result: "completed", detail },
     observed: demoRegistry,
     membership: { epoch: 1, known_members: 2 },
+  };
+}
+
+/** First-run fixtures: device credential defaults, a discovered
+ * external drive, and a completed onboarding call. Shapes mirror
+ * `src/lib/ipc/results.ts` exactly; values are invented. */
+export const demoKeys: KeyDefaults = {
+  identity_file: "/Users/demo/Library/Wyrd/identity.bin",
+  passphrase_file: "/Users/demo/Library/Wyrd/passphrase.txt",
+  identity_exists: false,
+  passphrase_exists: false,
+  usable: true,
+};
+
+export const demoExternalDrive: ExternalDriveView = {
+  name: "field-notes",
+  source: "alias",
+  drive_dir: null,
+  drive_id: "ab".repeat(32),
+  reachable: true,
+};
+
+export function demoOnboarding(passphrase: string | null = null): OnboardingReport {
+  return {
+    result: { result: "completed", detail: "ok", passphrase },
+    defaults: { ...demoKeys, identity_exists: true, passphrase_exists: true },
   };
 }
 
