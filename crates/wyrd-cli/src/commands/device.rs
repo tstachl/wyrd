@@ -53,6 +53,15 @@ pub(crate) fn emit_pairing_material<W: std::io::Write>(
     }
 }
 
+/// Display selection: `--qr` without `out` replaces the plain
+/// text with the code; every other combination keeps the text
+/// (or the file). Pinned — the desktop adapter parses the text
+/// channel and never passes `--qr`, so the code never shares
+/// the machine-read bytes.
+pub(crate) fn show_plain_text(out: Option<&PathBuf>, qr: bool) -> bool {
+    !(qr && out.is_none())
+}
+
 /// Render staged pairing material as a terminal QR: auto
 /// version, M tolerance, double-density block rows inside a
 /// four-module quiet zone, for a camera to scan off the screen.
@@ -156,7 +165,23 @@ pub(crate) fn device_with_control(
                     let mut pairing = pairing;
                     pairing.label = label.clone();
                     let material = pairing_material_text(&pairing);
-                    emit_pairing_material(&mut std::io::stdout().lock(), out.as_ref(), &material)?;
+                    // Render first: a QR failure refuses before any
+                    // file is written, so a failed display never
+                    // leaves a half-finished pairing behind. (The
+                    // bounded material always fits EC-M; the
+                    // ordering is for the day the shape widens.)
+                    let code = if qr {
+                        Some(render_pairing_qr(&material)?)
+                    } else {
+                        None
+                    };
+                    if show_plain_text(out.as_ref(), qr) {
+                        emit_pairing_material(
+                            &mut std::io::stdout().lock(),
+                            out.as_ref(),
+                            &material,
+                        )?;
+                    }
                     if let Some(path) = &out {
                         println!(
                             "pairing material for {} -> {}",
@@ -164,12 +189,11 @@ pub(crate) fn device_with_control(
                             path.display()
                         );
                     }
-                    // Display mode renders the code after the bytes:
-                    // a scanner reads the blocks while copy keeps the
-                    // text above them. With `out` the file stays the
-                    // offline fallback.
-                    if qr {
-                        print!("{}", render_pairing_qr(&material)?);
+                    // Display mode renders the code on its own where
+                    // it replaced the text, or after the file line
+                    // where the file stays the offline fallback.
+                    if let Some(code) = code {
+                        print!("{code}");
                     }
                     Ok(())
                 },

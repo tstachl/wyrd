@@ -592,11 +592,11 @@ pub(crate) enum DeviceAction {
         /// Where to write the pairing material. Omitted prints it
         /// to stdout instead of writing a file.
         out: Option<PathBuf>,
-        /// Render the staged material as a terminal QR code instead
-        /// of (or, with `out`, beside) the text: block rows with a
-        /// quiet-zone margin for a camera to scan. Sealed
-        /// invitations never take this path — binary kilobytes do
-        /// not fit.
+        /// Render the staged material as a terminal QR code for a
+        /// camera to scan: block rows with a quiet-zone margin.
+        /// Without `out` it replaces the text output; with `out`
+        /// the file is still written. Sealed invitations never
+        /// take this path — binary kilobytes do not fit.
         #[arg(long)]
         qr: bool,
         /// Optional self-chosen device name, display-only text for

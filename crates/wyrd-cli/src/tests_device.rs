@@ -1,6 +1,6 @@
 use super::commands::device::{
     emit_pairing_material, pairing_material_text, parse_content_id, parse_snapshot_id,
-    parse_transition_id, render_pairing_qr,
+    parse_transition_id, render_pairing_qr, show_plain_text,
 };
 use super::tests_harness::{write_secret, TempDir};
 use super::*;
@@ -350,6 +350,14 @@ fn pairing_request_stdout_prints_file_identical_bytes() {
 /// one the file stays the offline fallback.
 #[test]
 fn pairing_request_qr_flag_needs_no_destination() {
+    // `--qr` without `out` replaces the text with the code; every
+    // other combination keeps the text (or the file). The desktop
+    // adapter parses the text channel and never passes `--qr`.
+    assert!(show_plain_text(None, false));
+    assert!(!show_plain_text(None, true));
+    let out = PathBuf::from("/tmp/pairing.txt");
+    assert!(show_plain_text(Some(&out), false));
+    assert!(show_plain_text(Some(&out), true));
     let pair = Pair::new();
     command(pair.newcomer_device(vec!["pairing-request".into(), "--qr".into()])).unwrap();
     assert!(!pair.pairing_file.exists(), "qr display writes no file");

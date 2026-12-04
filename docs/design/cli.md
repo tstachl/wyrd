@@ -529,10 +529,11 @@ next mounted sync, not here.
   encryption key, no secrets) to `<out>` for the owner.
   Re-running returns the same key: the owner may already have
   admitted it. With no `out` path the same bytes print to stdout
-  instead of a file, for display or copy on another channel;
-  `--qr` renders them as a terminal QR code instead of (or,
-  with `out`, beside) the text. Sealed invitations never take
-  the QR path — binary kilobytes do not fit.
+  instead of a file, for display or copy on another channel.
+  `--qr` renders those bytes as a terminal QR code for a camera
+  to scan: without `out` it replaces the text output, with `out`
+  the file is still written. Sealed invitations never take the QR
+  path — binary kilobytes do not fit.
 - `join <invitation> [--expected-owner HEX] [--expected-drive HEX]
   [--expected-genesis HEX]`: join from the owner's sealed invitation.
   Member custody persists before the accept commits, so the device
