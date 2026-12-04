@@ -55,6 +55,14 @@
 #      repository with the release owner (Zander); CI never holds them
 #      (CI-held credentials are the v0.8 destination). A submission merely
 #      accepted is not a notarized artifact: record the success status.
+#      macOS ships in a release only this way: Developer ID sign,
+#      notarize, staple. The 2026-11-03 allowance for self-signed v0.4
+#      macOS cuts is retired: the signed-and-notarized clause is a
+#      Definition-of-Done contract and is not waivable, and a
+#      self-signed build fails the acceptance test in step 9. Without
+#      a provisioned Developer ID and API key the cut is Linux-only
+#      with the macOS halves deferred (see below), never a macOS cut
+#      with the clause quietly waived.
 #   7. Fetch the linux-x86_64 build-input tarball by its printed sha256 from
 #      any listed mirror into `dist/` under its canonical name and verify
 #      the hash matches. CI uploads with an ephemeral key, so the hash
@@ -65,7 +73,10 @@
 #      `packaging/linux/md.enesis.wyrd.yaml` against the staged desktop
 #      pair — the `wyrd-desktop` binary built per arch from the release
 #      tag plus the `wyrd` CLI unpacked from the verified tarball — then
-#      `flatpak build-bundle --gpg-sign <packaging key>` per arch, and
+#      `flatpak build-bundle --gpg-sign <packaging-key-id>` per arch —
+#      the key is held by the release owner (the publishing maintainer
+#      who owns the `wyrd` application; step 10), and the cut record
+#      names the keyid it used — and
 #      verify each bundle by installing it in a clean container or VM
 #      and launching the desktop: the shell's CLI version check must
 #      pass and onboarding must render. The bundle signature is the
@@ -97,8 +108,11 @@
 # at release time; it has moved between releases. The File Provider
 # extension is the open risk: untested whether macOS loads it without a
 # real identity and provisioning profile, so test that before assuming the
-# fallback covers the file-manager path. Record whichever happens against
-# the cut with a named owner.
+# fallback covers the file-manager path. Record the cut scope, the
+# packaging keyid, and the owner against the release issue: a
+# Linux-only cut names the deferred macOS halves, never a silent
+# omission. Developer and early-adopter builds stay outside the
+# release record entirely.
 #
 # The first publish also creates the `wyrd` application owned by the
 # publishing maintainer; repository maintainership alone grants no release
