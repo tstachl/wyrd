@@ -437,6 +437,28 @@ after the choice and resumes it on a refusal. -->
   let exportError = $state<string | null>(null);
   let exportReport = $state<ProvisionReport | null>(null);
 
+  // Provisioning reports are per-drive: a refusal from one drive
+  // never greets another. driveDir is this view's identity; a change
+  // discards the four provisioning report/error pairs the previous
+  // drive left behind. The Export card joins the removal/share/member
+  // reports here for the same reason — its outcome is just as
+  // drive-keyed. (Save/restart/toggle reports and the form drafts are
+  // intentionally left alone: the issue's scope is the provisioning
+  // reports.)
+  let lastDriveDir: string | null = $state(null);
+  $effect(() => {
+    if (driveDir === lastDriveDir) return;
+    lastDriveDir = driveDir;
+    removalReport = null;
+    removalError = null;
+    shareReport = null;
+    shareError = null;
+    memberReport = null;
+    memberError = null;
+    exportReport = null;
+    exportError = null;
+  });
+
   const busy = $derived(pending || removalWorking || shareWorking || memberWorking || exportWorking || saving || restarting || toggling);
 
   async function toggleEnablement(enable: boolean): Promise<void> {
@@ -475,6 +497,7 @@ after the choice and resumes it on a refusal. -->
     if (credentialMode === "store" && storeAccount === null) return;
     removalWorking = true;
     removalError = null;
+    removalReport = null;
     const args = {
       driveDir,
       credentialMode,
